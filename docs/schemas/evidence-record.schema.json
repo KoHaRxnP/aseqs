@@ -5,82 +5,194 @@
   "description": "A versioned, provenance-bearing record of a verification observation. This document is untrusted input until host validation and domain invariants succeed.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_id", "schema_version", "document_id", "created_at", "producer", "payload"],
+  "required": [
+    "schema_id",
+    "schema_version",
+    "document_id",
+    "created_at",
+    "producer",
+    "payload"
+  ],
   "properties": {
-    "schema_id": { "const": "https://aseqs.dev/schemas/evidence-record.schema.json" },
-    "schema_version": { "const": "1.0.0" },
-    "document_id": { "$ref": "#/$defs/evidenceId" },
-    "created_at": { "type": "string", "format": "date-time" },
+    "schema_id": {
+      "const": "https://aseqs.dev/schemas/evidence-record.schema.json"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "document_id": {
+      "$ref": "#/$defs/evidenceId"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "producer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "id", "version"],
+      "required": [
+        "kind",
+        "id",
+        "version"
+      ],
       "properties": {
-        "kind": { "enum": ["aseqs_host", "adapter", "human", "ci_system", "external_tool"] },
-        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "version": { "type": "string", "minLength": 1, "maxLength": 100 }
+        "kind": {
+          "enum": [
+            "aseqs_host",
+            "adapter",
+            "human",
+            "ci_system",
+            "external_tool"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
       }
     },
     "payload": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["project_id", "revision", "activity_id", "outcome", "executed_at", "scope", "independence"],
+      "required": [
+        "project_id",
+        "revision",
+        "activity_id",
+        "outcome",
+        "executed_at",
+        "scope",
+        "independence",
+        "execution"
+      ],
       "properties": {
-        "project_id": { "$ref": "#/$defs/projectId" },
+        "project_id": {
+          "$ref": "#/$defs/projectId"
+        },
         "revision": {
           "oneOf": [
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["kind", "value"],
+              "required": [
+                "kind",
+                "value"
+              ],
               "properties": {
-                "kind": { "const": "vcs_commit" },
-                "value": { "type": "string", "pattern": "^[0-9a-f]{40,64}$" },
-                "repository": { "type": "string", "format": "uri" }
+                "kind": {
+                  "const": "vcs_commit"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40,64}$"
+                },
+                "repository": {
+                  "type": "string",
+                  "format": "uri"
+                }
               }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["kind", "value"],
+              "required": [
+                "kind",
+                "value"
+              ],
               "properties": {
-                "kind": { "const": "workspace_digest" },
-                "value": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+                "kind": {
+                  "const": "workspace_digest"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
               }
             },
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["kind", "reason"],
+              "required": [
+                "kind",
+                "reason"
+              ],
               "properties": {
-                "kind": { "const": "unknown" },
-                "reason": { "type": "string", "minLength": 1, "maxLength": 1000 }
+                "kind": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
               }
             }
           ]
         },
-        "activity_id": { "$ref": "#/$defs/activityId" },
-        "outcome": { "enum": ["pass", "fail", "inconclusive", "not_run", "not_applicable", "error"] },
-        "executed_at": { "type": "string", "format": "date-time" },
+        "activity_id": {
+          "$ref": "#/$defs/activityId"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "fail",
+            "inconclusive",
+            "not_run",
+            "not_applicable",
+            "error"
+          ]
+        },
+        "executed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
         "environment": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "os": { "type": "string", "maxLength": 200 },
-            "architecture": { "type": "string", "maxLength": 100 },
-            "runtime": { "type": "string", "maxLength": 200 },
-            "toolchain": { "type": "string", "maxLength": 500 }
+            "os": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "architecture": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "runtime": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "toolchain": {
+              "type": "string",
+              "maxLength": 500
+            }
           }
         },
         "scope": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["description", "limitations"],
+          "required": [
+            "description",
+            "limitations"
+          ],
           "properties": {
-            "description": { "type": "string", "minLength": 1, "maxLength": 4000 },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
             "limitations": {
               "type": "array",
-              "items": { "type": "string", "minLength": 1, "maxLength": 2000 },
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
               "maxItems": 100
             }
           }
@@ -88,42 +200,166 @@
         "independence": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["check_authorship", "oracle_origin", "execution_separation", "evaluator_kind", "producer_can_change_policy"],
+          "required": [
+            "check_authorship",
+            "oracle_origin",
+            "execution_separation",
+            "evaluator_kind",
+            "producer_can_change_policy"
+          ],
           "properties": {
-            "check_authorship": { "enum": ["implementation_agent", "separate_agent", "human", "external_tool", "unknown"] },
-            "oracle_origin": { "enum": ["requirement_derived", "external_contract", "implementation_derived", "human_defined", "unknown"] },
-            "execution_separation": { "enum": ["same_process", "separate_process", "separate_environment", "external_service", "unknown"] },
-            "evaluator_kind": { "enum": ["deterministic_machine", "formal_checker", "human_judgment", "model_judgment", "mixed", "unknown"] },
-            "producer_can_change_policy": { "type": "boolean" }
+            "check_authorship": {
+              "enum": [
+                "implementation_agent",
+                "separate_agent",
+                "human",
+                "external_tool",
+                "unknown"
+              ]
+            },
+            "oracle_origin": {
+              "enum": [
+                "requirement_derived",
+                "external_contract",
+                "implementation_derived",
+                "human_defined",
+                "unknown"
+              ]
+            },
+            "execution_separation": {
+              "enum": [
+                "same_process",
+                "separate_process",
+                "separate_environment",
+                "external_service",
+                "unknown"
+              ]
+            },
+            "evaluator_kind": {
+              "enum": [
+                "deterministic_machine",
+                "formal_checker",
+                "human_judgment",
+                "model_judgment",
+                "mixed",
+                "unknown"
+              ]
+            },
+            "producer_can_change_policy": {
+              "type": "boolean"
+            }
           }
         },
         "obligation_ids": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^(req|cst|asm)_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+          "items": {
+            "type": "string",
+            "pattern": "^(req|cst|asm)_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
         },
         "artifact_refs": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["digest", "size_bytes", "media_type"],
+            "required": [
+              "digest",
+              "size_bytes",
+              "media_type"
+            ],
             "properties": {
-              "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-              "size_bytes": { "type": "integer", "minimum": 0 },
-              "media_type": { "type": "string", "minLength": 1, "maxLength": 200 },
-              "display_name": { "type": "string", "maxLength": 255 }
+              "digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "media_type": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "display_name": {
+                "type": "string",
+                "maxLength": 255
+              }
             }
           }
         },
-        "supersedes": { "$ref": "#/$defs/evidenceId" }
+        "supersedes": {
+          "$ref": "#/$defs/evidenceId"
+        },
+        "execution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "invocation_id",
+            "started_at",
+            "finished_at",
+            "adapter_protocol_version",
+            "exit_status",
+            "granted_capabilities"
+          ],
+          "properties": {
+            "invocation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "started_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "finished_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "adapter_protocol_version": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+$"
+            },
+            "exit_status": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timed_out": {
+              "type": "boolean"
+            },
+            "granted_capabilities": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          }
+        }
       }
     }
   },
   "$defs": {
-    "uuid7": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
-    "evidenceId": { "type": "string", "pattern": "^evd_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
-    "projectId": { "type": "string", "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
-    "activityId": { "type": "string", "pattern": "^act_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    "uuid7": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "evidenceId": {
+      "type": "string",
+      "pattern": "^evd_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^prj_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "activityId": {
+      "type": "string",
+      "pattern": "^act_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
   }
 }
