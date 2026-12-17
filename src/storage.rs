@@ -963,8 +963,7 @@ impl SqliteStore {
             ));
         }
 
-        if let Some(current_size) = artifacts.size_if_present_with_lock(&lifecycle, digest)?
-        {
+        if let Some(current_size) = artifacts.size_if_present_with_lock(&lifecycle, digest)? {
             if current_size != observed_size_bytes {
                 return Err(StoreError::InvalidInput(
                     "artifact size changed after deletion authorization",
@@ -2011,7 +2010,10 @@ mod tests {
             .unwrap();
         assert_eq!(recovered.state, ArtifactRetirementState::DeletionCompleted);
         assert_eq!(
-            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .len(),
             3
         );
         std::fs::remove_dir_all(root).unwrap();
