@@ -149,6 +149,8 @@ pub enum StoreError {
     Policy(#[from] PolicyError),
     #[error(transparent)]
     Evaluation(#[from] EvaluationError),
+    #[error(transparent)]
+    Artifact(#[from] ArtifactStoreError),
     #[error("migration {0} checksum differs from the applied migration")]
     MigrationChecksumMismatch(i64),
     #[error("database contains unsupported migration version {0}")]
