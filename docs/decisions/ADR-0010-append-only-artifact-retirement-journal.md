@@ -77,7 +77,22 @@ The intended deletion protocol is:
 
 If the process crashes after authorization but before unlinking, recovery sees an authorized event and an existing object; it can revalidate and retry. If it crashes after unlinking but before completion is recorded, recovery sees an authorized event and a missing object; it can verify that no references exist and append completion. If removal fails while the object remains, recovery can append `deletion_failed` with the failure reason.
 
-The deletion and recovery operations are not implemented by this ADR's initial code change. Authorization is an intent record only: no API in the current implementation performs physical deletion.
+### 4. Physical collection and recovery implementation
+
+`SqliteStore::collect_authorized_artifact` is the only physical collection entry point. It acquires the exclusive lifecycle lock before opening an IMMEDIATE SQLite transaction. It then verifies:
+
+- the latest journal state is `deletion_authorized` (or returns the already-completed event idempotently);
+- the immutable `artifact_objects` size matches the authorized size;
+- the evidence reference count remains zero;
+- if the CAS object exists, it is a regular file, its digest verifies, and its size is unchanged.
+
+If the object exists, it is unlinked and the containing directory is synced on Unix before a completion event is appended and committed. If the object is already absent while the latest event is `deletion_authorized`, the method treats this as the crash window after unlink and before journal completion, and appends `deletion_completed` without attempting another unlink.
+
+If unlink fails while the object remains present, a `deletion_failed` event is appended and committed. If unlink succeeded but directory syncing reports an error, the authorization remains the latest durable journal state; a subsequent recovery call observes the absent object and records completion.
+
+The operation retains `artifact_objects` and all evidence history. A completed digest is terminal and cannot be retired again or reattached. The method is idempotent after completion.
+
+On non-Unix targets, the standard-library implementation does not flush the containing directory; it relies on the target filesystem's unlink durability semantics. The journal still detects the ordinary process-crash window, but power-loss durability is platform-dependent.
 
 ## Consequences
 
@@ -107,14 +122,15 @@ Implemented:
 - deletion-intent authorization with a second fresh check and append-only state transition;
 - rejection of new evidence attachments once retirement history exists;
 - journal loading with identifier, state-transition, and size-consistency validation;
-- tests for immutability, authorization, reattachment prevention, and rejection of recent or referenced objects.
+- locked physical removal with immutable metadata retention;
+- idempotent completion and recovery when the object is absent but authorization remains;
+- tests for immutability, authorization, reattachment prevention, rejection of recent or referenced objects, and the unlink/SQLite-commit crash window.
 
 Not implemented:
 
-- public authorization transition;
-- physical CAS deletion;
-- failure recording from a deletion attempt;
-- startup/recovery reconciliation;
-- staging-file recovery.
+- automatic startup scanning and recovery scheduling;
+- process-kill fault-injection tests across every transition;
+- conservative staging-file recovery;
+- power-loss durability guarantees on non-Unix platforms.
 
-No object or staging entry is deleted by the retirement journal.
+Only explicitly authorized CAS objects can be deleted through `collect_authorized_artifact`; staging entries are never deleted by this lifecycle.
