@@ -8,14 +8,28 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ObligationResult { Satisfied, Failed, Inconclusive, Blocked, Exempted }
+pub enum ObligationResult {
+    Satisfied,
+    Failed,
+    Inconclusive,
+    Blocked,
+    Exempted,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GateState { Pass, Fail, Inconclusive, Blocked }
+pub enum GateState {
+    Pass,
+    Fail,
+    Inconclusive,
+    Blocked,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReasonCode { pub code: String, pub evidence_id: Option<String> }
+pub struct ReasonCode {
+    pub code: String,
+    pub evidence_id: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObligationAssessment {
@@ -132,18 +146,40 @@ fn assess_obligation(
         ObligationResult::Inconclusive
     };
 
-    ObligationAssessment { obligation_id: obligation.id.clone(), result, reasons, accepted_evidence_ids: accepted }
+    ObligationAssessment {
+        obligation_id: obligation.id.clone(),
+        result,
+        reasons,
+        accepted_evidence_ids: accepted,
+    }
 }
 
 fn aggregate_gate(obligations: &[ObligationAssessment]) -> GateState {
-    if obligations.iter().any(|o| o.result == ObligationResult::Failed) { GateState::Fail }
-    else if obligations.iter().any(|o| o.result == ObligationResult::Blocked) { GateState::Blocked }
-    else if obligations.iter().any(|o| o.result == ObligationResult::Inconclusive) { GateState::Inconclusive }
-    else { GateState::Pass }
+    if obligations
+        .iter()
+        .any(|o| o.result == ObligationResult::Failed)
+    {
+        GateState::Fail
+    } else if obligations
+        .iter()
+        .any(|o| o.result == ObligationResult::Blocked)
+    {
+        GateState::Blocked
+    } else if obligations
+        .iter()
+        .any(|o| o.result == ObligationResult::Inconclusive)
+    {
+        GateState::Inconclusive
+    } else {
+        GateState::Pass
+    }
 }
 
 fn reason(code: &str, evidence_id: Option<&str>) -> ReasonCode {
-    ReasonCode { code: code.to_owned(), evidence_id: evidence_id.map(str::to_owned) }
+    ReasonCode {
+        code: code.to_owned(),
+        evidence_id: evidence_id.map(str::to_owned),
+    }
 }
 
 #[cfg(test)]
@@ -157,12 +193,15 @@ mod tests {
         let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
         let policy = Policy {
             id: "pol_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
-            gates: vec![GatePolicy { id: "gat_018f1f2a-7b3c-7abc-8def-0123456789ab".into(), obligations: vec![ObligationPolicy {
-                id: "req_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
-                allowed_activity_ids: vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
-                minimum_independence: IndependenceLevel::IndependentAgent,
-                require_current_revision: true,
-            }]}],
+            gates: vec![GatePolicy {
+                id: "gat_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+                obligations: vec![ObligationPolicy {
+                    id: "req_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+                    allowed_activity_ids: vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
+                    minimum_independence: IndependenceLevel::IndependentAgent,
+                    require_current_revision: true,
+                }],
+            }],
         };
         (policy, project, revision)
     }
@@ -207,17 +246,29 @@ mod tests {
         let (policy, project, revision) = fixture();
         let result = evaluate(&policy, &project, &revision, &[]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
-        assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_MISSING");
+        assert_eq!(
+            result.gates[0].obligations[0].reasons[0].code,
+            "EVIDENCE_MISSING"
+        );
     }
 
     #[test]
     fn revision_mismatch_is_not_accepted() {
         let (policy, project, revision) = fixture();
         let other = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
-        let item = evidence(&project, &other, EvidenceOutcome::Passed, "evd-old-revision");
+        let item = evidence(
+            &project,
+            &other,
+            EvidenceOutcome::Passed,
+            "evd-old-revision",
+        );
         let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
-        assert!(result.gates[0].obligations[0].accepted_evidence_ids.is_empty());
+        assert!(
+            result.gates[0].obligations[0]
+                .accepted_evidence_ids
+                .is_empty()
+        );
     }
 
     #[test]
@@ -248,7 +299,10 @@ mod tests {
         let item = evidence(&project, &revision, EvidenceOutcome::NotRun, "evd-not-run");
         let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
-        assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_NOT_RUN");
+        assert_eq!(
+            result.gates[0].obligations[0].reasons[0].code,
+            "EVIDENCE_NOT_RUN"
+        );
     }
 
     #[test]
@@ -258,17 +312,28 @@ mod tests {
         item.independence = IndependenceLevel::SelfCheck;
         let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
-        assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_INDEPENDENCE_INSUFFICIENT");
+        assert_eq!(
+            result.gates[0].obligations[0].reasons[0].code,
+            "EVIDENCE_INDEPENDENCE_INSUFFICIENT"
+        );
     }
 
     #[test]
     fn wrong_project_evidence_is_rejected() {
         let (policy, project, revision) = fixture();
         let other = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
-        let item = evidence(&other, &revision, EvidenceOutcome::Passed, "evd-other-project");
+        let item = evidence(
+            &other,
+            &revision,
+            EvidenceOutcome::Passed,
+            "evd-other-project",
+        );
         let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
-        assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_PROJECT_MISMATCH");
+        assert_eq!(
+            result.gates[0].obligations[0].reasons[0].code,
+            "EVIDENCE_PROJECT_MISMATCH"
+        );
     }
 
     proptest! {
