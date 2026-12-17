@@ -357,8 +357,9 @@ impl SqliteStore {
                 let (digest, size, references) = row?;
                 let size = u64::try_from(size)
                     .map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
-                let references = u64::try_from(references)
-                    .map_err(|_| StoreError::InvalidInput("stored artifact reference count is negative"))?;
+                let references = u64::try_from(references).map_err(|_| {
+                    StoreError::InvalidInput("stored artifact reference count is negative")
+                })?;
                 database.insert(digest, (size, references));
             }
         }
