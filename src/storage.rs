@@ -955,6 +955,45 @@ mod tests {
     }
 
     #[test]
+    fn artifact_audit_reports_reference_orphan_corruption_missing_and_staging() {
+        let root = std::env::temp_dir().join(format!("aseqs-audit-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+
+        let referenced = artifacts.put(b"referenced bytes").unwrap();
+        store.attach_artifact(&artifacts, &item.id, &referenced, "report").unwrap();
+        let missing = artifacts.put(b"missing bytes").unwrap();
+        store.attach_artifact(&artifacts, &item.id, &missing, "trace").unwrap();
+        let corrupt = artifacts.put(b"corrupt bytes").unwrap();
+        store.attach_artifact(&artifacts, &item.id, &corrupt, "log").unwrap();
+        let orphan = artifacts.put(b"unreferenced bytes").unwrap();
+
+        std::fs::remove_file(artifacts.object_path(&missing).unwrap()).unwrap();
+        std::fs::write(artifacts.object_path(&corrupt).unwrap(), b"tampered").unwrap();
+        std::fs::write(root.join(".staging/interrupted.tmp"), b"partial").unwrap();
+        std::fs::create_dir_all(root.join("sha256/not-a-shard")).unwrap();
+        std::fs::write(root.join("sha256/not-a-shard/object"), b"unknown").unwrap();
+
+        let report = store.audit_artifacts(&artifacts).unwrap();
+        let status_for = |digest: &ContentDigest| report.findings.iter()
+            .find(|finding| finding.identifier == digest.as_str())
+            .map(|finding| finding.status).unwrap();
+        assert_eq!(status_for(&referenced), ArtifactAuditStatus::Referenced);
+        assert_eq!(status_for(&missing), ArtifactAuditStatus::Missing);
+        assert_eq!(status_for(&corrupt), ArtifactAuditStatus::Corrupt);
+        assert_eq!(status_for(&orphan), ArtifactAuditStatus::Unreferenced);
+        assert!(report.findings.iter().any(|finding| finding.status == ArtifactAuditStatus::InvalidPath));
+        assert_eq!(report.staging_entries, vec!["interrupted.tmp"]);
+        assert!(artifacts.object_path(&orphan).unwrap().exists(), "audit must not delete objects");
+        assert!(root.join(".staging/interrupted.tmp").exists(), "audit must not delete staging entries");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn foreign_keys_reject_evidence_for_unregistered_revision() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
