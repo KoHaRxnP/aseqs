@@ -217,15 +217,15 @@ mod tests {
     #[test]
     fn traceability_rejects_dangling_and_duplicate_links() {
         let requirements = vec![Requirement {
-            id: "req_login".into(),
+            id: "req_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
             statement: "Users can sign in".into(),
             acceptance_criteria: vec!["Valid credentials establish a session".into()],
             priority: RequirementPriority::Must,
         }];
-        let known = std::collections::BTreeSet::from(["auth-contract".to_owned()]);
+        let known = std::collections::BTreeSet::from(["cst_018f1f2a-7b3c-7abc-8def-0123456789ac".to_owned()]);
         let link = RequirementVerificationLink {
             requirement_id: "req_login".into(),
-            obligation_id: "auth-contract".into(),
+            obligation_id: "cst_018f1f2a-7b3c-7abc-8def-0123456789ac".into(),
         };
         assert!(validate_traceability(&requirements, &[], &[], std::slice::from_ref(&link), &known).is_ok());
         assert!(matches!(
@@ -233,7 +233,7 @@ mod tests {
             Err(DomainModelError::DuplicateTraceabilityLink { .. })
         ));
         let dangling = RequirementVerificationLink {
-            requirement_id: "req_missing".into(),
+            requirement_id: "req_018f1f2a-7b3c-7abc-8def-0123456789ad".into(),
             obligation_id: "auth-contract".into(),
         };
         assert!(matches!(
@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn invalid_requirement_without_acceptance_criteria_is_rejected() {
         let requirement = Requirement {
-            id: "req_empty".into(),
+            id: "req_018f1f2a-7b3c-7abc-8def-0123456789ae".into(),
             statement: "A requirement".into(),
             acceptance_criteria: vec![],
             priority: RequirementPriority::Should,
