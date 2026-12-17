@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::canonical::{canonical_digest, CanonicalizationError, ContentDigest};
+use crate::canonical::{CanonicalizationError, ContentDigest, canonical_digest};
 use thiserror::Error;
 
 use crate::{
@@ -59,9 +59,7 @@ pub struct Assessment {
 }
 
 /// Digest the serialized assessment output; this is not a substitute for a digest of its full input set.
-pub fn assessment_digest(
-    assessment: &Assessment,
-) -> Result<ContentDigest, CanonicalizationError> {
+pub fn assessment_digest(assessment: &Assessment) -> Result<ContentDigest, CanonicalizationError> {
     canonical_digest(assessment)
 }
 
@@ -304,7 +302,6 @@ mod tests {
             ))
         ));
     }
-
 
     #[test]
     fn assessment_digest_is_deterministic_and_sensitive_to_decisions() {
