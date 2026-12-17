@@ -98,14 +98,17 @@ fn assess_obligation(
     let result = if outcomes.contains(&EvidenceOutcome::Failed) {
         reasons.push(reason("EVIDENCE_FAILED", None));
         ObligationResult::Failed
-    } else if outcomes.contains(&EvidenceOutcome::Passed) {
-        reasons.push(reason("OBLIGATION_SATISFIED", None));
-        ObligationResult::Satisfied
     } else if outcomes.contains(&EvidenceOutcome::Blocked) {
         reasons.push(reason("EVIDENCE_BLOCKED", None));
         ObligationResult::Blocked
+    } else if outcomes.contains(&EvidenceOutcome::Passed) {
+        reasons.push(reason("OBLIGATION_SATISFIED", None));
+        ObligationResult::Satisfied
     } else if outcomes.contains(&EvidenceOutcome::Inconclusive) {
         reasons.push(reason("EVIDENCE_INCONCLUSIVE", None));
+        ObligationResult::Inconclusive
+    } else if outcomes.contains(&EvidenceOutcome::NotRun) {
+        reasons.push(reason("EVIDENCE_NOT_RUN", None));
         ObligationResult::Inconclusive
     } else {
         reasons.push(reason("EVIDENCE_MISSING", None));
@@ -183,6 +186,26 @@ mod tests {
         ];
         let result = evaluate(&policy, &project, &revision, &items).unwrap();
         assert_eq!(result.gates[0].state, GateState::Fail);
+    }
+
+    #[test]
+    fn blocked_evidence_is_not_overridden_by_a_pass() {
+        let (policy, project, revision) = fixture();
+        let items = [
+            evidence(&project, &revision, EvidenceOutcome::Passed, "evd-pass"),
+            evidence(&project, &revision, EvidenceOutcome::Blocked, "evd-blocked"),
+        ];
+        let result = evaluate(&policy, &project, &revision, &items).unwrap();
+        assert_eq!(result.gates[0].state, GateState::Blocked);
+    }
+
+    #[test]
+    fn not_run_evidence_is_distinct_from_missing_evidence() {
+        let (policy, project, revision) = fixture();
+        let item = evidence(&project, &revision, EvidenceOutcome::NotRun, "evd-not-run");
+        let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
+        assert_eq!(result.gates[0].state, GateState::Inconclusive);
+        assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_NOT_RUN");
     }
 
     #[test]
