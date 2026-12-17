@@ -661,7 +661,13 @@ mod tests {
         let evidence = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
         let id = format!("ast_{}", uuid::Uuid::now_v7());
         assert!(matches!(
-            store.assess_and_store(&id, &policy, &project, &revision, std::slice::from_ref(&evidence)),
+            store.assess_and_store(
+                &id,
+                &policy,
+                &project,
+                &revision,
+                std::slice::from_ref(&evidence)
+            ),
             Err(StoreError::EvidenceNotPersisted(_))
         ));
         store.append_evidence(&evidence).unwrap();
