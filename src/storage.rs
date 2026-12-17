@@ -1958,8 +1958,9 @@ mod tests {
             "aseqs-retirement-recovery-{}",
             uuid::Uuid::now_v7()
         ));
+        let database_path = root.join("metadata.sqlite");
         let artifacts = ArtifactStore::open(&root).unwrap();
-        let mut store = SqliteStore::open_in_memory().unwrap();
+        let mut store = SqliteStore::open(&database_path).unwrap();
         let digest = artifacts.put(b"simulate crash after unlink").unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
         let modified = artifacts
@@ -2000,6 +2001,9 @@ mod tests {
             ArtifactRetirementState::DeletionAuthorized
         );
 
+        // Reopen the durable SQLite database as a new process would.
+        drop(store);
+        let mut store = SqliteStore::open(&database_path).unwrap();
         let recovered = store
             .collect_authorized_artifact(
                 &artifacts,
