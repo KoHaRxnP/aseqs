@@ -88,7 +88,7 @@ impl ArtifactStore {
         let path = self.object_path(digest)?;
         let mut file = File::open(&path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
-                ArtifactStoreError::NotFound(digest.to_string())
+                ArtifactStoreError::NotFound(digest.as_str().to_owned())
             } else {
                 ArtifactStoreError::Io(error)
             }
@@ -96,7 +96,7 @@ impl ArtifactStore {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         if digest_bytes(&bytes) != *digest {
-            return Err(ArtifactStoreError::DigestMismatch(digest.to_string()));
+            return Err(ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()));
         }
         Ok(bytes)
     }
@@ -110,7 +110,7 @@ impl ArtifactStore {
     /// Return the canonical on-disk location for a validated digest.
     pub fn object_path(&self, digest: &ContentDigest) -> Result<PathBuf, ArtifactStoreError> {
         let raw = digest.as_str().strip_prefix("sha256:")
-            .ok_or_else(|| ArtifactStoreError::DigestMismatch(digest.to_string()))?;
+            .ok_or_else(|| ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()))?;
         // ContentDigest validates lowercase hexadecimal and exact length.
         Ok(self.root.join("sha256").join(&raw[..2]).join(&raw[2..]))
     }
@@ -118,7 +118,7 @@ impl ArtifactStore {
     fn verify_at(&self, path: &Path, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
         let mut file = File::open(path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
-                ArtifactStoreError::NotFound(digest.to_string())
+                ArtifactStoreError::NotFound(digest.as_str().to_owned())
             } else {
                 ArtifactStoreError::Io(error)
             }
@@ -132,7 +132,7 @@ impl ArtifactStore {
         }
         let actual = format!("sha256:{:x}", hasher.finalize());
         if actual != digest.as_str() {
-            return Err(ArtifactStoreError::DigestMismatch(digest.to_string()));
+            return Err(ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()));
         }
         Ok(())
     }
