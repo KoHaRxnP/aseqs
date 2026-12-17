@@ -340,8 +340,39 @@
               }
             }
           }
+        },
+        "supersession_reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "supersedes"
+            ]
+          },
+          "then": {
+            "required": [
+              "supersession_reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "supersession_reason"
+            ]
+          },
+          "then": {
+            "required": [
+              "supersedes"
+            ]
+          }
+        }
+      ]
     }
   },
   "$defs": {
