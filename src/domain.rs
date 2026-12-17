@@ -210,6 +210,68 @@ pub struct Evidence {
     pub revision_is_known: bool,
 }
 
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum EvidenceSetError {
+    #[error("invalid evidence identifier: {0}")] InvalidEvidenceId(String),
+    #[error("duplicate evidence identifier: {0}")] DuplicateEvidenceId(String),
+    #[error("invalid activity identifier in evidence {0}")] InvalidActivityId(String),
+    #[error("invalid obligation identifier in evidence {0}")] InvalidObligationId(String),
+    #[error("duplicate obligation reference in evidence {0}")] DuplicateObligationReference(String),
+    #[error("evidence {evidence_id} supersedes missing evidence {superseded_id}")] MissingSupersededEvidence { evidence_id: String, superseded_id: String },
+    #[error("evidence {0} cannot supersede itself")] SelfSupersession(String),
+    #[error("evidence {0} has an invalid supersession reason")] InvalidSupersessionReason(String),
+    #[error("evidence {evidence_id} is incompatible with predecessor {superseded_id}")] IncompatibleSupersession { evidence_id: String, superseded_id: String },
+    #[error("evidence {0} has multiple superseding records")] MultipleSupersedingRecords(String),
+    #[error("evidence supersession graph contains a cycle")] SupersessionCycle,
+}
+
+/// Validate append-only evidence identity and correction relationships.
+pub fn validate_evidence_set(evidence: &[Evidence]) -> Result<(), EvidenceSetError> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut by_id = BTreeMap::new();
+    for item in evidence {
+        if validate_prefixed_uuid(&item.id, "evd").is_err() { return Err(EvidenceSetError::InvalidEvidenceId(item.id.clone())); }
+        if by_id.insert(item.id.as_str(), item).is_some() { return Err(EvidenceSetError::DuplicateEvidenceId(item.id.clone())); }
+        if validate_prefixed_uuid(&item.activity_id, "act").is_err() { return Err(EvidenceSetError::InvalidActivityId(item.id.clone())); }
+        let mut obligations = BTreeSet::new();
+        for id in &item.obligation_ids {
+            if !["req", "cst", "asm"].iter().any(|prefix| validate_prefixed_uuid(id, prefix).is_ok()) { return Err(EvidenceSetError::InvalidObligationId(item.id.clone())); }
+            if !obligations.insert(id) { return Err(EvidenceSetError::DuplicateObligationReference(item.id.clone())); }
+        }
+        if item.revision_is_known != item.revision_id.is_some() {
+            return Err(EvidenceSetError::IncompatibleSupersession { evidence_id: item.id.clone(), superseded_id: "revision-knowledge-invariant".into() });
+        }
+        match (&item.supersedes, &item.supersession_reason) {
+            (None, None) => {},
+            (Some(_), Some(reason)) if !reason.trim().is_empty() => {},
+            _ => return Err(EvidenceSetError::InvalidSupersessionReason(item.id.clone())),
+        }
+    }
+    let mut successors = BTreeMap::<&str, usize>::new();
+    for item in evidence {
+        let Some(previous_id) = item.supersedes.as_deref() else { continue };
+        if previous_id == item.id { return Err(EvidenceSetError::SelfSupersession(item.id.clone())); }
+        let Some(previous) = by_id.get(previous_id).copied() else {
+            return Err(EvidenceSetError::MissingSupersededEvidence { evidence_id: item.id.clone(), superseded_id: previous_id.into() });
+        };
+        if item.project_id != previous.project_id || item.revision_id != previous.revision_id || item.activity_id != previous.activity_id || item.obligation_ids != previous.obligation_ids {
+            return Err(EvidenceSetError::IncompatibleSupersession { evidence_id: item.id.clone(), superseded_id: previous_id.into() });
+        }
+        let count = successors.entry(previous_id).or_default();
+        *count += 1;
+        if *count > 1 { return Err(EvidenceSetError::MultipleSupersedingRecords(previous_id.into())); }
+    }
+    for item in evidence {
+        let mut visited = BTreeSet::new();
+        let mut cursor = Some(item.id.as_str());
+        while let Some(id) = cursor {
+            if !visited.insert(id) { return Err(EvidenceSetError::SupersessionCycle); }
+            cursor = by_id.get(id).and_then(|record| record.supersedes.as_deref());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
