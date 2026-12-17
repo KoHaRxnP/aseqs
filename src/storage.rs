@@ -779,21 +779,45 @@ impl SqliteStore {
             ))
         })?;
         let mut events = Vec::new();
+        let mut previous_state = None;
+        let mut previous_size = None;
         for row in rows {
-            let (event_id, digest, state, recorded_at, cutoff, size, reason) = row?;
-            events.push(ArtifactRetirementEvent {
+            let (event_id, digest_value, state_value, recorded_at, cutoff, size, reason) = row?;
+            validate_prefixed_uuid(&event_id, "ret")?;
+            if reason.trim().is_empty() {
+                return Err(StoreError::InvalidInput(
+                    "stored retirement event has an empty reason",
+                ));
+            }
+            let digest = ContentDigest::parse(digest_value)
+                .map_err(|_| StoreError::InvalidInput("stored retirement digest is invalid"))?;
+            let state = ArtifactRetirementState::parse(&state_value)?;
+            if !valid_retirement_transition(previous_state, state) {
+                return Err(StoreError::InvalidInput(
+                    "stored retirement journal has an invalid state transition",
+                ));
+            }
+            let observed_size_bytes = u64::try_from(size)
+                .map_err(|_| StoreError::InvalidInput("negative retirement object size"))?;
+            if previous_size.is_some_and(|previous| previous != observed_size_bytes) {
+                return Err(StoreError::InvalidInput(
+                    "stored retirement journal has inconsistent object sizes",
+                ));
+            }
+            let event = ArtifactRetirementEvent {
                 event_id,
-                digest: ContentDigest::parse(digest)
-                    .map_err(|_| StoreError::InvalidInput("stored retirement digest is invalid"))?,
-                state: ArtifactRetirementState::parse(&state)?,
+                digest,
+                state,
                 recorded_at_unix_seconds: u64::try_from(recorded_at)
                     .map_err(|_| StoreError::InvalidInput("negative retirement timestamp"))?,
                 cutoff_unix_seconds: u64::try_from(cutoff)
                     .map_err(|_| StoreError::InvalidInput("negative retirement cutoff"))?,
-                observed_size_bytes: u64::try_from(size)
-                    .map_err(|_| StoreError::InvalidInput("negative retirement object size"))?,
+                observed_size_bytes,
                 reason,
-            });
+            };
+            previous_state = Some(state);
+            previous_size = Some(observed_size_bytes);
+            events.push(event);
         }
         Ok(events)
     }
@@ -1099,6 +1123,36 @@ impl SqliteStore {
     }
 }
 
+fn valid_retirement_transition(
+    previous: Option<ArtifactRetirementState>,
+    next: ArtifactRetirementState,
+) -> bool {
+    matches!(
+        (previous, next),
+        (None, ArtifactRetirementState::CandidateRecorded)
+            | (
+                Some(ArtifactRetirementState::DeletionFailed),
+                ArtifactRetirementState::CandidateRecorded
+            )
+            | (
+                Some(ArtifactRetirementState::CandidateRecorded),
+                ArtifactRetirementState::DeletionAuthorized
+            )
+            | (
+                Some(ArtifactRetirementState::DeletionFailed),
+                ArtifactRetirementState::DeletionAuthorized
+            )
+            | (
+                Some(ArtifactRetirementState::DeletionAuthorized),
+                ArtifactRetirementState::DeletionCompleted
+            )
+            | (
+                Some(ArtifactRetirementState::DeletionAuthorized),
+                ArtifactRetirementState::DeletionFailed
+            )
+    )
+}
+
 fn append_retirement_event_tx(
     tx: &Transaction<'_>,
     event: &ArtifactRetirementEvent,
@@ -1115,36 +1169,11 @@ fn append_retirement_event_tx(
             |row| row.get(0),
         )
         .optional()?;
-    let valid_transition = match (
-        previous_state
-            .as_deref()
-            .map(ArtifactRetirementState::parse)
-            .transpose()?,
-        event.state,
-    ) {
-        (None, ArtifactRetirementState::CandidateRecorded) => true,
-        (
-            Some(ArtifactRetirementState::DeletionFailed),
-            ArtifactRetirementState::CandidateRecorded,
-        ) => true,
-        (
-            Some(ArtifactRetirementState::CandidateRecorded),
-            ArtifactRetirementState::DeletionAuthorized,
-        ) => true,
-        (
-            Some(ArtifactRetirementState::DeletionFailed),
-            ArtifactRetirementState::DeletionAuthorized,
-        ) => true,
-        (
-            Some(ArtifactRetirementState::DeletionAuthorized),
-            ArtifactRetirementState::DeletionCompleted,
-        ) => true,
-        (
-            Some(ArtifactRetirementState::DeletionAuthorized),
-            ArtifactRetirementState::DeletionFailed,
-        ) => true,
-        _ => false,
-    };
+    let previous_state = previous_state
+        .as_deref()
+        .map(ArtifactRetirementState::parse)
+        .transpose()?;
+    if !valid_retirement_transition(previous_state, event.state) {
     if !valid_transition {
         return Err(StoreError::InvalidInput(
             "invalid artifact retirement state transition",
