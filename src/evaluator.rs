@@ -176,6 +176,32 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn explicit_supersession_uses_corrected_record_and_retains_history_reason() {
+        let (policy, project, revision) = fixture();
+        let old = evidence(&project, &revision, EvidenceOutcome::Failed, "old");
+        let mut corrected = evidence(&project, &revision, EvidenceOutcome::Passed, "corrected");
+        corrected.supersedes = Some(old.id.clone());
+        corrected.supersession_reason = Some("The original runner parsed the test report incorrectly".into());
+        let result = evaluate(&policy, &project, &revision, &[old.clone(), corrected.clone()]).unwrap();
+        assert_eq!(result.gates[0].state, GateState::Pass);
+        let obligation = &result.gates[0].obligations[0];
+        assert_eq!(obligation.accepted_evidence_ids, vec![corrected.id]);
+        assert!(obligation.reasons.iter().any(|reason| reason.code == "EVIDENCE_SUPERSEDED" && reason.evidence_id.as_deref() == Some(&old.id)));
+    }
+
+    #[test]
+    fn malformed_evidence_set_prevents_assessment() {
+        let (policy, project, revision) = fixture();
+        let mut invalid = evidence(&project, &revision, EvidenceOutcome::Passed, "invalid");
+        invalid.id = "evd-not-a-uuid".into();
+        assert!(matches!(
+            evaluate(&policy, &project, &revision, &[invalid]),
+            Err(EvaluationError::Evidence(EvidenceSetError::InvalidEvidenceId(_)))
+        ));
+    }
+
     #[test]
     fn missing_evidence_is_inconclusive_not_pass() {
         let (policy, project, revision) = fixture();
