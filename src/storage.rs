@@ -540,6 +540,61 @@ mod tests {
     }
 
     #[test]
+    fn immutable_records_reject_updates_and_deletes() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+
+        assert!(store.connection.execute(
+            "UPDATE evidence SET payload_json = '{}' WHERE id = ?1",
+            params![item.id],
+        ).is_err());
+        assert!(store.connection.execute(
+            "DELETE FROM evidence WHERE id = ?1",
+            params![item.id],
+        ).is_err());
+        assert_eq!(store.load_evidence(&project).unwrap(), vec![item]);
+    }
+
+    #[test]
+    fn applied_migration_checksum_is_verified_on_reopen() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        store.connection.execute(
+            "UPDATE schema_migrations SET checksum = 'sha256:tampered' WHERE version = 1",
+            [],
+        ).unwrap();
+        assert!(matches!(
+            store.apply_migrations(),
+            Err(StoreError::MigrationChecksumMismatch(1))
+        ));
+    }
+
+    #[test]
+    fn file_database_survives_reopen_and_revalidates_evidence() {
+        let path = std::env::temp_dir().join(format!("aseqs-{}.sqlite", uuid::Uuid::now_v7()));
+        let (project_id, expected_evidence) = {
+            let mut store = SqliteStore::open(&path).unwrap();
+            let (project, revision) = setup(&mut store);
+            let policy = policy();
+            let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+            store.append_evidence(&item).unwrap();
+            (project, item)
+        };
+
+        {
+            let store = SqliteStore::open(&path).unwrap();
+            assert_eq!(store.schema_version().unwrap(), 2);
+            assert_eq!(store.load_evidence(&project_id).unwrap(), vec![expected_evidence]);
+        }
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
     fn assessment_rejects_unpersisted_or_modified_evidence() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision) = setup(&mut store);
