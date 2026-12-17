@@ -15,12 +15,12 @@ This document turns the logical architecture into an implementable baseline. It 
 | Schema contract | JSON Schema Draft 2020-12 | Schemas are versioned and published with examples. |
 | Canonical digest input | RFC 8785 JSON Canonicalization Scheme | Hash semantic payloads, not incidental serializer output. |
 | Hash | SHA-256 | Used for input digests and content-addressed artifacts. |
-| Metadata persistence | SQLite | Local transactional source of truth. |
+| Metadata persistence | SQLite via rusqlite 0.32.1 (bundled) | Local transactional source of truth; foreign keys, WAL, FULL synchronous durability, and checksummed migrations. |
 | Large artifacts | Content-addressed filesystem store | Database stores digest, media type, size, and relative object key. |
 | Adapter v1 | Subprocess + JSON Lines over stdio | Explicit capabilities, timeouts, and normalized outputs. |
 | Tests | Rust unit/integration tests; property testing where useful | Core policy tests do not require network access. |
 
-The initial canonicalization implementation pins `serde_json_canonicalizer` 0.3.2 for RFC 8785 output and uses `sha2` 0.10 for SHA-256. These choices must be reviewed for maintenance, license, security, and MSRV implications when the dependency lockfile is introduced.
+The initial canonicalization implementation pins `serde_json_canonicalizer` 0.3.2 for RFC 8785 output and uses `sha2` 0.10 for SHA-256. SQLite persistence pins `rusqlite` 0.32.1 with its bundled SQLite library. JSON Schema validation is a development dependency because it is currently used by integration tests only. These choices must be reviewed for maintenance, license, security, and MSRV implications when the dependency lockfile is introduced.
 
 ## 2. Why Rust
 
@@ -62,7 +62,7 @@ Large raw logs, test reports, and other artifacts are stored separately by SHA-2
 
 Artifact writes use a safe sequence: write to a temporary file, flush and close, verify digest, then atomically move into the content-addressed location. A database reference is committed only after the object is durable. Orphaned objects can be garbage-collected only after a conservative reachability scan.
 
-SQLite is local storage, not a multi-host shared database. Network filesystems and concurrent multi-process writers are not supported in the first release.
+SQLite is local storage, not a multi-host shared database. Network filesystems and concurrent multi-process writers are not supported in the first release. The current storage module enables foreign keys, WAL, FULL synchronous durability, and a five-second busy timeout. It uses checksummed transactional migrations and append-only triggers; see `sqlite-storage.md` for the implemented boundary and limitations.
 
 ## 5. Serialization and schema evolution
 
