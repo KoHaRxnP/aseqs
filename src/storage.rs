@@ -886,16 +886,17 @@ impl SqliteStore {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous: Option<(String, i64, i64, String, String)> = tx
+        let previous: Option<(String, i64, i64, String, String, i64)> = tx
             .query_row(
-                "SELECT state, observed_size_bytes, cutoff_unix_seconds, reason, event_id
+                "SELECT state, observed_size_bytes, cutoff_unix_seconds, reason, event_id,
+                        recorded_at_unix_seconds
                  FROM artifact_retirement_events
                  WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
                 params![digest.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             )
             .optional()?;
-        let Some((state_value, observed_size, cutoff, previous_reason, previous_id)) = previous
+        let Some((state_value, observed_size, cutoff, previous_reason, previous_id, previous_recorded_at)) = previous
         else {
             return Err(StoreError::InvalidInput(
                 "artifact has no retirement journal history",
@@ -912,7 +913,8 @@ impl SqliteStore {
                 event_id: previous_id,
                 digest: digest.clone(),
                 state,
-                recorded_at_unix_seconds: 0,
+                recorded_at_unix_seconds: u64::try_from(previous_recorded_at)
+                    .map_err(|_| StoreError::InvalidInput("negative retirement timestamp"))?,
                 cutoff_unix_seconds,
                 observed_size_bytes,
                 reason: previous_reason,
@@ -1859,6 +1861,134 @@ mod tests {
                 .is_err()
         );
         assert!(artifacts.object_path(&digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn authorized_collection_removes_object_and_keeps_metadata_history() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-retirement-collect-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"delete only after durable authorization").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Candidate is old and unreferenced",
+            )
+            .unwrap();
+        store
+            .authorize_artifact_retirement(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_001,
+                "Fresh eligibility check",
+            )
+            .unwrap();
+
+        let completed = store
+            .collect_authorized_artifact(
+                &artifacts,
+                &digest,
+                1_800_000_002,
+                "Physical collection",
+            )
+            .unwrap();
+        assert_eq!(completed.state, ArtifactRetirementState::DeletionCompleted);
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            3
+        );
+        let metadata_count: i64 = store
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM artifact_objects WHERE digest = ?1",
+                params![digest.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(metadata_count, 1);
+
+        let repeated = store
+            .collect_authorized_artifact(
+                &artifacts,
+                &digest,
+                1_800_000_003,
+                "Idempotent repeated collection",
+            )
+            .unwrap();
+        assert_eq!(repeated, completed);
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            3
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn collection_recovers_crash_after_unlink_before_completion_event() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-retirement-recovery-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"simulate crash after unlink").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Verified candidate",
+            )
+            .unwrap();
+        store
+            .authorize_artifact_retirement(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_001,
+                "Durable deletion intent",
+            )
+            .unwrap();
+
+        // Simulate a process crash in the unlink/SQLite-commit window:
+        // the filesystem operation happened, but no completion event exists.
+        let lifecycle = artifacts.lock_exclusive().unwrap();
+        assert!(artifacts.remove_with_lock(&lifecycle, &digest).unwrap());
+        drop(lifecycle);
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap().last().unwrap().state,
+            ArtifactRetirementState::DeletionAuthorized
+        );
+
+        let recovered = store
+            .collect_authorized_artifact(
+                &artifacts,
+                &digest,
+                1_800_000_002,
+                "Recovery observed object already absent",
+            )
+            .unwrap();
+        assert_eq!(recovered.state, ArtifactRetirementState::DeletionCompleted);
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            3
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
