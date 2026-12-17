@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
+    artifact_store::{ArtifactStore, ArtifactStoreError},
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
         Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
@@ -104,6 +105,32 @@ CREATE TRIGGER assessment_evidence_no_delete BEFORE DELETE ON assessment_evidenc
 BEGIN SELECT RAISE(ABORT, 'append-only assessment evidence links'); END;
 "#,
     ),
+    (
+        3,
+        r#"
+CREATE TABLE artifact_objects (
+    digest TEXT PRIMARY KEY NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT
+);
+CREATE TABLE evidence_artifacts (
+    evidence_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(length(trim(role)) > 0),
+    PRIMARY KEY(evidence_id, digest, role),
+    FOREIGN KEY(evidence_id) REFERENCES evidence(id),
+    FOREIGN KEY(digest) REFERENCES artifact_objects(digest)
+);
+CREATE TRIGGER artifact_objects_no_update BEFORE UPDATE ON artifact_objects
+BEGIN SELECT RAISE(ABORT, 'append-only artifact metadata'); END;
+CREATE TRIGGER artifact_objects_no_delete BEFORE DELETE ON artifact_objects
+BEGIN SELECT RAISE(ABORT, 'append-only artifact metadata'); END;
+CREATE TRIGGER evidence_artifacts_no_update BEFORE UPDATE ON evidence_artifacts
+BEGIN SELECT RAISE(ABORT, 'append-only evidence artifact links'); END;
+CREATE TRIGGER evidence_artifacts_no_delete BEFORE DELETE ON evidence_artifacts
+BEGIN SELECT RAISE(ABORT, 'append-only evidence artifact links'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -144,6 +171,14 @@ pub enum StoreError {
     InputDigestMismatch(String),
     #[error("invalid storage input: {0}")]
     InvalidInput(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactLink {
+    pub evidence_id: String,
+    pub digest: ContentDigest,
+    pub size_bytes: u64,
+    pub role: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +235,94 @@ impl SqliteStore {
             params![revision_id.as_str(), project_id.as_str()],
         )?;
         Ok(())
+    }
+
+    /// Register a verified immutable artifact and link it to persisted evidence.
+    ///
+    /// The object must already exist in the filesystem store. If the SQLite
+    /// transaction fails, the object remains an unreferenced immutable object;
+    /// this is safe and can be reclaimed by a future conservative collector.
+    pub fn attach_artifact(
+        &mut self,
+        artifacts: &ArtifactStore,
+        evidence_id: &str,
+        digest: &ContentDigest,
+        role: &str,
+    ) -> Result<ArtifactLink, StoreError> {
+        validate_prefixed_uuid(evidence_id, "evd")?;
+        if role.trim().is_empty() {
+            return Err(StoreError::InvalidInput("artifact role must not be empty"));
+        }
+        artifacts.verify(digest)?;
+        let size_bytes = artifacts.size(digest)?;
+        let size_i64 = i64::try_from(size_bytes)
+            .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
+
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let evidence_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM evidence WHERE id = ?1)",
+            params![evidence_id],
+            |row| row.get(0),
+        )?;
+        if !evidence_exists {
+            return Err(StoreError::EvidenceNotPersisted(evidence_id.to_owned()));
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
+            params![digest.as_str(), size_i64],
+        )?;
+        let stored_size: i64 = tx.query_row(
+            "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if stored_size != size_i64 {
+            return Err(StoreError::InvalidInput("artifact metadata size conflicts with object"));
+        }
+        tx.execute(
+            "INSERT INTO evidence_artifacts(evidence_id, digest, role) VALUES (?1, ?2, ?3)",
+            params![evidence_id, digest.as_str(), role],
+        )?;
+        tx.commit()?;
+        Ok(ArtifactLink {
+            evidence_id: evidence_id.to_owned(),
+            digest: digest.clone(),
+            size_bytes,
+            role: role.to_owned(),
+        })
+    }
+
+    /// List immutable artifact links for an evidence record.
+    pub fn load_artifact_links(&self, evidence_id: &str) -> Result<Vec<ArtifactLink>, StoreError> {
+        validate_prefixed_uuid(evidence_id, "evd")?;
+        let mut statement = self.connection.prepare(
+            "SELECT ea.evidence_id, ea.digest, ao.size_bytes, ea.role
+             FROM evidence_artifacts ea
+             JOIN artifact_objects ao ON ao.digest = ea.digest
+             WHERE ea.evidence_id = ?1 ORDER BY ea.digest, ea.role",
+        )?;
+        let rows = statement.query_map(params![evidence_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut links = Vec::new();
+        for row in rows {
+            let (evidence_id, digest, size, role) = row?;
+            let size_bytes = u64::try_from(size)
+                .map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
+            links.push(ArtifactLink {
+                evidence_id,
+                digest: ContentDigest::parse(digest)
+                    .map_err(|_| StoreError::InvalidInput("stored artifact digest is invalid"))?,
+                size_bytes,
+                role,
+            });
+        }
+        Ok(links)
     }
 
     /// Validate the complete stored history plus the candidate, then append atomically.
