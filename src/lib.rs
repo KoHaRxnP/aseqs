@@ -18,4 +18,4 @@ pub use evaluator::{
     ObligationResult, ReasonCode, assessment_digest, assessment_input_digest, evaluate,
 };
 pub use policy::*;
-pub use storage::{SqliteStore, StoreError, StoredAssessment};
+pub use storage::{ArtifactLink, SqliteStore, StoreError, StoredAssessment};
