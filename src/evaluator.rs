@@ -97,7 +97,10 @@ fn assess_obligation(
     let mut accepted = Vec::new();
     let mut outcomes = Vec::new();
 
-    for item in evidence\n        .iter()\n        .filter(|e| e.obligation_ids.iter().any(|id| id == &obligation.id))\n    {
+    for item in evidence
+        .iter()
+        .filter(|e| e.obligation_ids.iter().any(|id| id == &obligation.id))
+    {
         if superseded_ids.contains(&item.id) {
             reasons.push(reason("EVIDENCE_SUPERSEDED", Some(&item.id)));
             continue;
