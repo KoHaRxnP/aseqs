@@ -1,88 +1,100 @@
 # Roadmap
 
-This roadmap is outcome-driven. Phases may overlap, but a later capability must not be represented as complete until its acceptance criteria are demonstrated.
+This roadmap is outcome-driven. A checkbox means the artifact or behavior exists and has been inspected; it does not imply that a later runtime capability is complete.
 
-## Phase 0 — Foundation (current)
+## Phase 0 — Foundation and technical contract
 
 - [x] Establish mission, scope, and non-goals.
 - [x] Define initial product requirements and acceptance scenarios.
 - [x] Define logical architecture and trust boundaries.
 - [x] Define core domain concepts and gate semantics.
-- [ ] Decide implementation language/runtime and persistence strategy.
-- [ ] Define versioned interchange schemas.
+- [x] Select the Rust native CLI baseline.
+- [x] Select SQLite metadata persistence and content-addressed artifact storage.
+- [x] Define versioned JSON interchange, UUIDv7 identifiers, timestamps, and digest conventions.
+- [x] Define subprocess/JSONL adapter direction and its security limitations.
+- [x] Specify deterministic policy evaluation and gate aggregation.
+- [ ] Review the complete baseline against implementation-level edge cases.
+- [ ] Add schema fixtures and automated schema compatibility validation.
 
-**Exit:** foundational decisions are explicit, reviewed against requirements, and sufficient to implement a minimal vertical slice.
+**Exit:** implementation contracts are sufficiently explicit to begin a vertical slice. Remaining review items must not block the isolated domain/evaluator implementation.
 
-## Phase 1 — Deterministic assurance core
+## Phase 1 — Deterministic assurance core (next)
 
-- Project and revision model.
-- Requirement, constraint, and traceability model.
-- Verification activity and evidence model.
-- Versioned policy representation.
-- Pure deterministic gate evaluator.
-- Explainable assessment output.
-- Unit and property tests for invariants and policy semantics.
+- [ ] Establish Cargo project, supported toolchain, lint policy, and CI.
+- [ ] Implement validated identifiers and project/revision value objects.
+- [ ] Implement requirement, constraint, assumption, and traceability domain types.
+- [ ] Implement verification activity and evidence domain types.
+- [ ] Implement policy types and semantic validation.
+- [ ] Implement pure deterministic obligation and gate evaluator.
+- [ ] Implement assessment and stable reason-code output.
+- [ ] Add unit, property, and adversarial policy tests.
+- [ ] Demonstrate all initial acceptance scenarios from FR-001 through FR-041.
 
-**Exit:** acceptance scenarios FR-001 through FR-041 can be demonstrated without external services.
+**Exit:** the evaluator can produce reproducible, explainable assessments from in-memory normalized inputs without network access or persistence.
 
 ## Phase 2 — Local persistence and CLI
 
-- Local database or append-only store, selected by ADR.
-- Schema migrations and validation.
-- CLI initialization, import, evaluate, and report commands.
-- Reproducible export and stable exit codes.
+- [ ] Implement SQLite schema and checksummed migrations.
+- [ ] Implement append-only evidence behavior and supersession.
+- [ ] Implement content-addressed artifact writes and safe garbage collection.
+- [ ] Implement project initialization and revision capture.
+- [ ] Implement evidence import with strict validation.
+- [ ] Implement assess and report commands with stable exit codes.
+- [ ] Add end-to-end tests using temporary project directories.
 
-**Exit:** a developer can assess a local project end-to-end.
+**Exit:** a developer can assess a local project end-to-end and reproduce the result from exported inputs.
 
 ## Phase 3 — Verification adapters
 
-- Test runner and build adapters.
-- Static analysis and type-check adapters.
-- Dependency and security evidence adapters.
-- Adapter contract test suite.
-- Timeout, cancellation, and failure semantics.
+- [ ] Implement adapter manifest and capability validation.
+- [ ] Implement subprocess lifecycle, timeout, cancellation, and output bounds.
+- [ ] Implement JSONL protocol v1 request/response validation.
+- [ ] Implement one reference test-runner adapter.
+- [ ] Add adapter contract and hostile-output tests.
+- [ ] Add static-analysis and build adapters.
 
-**Exit:** adapters produce validated evidence and cannot bypass policy evaluation.
+**Exit:** adapter failures and malformed outputs cannot become passing evidence.
 
 ## Phase 4 — Specification and architecture intelligence
 
-- Requirement ambiguity and contradiction analysis.
-- Acceptance-criteria quality checks.
-- Requirement-to-verification gap analysis.
-- Architecture boundary and dependency conformance.
-- Advisory findings separated from deterministic facts.
+- [ ] Add requirement ambiguity and contradiction analysis.
+- [ ] Add acceptance-criteria quality checks.
+- [ ] Add requirement-to-verification gap analysis.
+- [ ] Add architecture boundary and dependency conformance.
+- [ ] Separate advisory model findings from deterministic facts.
+- [ ] Evaluate precision, recall, false-positive cost, and usefulness.
 
-**Exit:** analysis is evaluated for precision, recall, false-positive cost, and usefulness; model outputs remain proposals until validated.
+**Exit:** analysis is useful and measurable; model outputs remain proposals until validated.
 
 ## Phase 5 — Independent verification
 
-- Test adequacy analysis.
-- Mutation testing integration.
-- Property-based and contract testing integrations.
-- Differential and metamorphic checks where appropriate.
-- Independent review protocol and conflict-of-interest metadata.
+- [ ] Add test adequacy analysis.
+- [ ] Integrate mutation testing.
+- [ ] Integrate property-based and contract testing.
+- [ ] Add differential and metamorphic checks where appropriate.
+- [ ] Define independent review protocol and conflict-of-interest metadata.
 
-**Exit:** the system can characterize the strength and limitations of verification evidence rather than simply count checks.
+**Exit:** ASEQS characterizes verification strength and limitations rather than merely counting checks.
 
 ## Phase 6 — Agent and CI integrations
 
-- Agent-neutral submission protocol.
-- CI provider integrations.
-- Permission and approval policies.
-- Controlled merge/release action adapters.
+- [ ] Define agent-neutral submission protocol.
+- [ ] Add CI provider integrations.
+- [ ] Implement explicit authority and approval policies.
+- [ ] Add controlled merge/release action adapters.
 
-**Exit:** an agent can complete a bounded engineering workflow while quality evaluation and authority remain separately enforced.
+**Exit:** agents can complete bounded workflows while quality evaluation and action authorization remain separate.
 
 ## Phase 7 — Operational maturity
 
-- Multi-project support.
-- Evidence retention and export policies.
-- Performance and scale improvements based on measured needs.
-- Security review, threat model, and hardening.
-- Compatibility and upgrade guarantees.
+- [ ] Add multi-project support where justified.
+- [ ] Define evidence retention and export policies.
+- [ ] Improve performance based on measured bottlenecks.
+- [ ] Complete threat modeling, security review, and hardening.
+- [ ] Define compatibility and upgrade guarantees.
 
-**Exit:** a documented, tested release suitable for adoption by external projects.
+**Exit:** documented and tested release suitable for adoption by external projects.
 
 ## Continuous validation
 
-ASEQS must use itself in CI as soon as the core exists. This is not proof of universal quality, but it provides a real dogfooding loop. Every roadmap phase must include tests, documentation, and a review of whether the system is solving an actual engineering problem rather than accumulating abstractions.
+ASEQS must use itself in CI as soon as the core exists. Dogfooding is a feedback mechanism, not proof of universal quality. Every phase must include tests, documentation, and a review of whether the system is solving an actual engineering problem rather than accumulating abstractions.
