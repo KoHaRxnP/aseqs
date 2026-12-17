@@ -224,7 +224,7 @@ mod tests {
         }];
         let known = std::collections::BTreeSet::from(["cst_018f1f2a-7b3c-7abc-8def-0123456789ac".to_owned()]);
         let link = RequirementVerificationLink {
-            requirement_id: "req_login".into(),
+            requirement_id: "req_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
             obligation_id: "cst_018f1f2a-7b3c-7abc-8def-0123456789ac".into(),
         };
         assert!(validate_traceability(&requirements, &[], &[], std::slice::from_ref(&link), &known).is_ok());
@@ -234,7 +234,7 @@ mod tests {
         ));
         let dangling = RequirementVerificationLink {
             requirement_id: "req_018f1f2a-7b3c-7abc-8def-0123456789ad".into(),
-            obligation_id: "auth-contract".into(),
+            obligation_id: "cst_018f1f2a-7b3c-7abc-8def-0123456789ac".into(),
         };
         assert!(matches!(
             validate_traceability(&requirements, &[], &[], &[dangling], &known),
