@@ -57,6 +57,131 @@ impl<'de> Deserialize<'de> for RevisionId {
     }
 }
 
+/// A stakeholder need expressed in a form that can be traced to verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Requirement {
+    pub id: String,
+    pub statement: String,
+    pub acceptance_criteria: Vec<String>,
+    pub priority: RequirementPriority,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequirementPriority { Must, Should, Could }
+
+/// A rule that limits acceptable solutions or implementation choices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Constraint {
+    pub id: String,
+    pub statement: String,
+    pub scope: ConstraintScope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConstraintScope { Product, Architecture, Implementation, Operations, Security }
+
+/// An explicitly recorded proposition used during engineering decisions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assumption {
+    pub id: String,
+    pub statement: String,
+    pub impact_if_false: AssumptionImpact,
+    pub status: AssumptionStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssumptionImpact { Low, Medium, High, Critical }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssumptionStatus { Unvalidated, Supported, Rejected }
+
+/// Explicit edge from a requirement to an obligation that verifies it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequirementVerificationLink {
+    pub requirement_id: String,
+    pub obligation_id: String,
+}
+
+/// Validates identifier uniqueness, required text, and traceability endpoints.
+/// It intentionally does not infer links or silently repair incomplete models.
+pub fn validate_traceability(
+    requirements: &[Requirement],
+    constraints: &[Constraint],
+    assumptions: &[Assumption],
+    links: &[RequirementVerificationLink],
+    known_obligation_ids: &std::collections::BTreeSet<String>,
+) -> Result<(), DomainModelError> {
+    use std::collections::BTreeSet;
+
+    let mut ids = BTreeSet::new();
+    for requirement in requirements {
+        if requirement.id.trim().is_empty() || requirement.statement.trim().is_empty()
+            || requirement.acceptance_criteria.is_empty()
+            || requirement.acceptance_criteria.iter().any(|c| c.trim().is_empty()) {
+            return Err(DomainModelError::InvalidRequirement(requirement.id.clone()));
+        }
+        if !ids.insert(requirement.id.as_str()) {
+            return Err(DomainModelError::DuplicateIdentifier(requirement.id.clone()));
+        }
+    }
+    for constraint in constraints {
+        if constraint.id.trim().is_empty() || constraint.statement.trim().is_empty() {
+            return Err(DomainModelError::InvalidConstraint(constraint.id.clone()));
+        }
+        if !ids.insert(constraint.id.as_str()) {
+            return Err(DomainModelError::DuplicateIdentifier(constraint.id.clone()));
+        }
+    }
+    for assumption in assumptions {
+        if assumption.id.trim().is_empty() || assumption.statement.trim().is_empty() {
+            return Err(DomainModelError::InvalidAssumption(assumption.id.clone()));
+        }
+        if !ids.insert(assumption.id.as_str()) {
+            return Err(DomainModelError::DuplicateIdentifier(assumption.id.clone()));
+        }
+    }
+
+    let requirement_ids: BTreeSet<_> = requirements.iter().map(|r| r.id.as_str()).collect();
+    let mut seen_links = BTreeSet::new();
+    for link in links {
+        if !requirement_ids.contains(link.requirement_id.as_str()) {
+            return Err(DomainModelError::UnknownRequirement(link.requirement_id.clone()));
+        }
+        if !known_obligation_ids.contains(&link.obligation_id) {
+            return Err(DomainModelError::UnknownObligation(link.obligation_id.clone()));
+        }
+        if !seen_links.insert((link.requirement_id.as_str(), link.obligation_id.as_str())) {
+            return Err(DomainModelError::DuplicateTraceabilityLink {
+                requirement_id: link.requirement_id.clone(),
+                obligation_id: link.obligation_id.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum DomainModelError {
+    #[error("invalid requirement: {0}")]
+    InvalidRequirement(String),
+    #[error("invalid constraint: {0}")]
+    InvalidConstraint(String),
+    #[error("invalid assumption: {0}")]
+    InvalidAssumption(String),
+    #[error("duplicate domain identifier: {0}")]
+    DuplicateIdentifier(String),
+    #[error("traceability references unknown requirement: {0}")]
+    UnknownRequirement(String),
+    #[error("traceability references unknown obligation: {0}")]
+    UnknownObligation(String),
+    #[error("duplicate traceability link: {requirement_id} -> {obligation_id}")]
+    DuplicateTraceabilityLink { requirement_id: String, obligation_id: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerificationActivity {
     pub id: String,
@@ -88,6 +213,48 @@ pub struct Evidence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traceability_rejects_dangling_and_duplicate_links() {
+        let requirements = vec![Requirement {
+            id: "req_login".into(),
+            statement: "Users can sign in".into(),
+            acceptance_criteria: vec!["Valid credentials establish a session".into()],
+            priority: RequirementPriority::Must,
+        }];
+        let known = std::collections::BTreeSet::from(["auth-contract".to_owned()]);
+        let link = RequirementVerificationLink {
+            requirement_id: "req_login".into(),
+            obligation_id: "auth-contract".into(),
+        };
+        assert!(validate_traceability(&requirements, &[], &[], std::slice::from_ref(&link), &known).is_ok());
+        assert!(matches!(
+            validate_traceability(&requirements, &[], &[], &[link.clone(), link.clone()], &known),
+            Err(DomainModelError::DuplicateTraceabilityLink { .. })
+        ));
+        let dangling = RequirementVerificationLink {
+            requirement_id: "req_missing".into(),
+            obligation_id: "auth-contract".into(),
+        };
+        assert!(matches!(
+            validate_traceability(&requirements, &[], &[], &[dangling], &known),
+            Err(DomainModelError::UnknownRequirement(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_requirement_without_acceptance_criteria_is_rejected() {
+        let requirement = Requirement {
+            id: "req_empty".into(),
+            statement: "A requirement".into(),
+            acceptance_criteria: vec![],
+            priority: RequirementPriority::Should,
+        };
+        assert!(matches!(
+            validate_traceability(&[requirement], &[], &[], &[], &std::collections::BTreeSet::new()),
+            Err(DomainModelError::InvalidRequirement(_))
+        ));
+    }
 
     #[test]
     fn identifiers_require_prefix_and_uuidv7() {
