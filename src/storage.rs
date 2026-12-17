@@ -109,7 +109,7 @@ BEGIN SELECT RAISE(ABORT, 'append-only assessment evidence links'); END;
         3,
         r#"
 CREATE TABLE artifact_objects (
-    digest TEXT PRIMARY KEY NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
     size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
     inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT
 );
@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 2);
+        assert_eq!(store.schema_version().unwrap(), 3);
     }
 
     #[test]
@@ -799,6 +799,39 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
         let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn artifact_reference_requires_persisted_evidence_and_verified_object() {
+        let root = std::env::temp_dir().join(format!("aseqs-cas-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        let digest = artifacts.put(b"test execution log").unwrap();
+
+        assert!(matches!(
+            store.attach_artifact(&artifacts, &item.id, &digest, "test-log"),
+            Err(StoreError::EvidenceNotPersisted(_))
+        ));
+        store.append_evidence(&item).unwrap();
+        let link = store.attach_artifact(&artifacts, &item.id, &digest, "test-log").unwrap();
+        assert_eq!(link.evidence_id, item.id);
+        assert_eq!(link.digest, digest);
+        assert_eq!(link.size_bytes, b"test execution log".len() as u64);
+        assert_eq!(store.load_artifact_links(&item.id).unwrap(), vec![link.clone()]);
+        assert!(store.attach_artifact(&artifacts, &item.id, &digest, "test-log").is_err());
+
+        assert!(store.connection.execute(
+            "UPDATE artifact_objects SET size_bytes = 0 WHERE digest = ?1",
+            params![digest.as_str()]
+        ).is_err());
+        assert!(store.connection.execute(
+            "DELETE FROM evidence_artifacts WHERE evidence_id = ?1",
+            params![item.id]
+        ).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
