@@ -101,6 +101,13 @@ impl ArtifactStore {
         Ok(bytes)
     }
 
+    /// Return the verified object's byte length.
+    pub fn size(&self, digest: &ContentDigest) -> Result<u64, ArtifactStoreError> {
+        self.verify(digest)?;
+        let metadata = fs::metadata(self.object_path(digest)?)?;
+        Ok(metadata.len())
+    }
+
     /// Return whether the object exists and is internally consistent.
     pub fn verify(&self, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
         let path = self.object_path(digest)?;
