@@ -782,7 +782,9 @@ impl SqliteStore {
         reason: &str,
     ) -> Result<ArtifactRetirementEvent, StoreError> {
         if reason.trim().is_empty() {
-            return Err(StoreError::InvalidInput("retirement reason must not be empty"));
+            return Err(StoreError::InvalidInput(
+                "retirement reason must not be empty",
+            ));
         }
         let lifecycle = artifacts.lock_exclusive()?;
         artifacts.verify_with_lock(&lifecycle, digest)?;
@@ -1775,8 +1777,10 @@ mod tests {
 
     #[test]
     fn retirement_authorization_rechecks_and_appends_intent_only() {
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-retirement-authorize-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-retirement-authorize-{}",
+            uuid::Uuid::now_v7()
+        ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"authorized but not yet deleted").unwrap();
