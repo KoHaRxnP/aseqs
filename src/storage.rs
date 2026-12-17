@@ -7,13 +7,20 @@ use thiserror::Error;
 
 use crate::{
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
-    domain::{Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set, validate_prefixed_uuid},
-    evaluator::{Assessment, EvaluationError, assessment_digest, assessment_input_digest, evaluate},
+    domain::{
+        Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
+        validate_prefixed_uuid,
+    },
+    evaluator::{
+        Assessment, EvaluationError, assessment_digest, assessment_input_digest, evaluate,
+    },
     policy::{Policy, PolicyError},
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
-    (1, r#"
+    (
+        1,
+        r#"
 CREATE TABLE projects (
     id TEXT NOT NULL UNIQUE,
     inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT
@@ -66,8 +73,11 @@ CREATE TABLE assessment_evidence (
     FOREIGN KEY(assessment_id) REFERENCES assessments(id),
     FOREIGN KEY(evidence_id) REFERENCES evidence(id)
 );
-"#),
-    (2, r#"
+"#,
+    ),
+    (
+        2,
+        r#"
 CREATE TRIGGER projects_no_update BEFORE UPDATE ON projects
 BEGIN SELECT RAISE(ABORT, 'append-only project identity'); END;
 CREATE TRIGGER projects_no_delete BEFORE DELETE ON projects
@@ -92,7 +102,8 @@ CREATE TRIGGER assessment_evidence_no_update BEFORE UPDATE ON assessment_evidenc
 BEGIN SELECT RAISE(ABORT, 'append-only assessment evidence links'); END;
 CREATE TRIGGER assessment_evidence_no_delete BEFORE DELETE ON assessment_evidence
 BEGIN SELECT RAISE(ABORT, 'append-only assessment evidence links'); END;
-"#),
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -179,7 +190,11 @@ impl SqliteStore {
         Ok(())
     }
 
-    pub fn register_revision(&mut self, project_id: &ProjectId, revision_id: &RevisionId) -> Result<(), StoreError> {
+    pub fn register_revision(
+        &mut self,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+    ) -> Result<(), StoreError> {
         self.connection.execute(
             "INSERT INTO revisions(id, project_id) VALUES (?1, ?2)",
             params![revision_id.as_str(), project_id.as_str()],
@@ -189,7 +204,9 @@ impl SqliteStore {
 
     /// Validate the complete stored history plus the candidate, then append atomically.
     pub fn append_evidence(&mut self, evidence: &Evidence) -> Result<ContentDigest, StoreError> {
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut history = load_all_evidence_tx(&tx)?;
         history.push(evidence.clone());
         validate_evidence_set(&history)?;
@@ -251,13 +268,17 @@ impl SqliteStore {
         let assessment_json = String::from_utf8(canonical_json(&assessment)?)
             .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
 
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         for item in evidence {
-            let stored: Option<(String, String)> = tx.query_row(
-                "SELECT payload_json, payload_digest FROM evidence WHERE id = ?1",
-                params![item.id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).optional()?;
+            let stored: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT payload_json, payload_digest FROM evidence WHERE id = ?1",
+                    params![item.id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
             let Some((stored_payload, stored_digest)) = stored else {
                 return Err(StoreError::EvidenceNotPersisted(item.id.clone()));
             };
@@ -299,20 +320,30 @@ impl SqliteStore {
     }
 
     pub fn load_assessment(&self, assessment_id: &str) -> Result<StoredAssessment, StoreError> {
-        let row = self.connection.query_row(
-            "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
+        let row = self
+            .connection
+            .query_row(
+                "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
                     a.payload_json, p.payload_json
              FROM assessments a
              JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
              WHERE a.id = ?1",
-            params![assessment_id],
-            |row| Ok((
-                row.get::<_, String>(0)?, row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?, row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?, row.get::<_, String>(5)?,
-                row.get::<_, String>(6)?, row.get::<_, String>(7)?,
-            )),
-        ).optional()?.ok_or(StoreError::InvalidInput("assessment does not exist"))?;
+                params![assessment_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, String>(7)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(StoreError::InvalidInput("assessment does not exist"))?;
 
         let assessment: Assessment = serde_json::from_str(&row.4)?;
         let policy: Policy = serde_json::from_str(&row.5)?;
@@ -320,7 +351,9 @@ impl SqliteStore {
             return Err(StoreError::PolicyIdentityMismatch(assessment_id.to_owned()));
         }
         if assessment.project_id.as_str() != row.6 || assessment.revision_id.as_str() != row.7 {
-            return Err(StoreError::AssessmentIdentityMismatch(assessment_id.to_owned()));
+            return Err(StoreError::AssessmentIdentityMismatch(
+                assessment_id.to_owned(),
+            ));
         }
         let actual_policy_digest = canonical_digest(&policy)?;
         if actual_policy_digest.as_str() != row.1 {
@@ -355,7 +388,9 @@ impl SqliteStore {
 
         let actual_output_digest = assessment_digest(&assessment)?;
         if actual_output_digest.as_str() != row.3 {
-            return Err(StoreError::AssessmentDigestMismatch(assessment_id.to_owned()));
+            return Err(StoreError::AssessmentDigestMismatch(
+                assessment_id.to_owned(),
+            ));
         }
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
@@ -385,9 +420,9 @@ impl SqliteStore {
             );",
         )?;
         let applied: Vec<(i64, String)> = {
-            let mut statement = self.connection.prepare(
-                "SELECT version, checksum FROM schema_migrations ORDER BY version",
-            )?;
+            let mut statement = self
+                .connection
+                .prepare("SELECT version, checksum FROM schema_migrations ORDER BY version")?;
             let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             rows.collect::<Result<_, _>>()?
         };
@@ -405,7 +440,10 @@ impl SqliteStore {
         }
 
         for (version, sql) in MIGRATIONS {
-            if applied.iter().any(|(applied_version, _)| applied_version == version) {
+            if applied
+                .iter()
+                .any(|(applied_version, _)| applied_version == version)
+            {
                 continue;
             }
             let checksum = migration_checksum(sql);
@@ -436,9 +474,8 @@ fn decode_verified_evidence(payload: &str, expected_digest: &str) -> Result<Evid
 }
 
 fn load_all_evidence_tx(tx: &Transaction<'_>) -> Result<Vec<Evidence>, StoreError> {
-    let mut statement = tx.prepare(
-        "SELECT payload_json, payload_digest FROM evidence ORDER BY id ASC",
-    )?;
+    let mut statement =
+        tx.prepare("SELECT payload_json, payload_digest FROM evidence ORDER BY id ASC")?;
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
@@ -482,7 +519,12 @@ mod tests {
         }
     }
 
-    fn evidence(project: &ProjectId, revision: &RevisionId, policy: &Policy, outcome: EvidenceOutcome) -> Evidence {
+    fn evidence(
+        project: &ProjectId,
+        revision: &RevisionId,
+        policy: &Policy,
+        outcome: EvidenceOutcome,
+    ) -> Evidence {
         Evidence {
             id: format!("evd_{}", uuid::Uuid::now_v7()),
             project_id: project.clone(),
@@ -521,7 +563,9 @@ mod tests {
         branch.supersession_reason = Some("Second correction".into());
         assert!(matches!(
             store.append_evidence(&branch),
-            Err(StoreError::Evidence(EvidenceSetError::MultipleSupersedingRecords(_)))
+            Err(StoreError::Evidence(
+                EvidenceSetError::MultipleSupersedingRecords(_)
+            ))
         ));
         assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
     }
@@ -534,7 +578,9 @@ mod tests {
         let evidence = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
         store.append_evidence(&evidence).unwrap();
         let id = format!("ast_{}", uuid::Uuid::now_v7());
-        let saved = store.assess_and_store(&id, &policy, &project, &revision, &[evidence]).unwrap();
+        let saved = store
+            .assess_and_store(&id, &policy, &project, &revision, &[evidence])
+            .unwrap();
         assert_eq!(saved.assessment.gates[0].state, GateState::Pass);
         assert_eq!(store.load_assessment(&id).unwrap(), saved);
     }
