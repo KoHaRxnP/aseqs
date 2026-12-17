@@ -70,7 +70,7 @@ A plan is diagnostic and may become stale. A later apply operation must reacquir
 
 Recovery must be idempotent. Every destructive transition must be recoverable if the process stops between recording intent and unlinking the object, or between unlinking and recording completion. The lifecycle event state machine and reconciliation rules must be defined before enabling deletion.
 
-The initial implementation will not delete CAS objects, staging files, or historical SQLite rows. It will establish and test coordination first, then introduce dry-run planning, then add the durable retirement journal and deletion protocol.
+The current implementation establishes shared/exclusive advisory locking and a dry-run planner. The planner uses an explicit Unix-time cutoff, considers only digest-valid objects with zero evidence references and matching metadata sizes, and reports invalid, corrupt, unreadable, referenced, too-recent, or timestamp-unavailable entries as blocked. Staging entries are reported but never scheduled. The plan is diagnostic and must be recomputed under exclusive access before any future deletion. No CAS objects, staging files, or historical SQLite rows are deleted.
 
 ## Consequences
 
