@@ -10,7 +10,7 @@ ASEQS is a quality and governance foundation for autonomous software engineering
 
 The foundational product and technical contracts are established. The selected baseline is a Rust native CLI, SQLite metadata store, content-addressed artifact storage, versioned JSON contracts, and subprocess-based adapters. The next milestone is the deterministic in-memory assurance core.
 
-This repository does not claim that autonomous software quality has been solved. Assessments must expose their scope, evidence, limitations, and uncertainty.
+This repository does not claim that autonomous software quality has been solved. Assessments must expose their scope, evidence, limitations, and uncertainty. The first executable Rust vertical slice now contains validated project/revision identifiers, policy validation, evidence eligibility checks, deterministic obligation/gate aggregation, and unit/property tests. The CLI is currently a bootstrap entry point; persistence and evidence import are not implemented yet.
 
 ## Design principles
 
@@ -59,7 +59,7 @@ See the ADRs for rationale and trade-offs. Exact dependency versions and support
 
 ## Development
 
-The runtime has not yet been implemented. See [CONTRIBUTING.md](CONTRIBUTING.md) for engineering expectations and [the roadmap](docs/roadmap.md) for the next implementation milestone.
+Build with `cargo build`, run checks with `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets --all-features`. See [CONTRIBUTING.md](CONTRIBUTING.md) for engineering expectations and [the roadmap](docs/roadmap.md) for the next implementation milestone.
 
 ## License
 
