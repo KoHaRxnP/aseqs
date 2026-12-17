@@ -324,7 +324,7 @@ impl SqliteStore {
             .connection
             .query_row(
                 "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
-                    a.payload_json, p.payload_json
+                    a.payload_json, p.payload_json, a.project_id, a.revision_id
              FROM assessments a
              JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
              WHERE a.id = ?1",
