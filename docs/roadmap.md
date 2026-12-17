@@ -41,7 +41,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Persist evidence append-only in SQLite with transactional uniqueness and supersession constraints.
 - [x] Implement content-addressed artifact writes, reads, deduplication, and digest verification.
 - [ ] Implement conservative artifact garbage collection and orphan staging cleanup.
-- [ ] Persist artifact metadata and evidence-to-artifact references in SQLite.
+- [x] Persist immutable artifact metadata and evidence-to-artifact references in SQLite.
 - [ ] Coordinate artifact publication and SQLite reference commits with crash-safe recovery.
 - [ ] Implement project initialization and revision capture.
 - [ ] Implement evidence import with strict validation.
