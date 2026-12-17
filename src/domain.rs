@@ -1,17 +1,17 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ProjectId(String);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct RevisionId(String);
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum IdentifierError {
-    #[error("identifier must use the {0}_ prefix and contain a UUID")]
+    #[error("identifier must use the {0}_ prefix and contain a UUIDv7")]
     Invalid(&'static str),
 }
 
@@ -37,7 +37,24 @@ fn validate_prefixed_uuid(value: &str, prefix: &'static str) -> Result<(), Ident
     let Some(raw) = value.strip_prefix(&format!("{prefix}_")) else {
         return Err(IdentifierError::Invalid(prefix));
     };
-    uuid::Uuid::parse_str(raw).map(|_| ()).map_err(|_| IdentifierError::Invalid(prefix))
+    let parsed = uuid::Uuid::parse_str(raw).map_err(|_| IdentifierError::Invalid(prefix))?;
+    if parsed.get_version_num() != 7 {
+        return Err(IdentifierError::Invalid(prefix));
+    }
+    Ok(())
+}
+
+// Deserialization must enforce the same invariant as the public constructors.
+impl<'de> Deserialize<'de> for ProjectId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for RevisionId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,22 +65,11 @@ pub struct VerificationActivity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum EvidenceOutcome {
-    Passed,
-    Failed,
-    Inconclusive,
-    Blocked,
-    NotRun,
-}
+pub enum EvidenceOutcome { Passed, Failed, Inconclusive, Blocked, NotRun }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum IndependenceLevel {
-    SelfCheck,
-    SameAgentDifferentContext,
-    IndependentAgent,
-    ExternalTool,
-}
+pub enum IndependenceLevel { SelfCheck, SameAgentDifferentContext, IndependentAgent, ExternalTool }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
@@ -84,10 +90,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn project_id_requires_prefix_and_uuid() {
-        let id = uuid::Uuid::nil();
+    fn identifiers_require_prefix_and_uuidv7() {
+        let id = uuid::Uuid::now_v7();
         assert!(ProjectId::parse(format!("prj_{id}")).is_ok());
         assert!(ProjectId::parse(format!("req_{id}")).is_err());
         assert!(ProjectId::parse("prj_not-a-uuid").is_err());
+        assert!(ProjectId::parse(format!("prj_{}", uuid::Uuid::nil())).is_err());
+    }
+
+    #[test]
+    fn deserialization_cannot_bypass_identifier_validation() {
+        assert!(serde_json::from_str::<ProjectId>(r#""prj_not-a-uuid""#).is_err());
     }
 }
