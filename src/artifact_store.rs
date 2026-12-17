@@ -86,28 +86,16 @@ impl ArtifactStore {
     /// Acquire a shared lifecycle lock. Writers and attachments use shared
     /// access; a future collector must acquire exclusive access.
     pub(crate) fn lock_shared(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
-        self.lock_lifecycle(false)
+        self.lock_lifecycle()
     }
 
-    /// Acquire exclusive lifecycle access for maintenance operations.
-    pub(crate) fn lock_exclusive(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
-        self.lock_lifecycle(true)
-    }
-
-    fn lock_lifecycle(
-        &self,
-        exclusive: bool,
-    ) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
+    fn lock_lifecycle(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .open(self.root.join(".aseqs-lifecycle.lock"))?;
-        if exclusive {
-            FileExt::lock_exclusive(&file)?;
-        } else {
-            FileExt::lock_shared(&file)?;
-        }
+        FileExt::lock_shared(&file)?;
         Ok(ArtifactLifecycleGuard { _file: file })
     }
 
