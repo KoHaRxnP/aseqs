@@ -7,6 +7,7 @@ pub mod canonical;
 pub mod domain;
 pub mod evaluator;
 pub mod policy;
+pub mod storage;
 
 pub use canonical::*;
 pub use domain::*;
@@ -15,3 +16,4 @@ pub use evaluator::{
     ObligationResult, ReasonCode, assessment_digest, assessment_input_digest, evaluate,
 };
 pub use policy::*;
+pub use storage::{SqliteStore, StoreError, StoredAssessment};
