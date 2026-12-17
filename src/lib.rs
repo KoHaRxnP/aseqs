@@ -12,6 +12,6 @@ pub use canonical::*;
 pub use domain::*;
 pub use evaluator::{
     Assessment, EvaluationError, GateDecision, GateState, ObligationResult, ReasonCode,
-    assessment_digest, evaluate,
+    assessment_digest, assessment_input_digest, evaluate, ASSESSMENT_INPUT_DIGEST_CONTRACT,
 };
 pub use policy::*;
