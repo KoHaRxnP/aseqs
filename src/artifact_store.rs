@@ -1,0 +1,193 @@
+//! Filesystem-backed content-addressed artifact storage.
+//!
+//! Artifacts are immutable and addressed by their SHA-256 digest. Writes stage
+//! bytes in the store, fsync the staged file, and publish with a no-clobber
+//! hard link so concurrent writers cannot replace an existing object.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+use crate::canonical::{ContentDigest, DigestFormatError};
+
+#[derive(Debug, Error)]
+pub enum ArtifactStoreError {
+    #[error("artifact I/O failed: {0}")]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    InvalidDigest(#[from] DigestFormatError),
+    #[error("artifact content does not match its address: {0}")]
+    DigestMismatch(String),
+    #[error("artifact digest is not present: {0}")]
+    NotFound(String),
+    #[error("artifact store root must be a directory")]
+    InvalidRoot,
+}
+
+/// Immutable SHA-256-addressed filesystem storage.
+#[derive(Debug, Clone)]
+pub struct ArtifactStore {
+    root: PathBuf,
+}
+
+impl ArtifactStore {
+    /// Open or initialize a store directory.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self, ArtifactStoreError> {
+        let root = root.as_ref().to_path_buf();
+        fs::create_dir_all(&root)?;
+        if !root.is_dir() {
+            return Err(ArtifactStoreError::InvalidRoot);
+        }
+        let staging = root.join(".staging");
+        fs::create_dir_all(staging)?;
+        Ok(Self { root })
+    }
+
+    /// Store bytes once and return their stable content address.
+    ///
+    /// Repeated writes of identical bytes are idempotent. Existing objects are
+    /// verified before being accepted; they are never overwritten.
+    pub fn put(&self, bytes: &[u8]) -> Result<ContentDigest, ArtifactStoreError> {
+        let digest = digest_bytes(bytes);
+        let destination = self.object_path(&digest)?;
+        let parent = destination.parent().ok_or(ArtifactStoreError::InvalidRoot)?;
+        fs::create_dir_all(parent)?;
+
+        if destination.exists() {
+            self.verify_at(&destination, &digest)?;
+            return Ok(digest);
+        }
+
+        let staging = self.root.join(".staging");
+        let temporary = staging.join(format!("{}.tmp", uuid::Uuid::now_v7()));
+        let write_result = (|| -> Result<(), ArtifactStoreError> {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            match fs::hard_link(&temporary, &destination) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    self.verify_at(&destination, &digest)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_file(&temporary);
+        write_result?;
+        Ok(digest)
+    }
+
+    /// Read an object and verify its bytes against the requested digest.
+    pub fn get(&self, digest: &ContentDigest) -> Result<Vec<u8>, ArtifactStoreError> {
+        let path = self.object_path(digest)?;
+        let mut file = File::open(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ArtifactStoreError::NotFound(digest.to_string())
+            } else {
+                ArtifactStoreError::Io(error)
+            }
+        })?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if digest_bytes(&bytes) != *digest {
+            return Err(ArtifactStoreError::DigestMismatch(digest.to_string()));
+        }
+        Ok(bytes)
+    }
+
+    /// Return whether the object exists and is internally consistent.
+    pub fn verify(&self, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
+        let path = self.object_path(digest)?;
+        self.verify_at(&path, digest)
+    }
+
+    /// Return the canonical on-disk location for a validated digest.
+    pub fn object_path(&self, digest: &ContentDigest) -> Result<PathBuf, ArtifactStoreError> {
+        let raw = digest.as_str().strip_prefix("sha256:")
+            .ok_or_else(|| ArtifactStoreError::DigestMismatch(digest.to_string()))?;
+        // ContentDigest validates lowercase hexadecimal and exact length.
+        Ok(self.root.join("sha256").join(&raw[..2]).join(&raw[2..]))
+    }
+
+    fn verify_at(&self, path: &Path, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
+        let mut file = File::open(path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ArtifactStoreError::NotFound(digest.to_string())
+            } else {
+                ArtifactStoreError::Io(error)
+            }
+        })?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 { break; }
+            hasher.update(&buffer[..count]);
+        }
+        let actual = format!("sha256:{:x}", hasher.finalize());
+        if actual != digest.as_str() {
+            return Err(ArtifactStoreError::DigestMismatch(digest.to_string()));
+        }
+        Ok(())
+    }
+}
+
+fn digest_bytes(bytes: &[u8]) -> ContentDigest {
+    let digest = format!("sha256:{:x}", Sha256::digest(bytes));
+    // SHA-256 formatting is guaranteed to satisfy ContentDigest's constructor.
+    ContentDigest::parse(digest).expect("SHA-256 output is a valid content digest")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_store() -> (PathBuf, ArtifactStore) {
+        let path = std::env::temp_dir().join(format!("aseqs-artifacts-{}", uuid::Uuid::now_v7()));
+        let store = ArtifactStore::open(&path).unwrap();
+        (path, store)
+    }
+
+    #[test]
+    fn writes_deduplicates_reads_and_verifies() {
+        let (path, store) = temporary_store();
+        let bytes = b"reproducible verification report";
+        let first = store.put(bytes).unwrap();
+        let second = store.put(bytes).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(store.get(&first).unwrap(), bytes);
+        store.verify(&first).unwrap();
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn different_bytes_have_different_addresses() {
+        let (path, store) = temporary_store();
+        assert_ne!(store.put(b"alpha").unwrap(), store.put(b"beta").unwrap());
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn missing_objects_are_reported() {
+        let (path, store) = temporary_store();
+        let digest = digest_bytes(b"not stored");
+        assert!(matches!(store.get(&digest), Err(ArtifactStoreError::NotFound(_))));
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn detects_corrupted_object_bytes() {
+        let (path, store) = temporary_store();
+        let digest = store.put(b"original").unwrap();
+        let object = store.object_path(&digest).unwrap();
+        fs::write(object, b"tampered").unwrap();
+        assert!(matches!(store.verify(&digest), Err(ArtifactStoreError::DigestMismatch(_))));
+        fs::remove_dir_all(path).unwrap();
+    }
+}
