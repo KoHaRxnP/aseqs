@@ -58,6 +58,13 @@ pub struct Assessment {
     pub gates: Vec<GateDecision>,
 }
 
+/// Digest the serialized assessment output; this is not a substitute for a digest of its full input set.
+pub fn assessment_digest(
+    assessment: &Assessment,
+) -> Result<ContentDigest, CanonicalizationError> {
+    canonical_digest(assessment)
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum EvaluationError {
     #[error(transparent)]
@@ -296,6 +303,20 @@ mod tests {
                 EvidenceSetError::InvalidEvidenceId(_)
             ))
         ));
+    }
+
+
+    #[test]
+    fn assessment_digest_is_deterministic_and_sensitive_to_decisions() {
+        let (policy, project, revision) = fixture();
+        let assessment = evaluate(&policy, &project, &revision, &[]).unwrap();
+        let first = assessment_digest(&assessment).unwrap();
+        let second = assessment_digest(&assessment).unwrap();
+        assert_eq!(first, second);
+
+        let mut changed = assessment.clone();
+        changed.gates[0].state = GateState::Fail;
+        assert_ne!(first, assessment_digest(&changed).unwrap());
     }
 
     #[test]
