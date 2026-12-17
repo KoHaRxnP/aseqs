@@ -19,9 +19,9 @@ CREATE TABLE projects (
     inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT
 );
 CREATE TABLE revisions (
-    id TEXT PRIMARY KEY NOT NULL,
+    id TEXT NOT NULL UNIQUE,
     project_id TEXT NOT NULL,
-    inserted_sequence INTEGER NOT NULL UNIQUE,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     UNIQUE(project_id, id),
     FOREIGN KEY(project_id) REFERENCES projects(id)
 );
@@ -121,6 +121,12 @@ pub enum StoreError {
     EvidencePayloadMismatch(String),
     #[error("stored assessment digest does not match its payload: {0}")]
     AssessmentDigestMismatch(String),
+    #[error("stored evidence digest does not match its payload: {0}")]
+    EvidenceDigestMismatch(String),
+    #[error("stored policy digest does not match its payload: {0}")]
+    PolicyDigestMismatch(String),
+    #[error("stored assessment input digest does not match its inputs: {0}")]
+    InputDigestMismatch(String),
     #[error("invalid storage input: {0}")]
     InvalidInput(&'static str),
 }
@@ -336,10 +342,13 @@ impl SqliteStore {
             rows.collect::<Result<_, _>>()?
         };
 
-        for (version, checksum) in &applied {
-            let Some((_, sql)) = MIGRATIONS.iter().find(|(candidate, _)| candidate == version) else {
+        for (index, (version, checksum)) in applied.iter().enumerate() {
+            let Some((expected_version, sql)) = MIGRATIONS.get(index) else {
                 return Err(StoreError::UnsupportedMigration(*version));
             };
+            if expected_version != version {
+                return Err(StoreError::UnsupportedMigration(*version));
+            }
             if migration_checksum(sql) != *checksum {
                 return Err(StoreError::MigrationChecksumMismatch(*version));
             }
