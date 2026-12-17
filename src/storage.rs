@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,9 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    artifact_store::{ArtifactStore, ArtifactStoreError},
+    artifact_store::{
+        ArtifactInventoryIntegrity, ArtifactStore, ArtifactStoreError,
+    },
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
         Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
@@ -183,6 +185,31 @@ pub struct ArtifactLink {
     pub role: String,
 }
 
+/// Classification produced by the read-only artifact integrity audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArtifactAuditStatus {
+    Referenced, Unreferenced, Missing, Corrupt, SizeMismatch, InvalidPath, Unreadable, InvalidMetadata,
+}
+
+/// One finding from an artifact audit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactAuditFinding {
+    /// Content digest, or the relative path when no valid digest can be derived.
+    pub identifier: String,
+    pub status: ArtifactAuditStatus,
+    pub database_size_bytes: Option<u64>,
+    pub filesystem_size_bytes: Option<u64>,
+    pub reference_count: u64,
+    pub path: Option<String>,
+}
+
+/// Read-only comparison of SQLite artifact metadata and the filesystem CAS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactAuditReport {
+    pub findings: Vec<ArtifactAuditFinding>,
+    /// Names under the staging directory; age and deletion safety are not inferred.
+    pub staging_entries: Vec<String>,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAssessment {
     pub id: String,
@@ -298,6 +325,74 @@ impl SqliteStore {
         })
     }
 
+    /// Compare SQLite artifact metadata with a verified filesystem inventory.
+    ///
+    /// This operation is read-only. It never removes objects or staging files.
+    pub fn audit_artifacts(&self, artifacts: &ArtifactStore) -> Result<ArtifactAuditReport, StoreError> {
+        let inventory = artifacts.inventory()?;
+        let mut database = BTreeMap::<String, (u64, u64)>::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT ao.digest, ao.size_bytes, COUNT(ea.digest)
+                 FROM artifact_objects ao
+                 LEFT JOIN evidence_artifacts ea ON ea.digest = ao.digest
+                 GROUP BY ao.digest, ao.size_bytes ORDER BY ao.digest",
+            )?;
+            let rows = statement.query_map([], |row| Ok((
+                row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?,
+            )))?;
+            for row in rows {
+                let (digest, size, references) = row?;
+                let size = u64::try_from(size).map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
+                let references = u64::try_from(references).map_err(|_| StoreError::InvalidInput("stored artifact reference count is negative"))?;
+                database.insert(digest, (size, references));
+            }
+        }
+
+        let mut findings = Vec::new();
+        let mut seen_database = std::collections::BTreeSet::new();
+        for object in inventory.objects {
+            let Some(digest) = object.digest else {
+                findings.push(ArtifactAuditFinding {
+                    identifier: object.relative_path.clone(), status: ArtifactAuditStatus::InvalidPath,
+                    database_size_bytes: None, filesystem_size_bytes: object.size_bytes,
+                    reference_count: 0, path: Some(object.relative_path),
+                });
+                continue;
+            };
+            let key = digest.as_str().to_owned();
+            let metadata = database.get(&key).copied();
+            if metadata.is_some() { seen_database.insert(key.clone()); }
+            let (database_size_bytes, reference_count) = metadata
+                .map(|(size, references)| (Some(size), references)).unwrap_or((None, 0));
+            let status = match object.integrity {
+                ArtifactInventoryIntegrity::InvalidAddress => ArtifactAuditStatus::InvalidPath,
+                ArtifactInventoryIntegrity::Corrupt => ArtifactAuditStatus::Corrupt,
+                ArtifactInventoryIntegrity::Unreadable => ArtifactAuditStatus::Unreadable,
+                ArtifactInventoryIntegrity::Valid => match metadata {
+                    Some((database_size, _)) if Some(database_size) != object.size_bytes => ArtifactAuditStatus::SizeMismatch,
+                    Some((_, references)) if references > 0 => ArtifactAuditStatus::Referenced,
+                    _ => ArtifactAuditStatus::Unreferenced,
+                },
+            };
+            findings.push(ArtifactAuditFinding {
+                identifier: key, status, database_size_bytes, filesystem_size_bytes: object.size_bytes,
+                reference_count, path: Some(object.relative_path),
+            });
+        }
+        for (digest, (database_size, references)) in database {
+            if seen_database.contains(&digest) { continue; }
+            let status = if ContentDigest::parse(digest.clone()).is_ok() {
+                ArtifactAuditStatus::Missing
+            } else { ArtifactAuditStatus::InvalidMetadata };
+            findings.push(ArtifactAuditFinding {
+                identifier: digest, status, database_size_bytes: Some(database_size),
+                filesystem_size_bytes: None, reference_count: references, path: None,
+            });
+        }
+        findings.sort_by(|left, right| left.identifier.cmp(&right.identifier));
+        Ok(ArtifactAuditReport { findings, staging_entries: inventory.staging_entries })
+    }
     /// List immutable artifact links for an evidence record.
     pub fn load_artifact_links(&self, evidence_id: &str) -> Result<Vec<ArtifactLink>, StoreError> {
         validate_prefixed_uuid(evidence_id, "evd")?;
