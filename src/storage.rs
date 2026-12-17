@@ -125,6 +125,10 @@ pub enum StoreError {
     EvidenceDigestMismatch(String),
     #[error("stored policy digest does not match its payload: {0}")]
     PolicyDigestMismatch(String),
+    #[error("stored policy identity does not match its row: {0}")]
+    PolicyIdentityMismatch(String),
+    #[error("stored assessment identity does not match its row: {0}")]
+    AssessmentIdentityMismatch(String),
     #[error("stored assessment input digest does not match its inputs: {0}")]
     InputDigestMismatch(String),
     #[error("invalid storage input: {0}")]
@@ -249,15 +253,15 @@ impl SqliteStore {
 
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for item in evidence {
-            let stored: Option<String> = tx.query_row(
-                "SELECT payload_json FROM evidence WHERE id = ?1",
+            let stored: Option<(String, String)> = tx.query_row(
+                "SELECT payload_json, payload_digest FROM evidence WHERE id = ?1",
                 params![item.id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional()?;
-            let Some(stored) = stored else {
+            let Some((stored_payload, stored_digest)) = stored else {
                 return Err(StoreError::EvidenceNotPersisted(item.id.clone()));
             };
-            let stored_evidence: Evidence = serde_json::from_str(&stored)?;
+            let stored_evidence = decode_verified_evidence(&stored_payload, &stored_digest)?;
             if stored_evidence != *item {
                 return Err(StoreError::EvidencePayloadMismatch(item.id.clone()));
             }
@@ -306,11 +310,18 @@ impl SqliteStore {
                 row.get::<_, String>(0)?, row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?, row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?, row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?, row.get::<_, String>(7)?,
             )),
         ).optional()?.ok_or(StoreError::InvalidInput("assessment does not exist"))?;
 
         let assessment: Assessment = serde_json::from_str(&row.4)?;
         let policy: Policy = serde_json::from_str(&row.5)?;
+        if policy.id != row.0 {
+            return Err(StoreError::PolicyIdentityMismatch(assessment_id.to_owned()));
+        }
+        if assessment.project_id.as_str() != row.6 || assessment.revision_id.as_str() != row.7 {
+            return Err(StoreError::AssessmentIdentityMismatch(assessment_id.to_owned()));
+        }
         let actual_policy_digest = canonical_digest(&policy)?;
         if actual_policy_digest.as_str() != row.1 {
             return Err(StoreError::PolicyDigestMismatch(assessment_id.to_owned()));
