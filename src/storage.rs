@@ -289,7 +289,6 @@ pub struct ArtifactGcPlan {
     pub staging_entries: Vec<String>,
 }
 
-
 /// Durable states in the append-only artifact retirement journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -316,7 +315,9 @@ impl ArtifactRetirementState {
             "deletion_authorized" => Ok(Self::DeletionAuthorized),
             "deletion_completed" => Ok(Self::DeletionCompleted),
             "deletion_failed" => Ok(Self::DeletionFailed),
-            _ => Err(StoreError::InvalidInput("unknown artifact retirement state")),
+            _ => Err(StoreError::InvalidInput(
+                "unknown artifact retirement state",
+            )),
         }
     }
 }
@@ -664,7 +665,6 @@ impl SqliteStore {
             staging_entries: inventory.staging_entries,
         })
     }
-
 
     /// Record a verified, aged, unreferenced object as a retirement candidate.
     ///
@@ -1159,7 +1159,9 @@ fn append_retirement_event_tx(
 ) -> Result<(), StoreError> {
     validate_prefixed_uuid(&event.event_id, "ret")?;
     if event.reason.trim().is_empty() {
-        return Err(StoreError::InvalidInput("retirement reason must not be empty"));
+        return Err(StoreError::InvalidInput(
+            "retirement reason must not be empty",
+        ));
     }
     let previous_state: Option<String> = tx
         .query_row(
@@ -1630,8 +1632,8 @@ mod tests {
 
     #[test]
     fn retirement_candidate_rejects_recent_and_referenced_objects() {
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-retirement-guard-{}", uuid::Uuid::now_v7()));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-retirement-guard-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision) = setup(&mut store);
@@ -1686,8 +1688,8 @@ mod tests {
     #[test]
     fn retirement_journal_enforces_state_transitions() {
         let mut store = SqliteStore::open_in_memory().unwrap();
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-retirement-state-{}", uuid::Uuid::now_v7()));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-retirement-state-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let digest = artifacts.put(b"state transition object").unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
