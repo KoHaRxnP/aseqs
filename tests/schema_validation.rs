@@ -74,3 +74,52 @@ fn policy_schema_rejects_empty_gates_and_unknown_fields() {
     });
     assert!(!validator.is_valid(&invalid_unknown_field));
 }
+
+#[test]
+fn evidence_schema_requires_reason_when_superseding() {
+    let (_, source) = SCHEMAS.iter().find(|(name, _)| *name == "evidence-record").unwrap();
+    let schema: Value = serde_json::from_str(source).unwrap();
+    let validator = jsonschema::draft202012::options()
+        .offline()
+        .should_validate_formats(true)
+        .build(&schema)
+        .unwrap();
+
+    let mut record = serde_json::json!({
+        "schema_id": "https://aseqs.dev/schemas/evidence-record.schema.json",
+        "schema_version": "1.0.0",
+        "document_id": "evd_018f1f2a-7b3c-7abc-8def-0123456789ac",
+        "created_at": "2026-12-17T00:00:00Z",
+        "producer": {"kind": "external_tool", "id": "test-runner", "version": "1.0.0"},
+        "payload": {
+            "project_id": "prj_018f1f2a-7b3c-7abc-8def-0123456789ab",
+            "revision": {"kind": "vcs_commit", "value": "0123456789012345678901234567890123456789"},
+            "activity_id": "act_018f1f2a-7b3c-7abc-8def-0123456789ab",
+            "outcome": "pass",
+            "executed_at": "2026-12-17T00:00:00Z",
+            "scope": {"description": "Unit tests", "limitations": []},
+            "independence": {
+                "check_authorship": "external_tool",
+                "oracle_origin": "requirement_derived",
+                "execution_separation": "separate_process",
+                "evaluator_kind": "deterministic_machine",
+                "producer_can_change_policy": false
+            },
+            "execution": {
+                "invocation_id": "run-1",
+                "started_at": "2026-12-17T00:00:00Z",
+                "finished_at": "2026-12-17T00:00:01Z",
+                "adapter_protocol_version": "1.0",
+                "exit_status": 0,
+                "granted_capabilities": []
+            },
+            "supersedes": "evd_018f1f2a-7b3c-7abc-8def-0123456789ab"
+        }
+    });
+
+    assert!(!validator.is_valid(&record));
+    record["payload"]["supersession_reason"] = Value::String("Corrected malformed prior output".into());
+    assert!(validator.is_valid(&record));
+    record["payload"].as_object_mut().unwrap().remove("supersedes");
+    assert!(!validator.is_valid(&record));
+}
