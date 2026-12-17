@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -61,6 +62,14 @@ pub struct ArtifactStore {
     root: PathBuf,
 }
 
+/// Holds a store-scoped advisory lock for the lifetime of the guard.
+///
+/// The lock file is intentionally persistent; the operating system releases
+/// the lock when the handle is dropped or the process exits.
+pub(crate) struct ArtifactLifecycleGuard {
+    _file: File,
+}
+
 impl ArtifactStore {
     /// Open or initialize a store directory.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ArtifactStoreError> {
@@ -74,11 +83,40 @@ impl ArtifactStore {
         Ok(Self { root })
     }
 
+    /// Acquire a shared lifecycle lock. Writers and attachments use shared
+    /// access; a future collector must acquire exclusive access.
+    pub(crate) fn lock_shared(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
+        self.lock_lifecycle(false)
+    }
+
+    /// Acquire exclusive lifecycle access for maintenance operations.
+    pub(crate) fn lock_exclusive(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
+        self.lock_lifecycle(true)
+    }
+
+    fn lock_lifecycle(
+        &self,
+        exclusive: bool,
+    ) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(self.root.join(".aseqs-lifecycle.lock"))?;
+        if exclusive {
+            FileExt::lock_exclusive(&file)?;
+        } else {
+            FileExt::lock_shared(&file)?;
+        }
+        Ok(ArtifactLifecycleGuard { _file: file })
+    }
+
     /// Store bytes once and return their stable content address.
     ///
     /// Repeated writes of identical bytes are idempotent. Existing objects are
     /// verified before being accepted; they are never overwritten.
     pub fn put(&self, bytes: &[u8]) -> Result<ContentDigest, ArtifactStoreError> {
+        let _lifecycle = self.lock_shared()?;
         let digest = digest_bytes(bytes);
         let destination = self.object_path(&digest)?;
         let parent = destination
@@ -162,6 +200,7 @@ impl ArtifactStore {
     /// This is an inventory only: it does not remove stale staging files or
     /// unreferenced objects. Non-canonical entries are returned as findings.
     pub fn inventory(&self) -> Result<ArtifactInventory, ArtifactStoreError> {
+        let _lifecycle = self.lock_shared()?;
         let mut objects = Vec::new();
         let objects_root = self.root.join("sha256");
         if objects_root.exists() {
