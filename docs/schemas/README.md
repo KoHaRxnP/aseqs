@@ -40,5 +40,6 @@ Prefixes are:
 
 - `evidence-record.schema.json`: candidate evidence document.
 - `assessment.schema.json`: deterministic assessment result.
+- `policy.schema.json`: declarative gate and evidence policy.
 
-Policy schema and adapter protocol schema are added before their corresponding ingestion or execution features are implemented.
+The adapter protocol schema is added alongside the adapter host implementation, before protocol ingestion is enabled.
