@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+
+use crate::canonical::{canonical_digest, CanonicalizationError, ContentDigest};
 use thiserror::Error;
 
 use crate::{
