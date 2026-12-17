@@ -263,7 +263,7 @@ mod tests {
         assert!(ProjectId::parse(format!("req_{id}")).is_err());
         assert!(ProjectId::parse("prj_not-a-uuid").is_err());
         assert!(ProjectId::parse(format!("prj_{}", id.to_string().to_uppercase())).is_err());
-        assert!(ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v4())).is_err());
+        assert!(ProjectId::parse("prj_550e8400-e29b-41d4-a716-446655440000".to_owned()).is_err());
         assert!(ProjectId::parse(format!("prj_{}", uuid::Uuid::nil())).is_err());
     }
 
