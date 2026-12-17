@@ -50,4 +50,13 @@ SQLite migration 4 adds the append-only `artifact_retirement_events` journal. A 
 
 `SqliteStore::record_artifact_retirement_candidate` acquires exclusive lifecycle access and rechecks the object's digest, size, modification time, and evidence reference count before appending a candidate event. It registers immutable object metadata for previously unregistered filesystem orphans. `SqliteStore::authorize_artifact_retirement` then performs a second exclusive-lock check and appends deletion intent. Both operations require caller-supplied cutoffs and recorded-at times; neither reads the wall clock. Once any retirement event exists, `attach_artifact` rejects new evidence links for that digest. Authorization does not perform deletion.
 
-The current implementation does not perform physical deletion, record failure from a deletion attempt, run startup reconciliation, or clean staging files. The journal is groundwork for crash recovery, not a completed garbage collector. See ADR-0010 for the state machine and intended crash windows.
+`SqliteStore::collect_authorized_artifact` performs physical removal only after durable deletion authorization and a fresh exclusive-lock validation. It retains SQLite artifact metadata and evidence history. If the object is absent while authorization remains the latest event, it records completion, covering the unlink-before-SQLite-commit crash window. Repeated calls after completion return the same completion event. A failed unlink that leaves the object present is recorded as `deletion_failed`.
+
+On Unix, the parent directory is synced after unlink. Other targets currently rely on filesystem unlink durability semantics; power-loss durability is therefore platform-dependent. Startup scheduling, process-kill fault injection across every transition, and staging-file recovery remain open. This is a controlled collection API, not yet an automatic garbage collector. See ADR-0010.
+
+
+### Physical collection API
+
+- `SqliteStore::collect_authorized_artifact(&artifact_store, digest, recorded_at_unix_seconds, reason)`
+
+This API requires the latest journal event to be `deletion_authorized`, rechecks object integrity, size, and reference count under exclusive lifecycle access, and records the terminal completion event. It is idempotent once completed. It never removes SQLite metadata or staging entries.
