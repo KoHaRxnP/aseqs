@@ -1737,6 +1737,86 @@ mod tests {
     }
 
     #[test]
+    fn retirement_candidate_blocks_new_evidence_attachments() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-retirement-attach-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+
+        let digest = artifacts.put(b"candidate cannot be reattached").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Retirement requested",
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .attach_artifact(&artifacts, &item.id, &digest, "report")
+                .is_err()
+        );
+        assert!(store.load_artifact_links(&item.id).unwrap().is_empty());
+        assert!(artifacts.object_path(&digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn retirement_authorization_rechecks_and_appends_intent_only() {
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-retirement-authorize-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"authorized but not yet deleted").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Candidate from conservative GC",
+            )
+            .unwrap();
+
+        let authorized = store
+            .authorize_artifact_retirement(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_001,
+                "Fresh exclusive-lock eligibility check",
+            )
+            .unwrap();
+        assert_eq!(
+            authorized.state,
+            ArtifactRetirementState::DeletionAuthorized
+        );
+        let history = store.load_artifact_retirement_events(&digest).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].state, ArtifactRetirementState::CandidateRecorded);
+        assert_eq!(history[1], authorized);
+        assert!(artifacts.object_path(&digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn retirement_candidate_rejects_recent_and_referenced_objects() {
         let root =
             std::env::temp_dir().join(format!("aseqs-retirement-guard-{}", uuid::Uuid::now_v7()));
