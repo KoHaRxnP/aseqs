@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -27,6 +28,31 @@ pub enum ArtifactStoreError {
     NotFound(String),
     #[error("artifact store root must be a directory")]
     InvalidRoot,
+}
+
+/// Integrity classification for a filesystem entry found during inventory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArtifactInventoryIntegrity {
+    Valid,
+    Corrupt,
+    InvalidAddress,
+    Unreadable,
+}
+
+/// A filesystem object discovered under the CAS object directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactInventoryEntry {
+    pub digest: Option<ContentDigest>,
+    pub relative_path: String,
+    pub size_bytes: Option<u64>,
+    pub integrity: ArtifactInventoryIntegrity,
+}
+
+/// Read-only snapshot of CAS objects and staging entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactInventory {
+    pub objects: Vec<ArtifactInventoryEntry>,
+    pub staging_entries: Vec<String>,
 }
 
 /// Immutable SHA-256-addressed filesystem storage.
@@ -129,6 +155,74 @@ impl ArtifactStore {
             .ok_or_else(|| ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()))?;
         // ContentDigest validates lowercase hexadecimal and exact length.
         Ok(self.root.join("sha256").join(&raw[..2]).join(&raw[2..]))
+    }
+
+    /// Enumerate object files and staging entries without modifying the store.
+    ///
+    /// This is an inventory only: it does not remove stale staging files or
+    /// unreferenced objects. Non-canonical entries are returned as findings.
+    pub fn inventory(&self) -> Result<ArtifactInventory, ArtifactStoreError> {
+        let mut objects = Vec::new();
+        let objects_root = self.root.join("sha256");
+        if objects_root.exists() {
+            for shard_entry in fs::read_dir(&objects_root)? {
+                let shard_entry = shard_entry?;
+                let shard_name = shard_entry.file_name().to_string_lossy().into_owned();
+                let shard_type = shard_entry.file_type()?;
+                if !shard_type.is_dir() || shard_name.len() != 2 {
+                    objects.push(ArtifactInventoryEntry {
+                        digest: None,
+                        relative_path: format!("sha256/{shard_name}"),
+                        size_bytes: None,
+                        integrity: ArtifactInventoryIntegrity::InvalidAddress,
+                    });
+                    continue;
+                }
+
+                for object_entry in fs::read_dir(shard_entry.path())? {
+                    let object_entry = object_entry?;
+                    let object_name = object_entry.file_name().to_string_lossy().into_owned();
+                    let relative_path = format!("sha256/{shard_name}/{object_name}");
+                    let object_type = object_entry.file_type()?;
+                    let digest = ContentDigest::parse(format!("sha256:{shard_name}{object_name}")).ok();
+                    if !object_type.is_file() || object_name.len() != 62 || digest.is_none() {
+                        objects.push(ArtifactInventoryEntry {
+                            digest: None,
+                            relative_path,
+                            size_bytes: None,
+                            integrity: ArtifactInventoryIntegrity::InvalidAddress,
+                        });
+                        continue;
+                    }
+
+                    let digest = digest.expect("checked above");
+                    let size_bytes = fs::metadata(object_entry.path()).ok().map(|metadata| metadata.len());
+                    let integrity = match self.verify_at(&object_entry.path(), &digest) {
+                        Ok(()) => ArtifactInventoryIntegrity::Valid,
+                        Err(ArtifactStoreError::DigestMismatch(_)) => ArtifactInventoryIntegrity::Corrupt,
+                        Err(_) => ArtifactInventoryIntegrity::Unreadable,
+                    };
+                    objects.push(ArtifactInventoryEntry {
+                        digest: Some(digest),
+                        relative_path,
+                        size_bytes,
+                        integrity,
+                    });
+                }
+            }
+        }
+
+        let mut staging_entries = Vec::new();
+        let staging_root = self.root.join(".staging");
+        if staging_root.exists() {
+            for entry in fs::read_dir(staging_root)? {
+                let entry = entry?;
+                staging_entries.push(entry.file_name().to_string_lossy().into_owned());
+            }
+            staging_entries.sort();
+        }
+        objects.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        Ok(ArtifactInventory { objects, staging_entries })
     }
 
     fn verify_at(&self, path: &Path, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
