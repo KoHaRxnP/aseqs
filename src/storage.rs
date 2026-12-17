@@ -15,8 +15,8 @@ use crate::{
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, r#"
 CREATE TABLE projects (
-    id TEXT PRIMARY KEY NOT NULL,
-    inserted_sequence INTEGER NOT NULL UNIQUE
+    id TEXT NOT NULL UNIQUE,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT
 );
 CREATE TABLE revisions (
     id TEXT PRIMARY KEY NOT NULL,
@@ -29,25 +29,25 @@ CREATE TABLE policies (
     policy_id TEXT NOT NULL,
     digest TEXT NOT NULL,
     payload_json TEXT NOT NULL,
-    inserted_sequence INTEGER NOT NULL UNIQUE,
-    PRIMARY KEY(policy_id, digest)
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(policy_id, digest)
 );
 CREATE TABLE evidence (
-    id TEXT PRIMARY KEY NOT NULL,
+    id TEXT NOT NULL UNIQUE,
     project_id TEXT NOT NULL,
     revision_id TEXT,
     activity_id TEXT NOT NULL,
     supersedes TEXT,
     payload_json TEXT NOT NULL,
     payload_digest TEXT NOT NULL,
-    inserted_sequence INTEGER NOT NULL UNIQUE,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     FOREIGN KEY(project_id) REFERENCES projects(id),
     FOREIGN KEY(project_id, revision_id) REFERENCES revisions(project_id, id),
     FOREIGN KEY(supersedes) REFERENCES evidence(id)
 );
 CREATE UNIQUE INDEX evidence_single_successor ON evidence(supersedes) WHERE supersedes IS NOT NULL;
 CREATE TABLE assessments (
-    id TEXT PRIMARY KEY NOT NULL,
+    id TEXT NOT NULL UNIQUE,
     project_id TEXT NOT NULL,
     revision_id TEXT NOT NULL,
     policy_id TEXT NOT NULL,
@@ -55,7 +55,7 @@ CREATE TABLE assessments (
     input_digest TEXT NOT NULL,
     output_digest TEXT NOT NULL,
     payload_json TEXT NOT NULL,
-    inserted_sequence INTEGER NOT NULL UNIQUE,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     FOREIGN KEY(project_id, revision_id) REFERENCES revisions(project_id, id),
     FOREIGN KEY(policy_id, policy_digest) REFERENCES policies(policy_id, digest)
 );
@@ -163,7 +163,7 @@ impl SqliteStore {
 
     pub fn create_project(&mut self, project_id: &ProjectId) -> Result<(), StoreError> {
         self.connection.execute(
-            "INSERT INTO projects(id, inserted_sequence) VALUES (?1, NULL)",
+            "INSERT INTO projects(id) VALUES (?1)",
             params![project_id.as_str()],
         )?;
         Ok(())
@@ -171,7 +171,7 @@ impl SqliteStore {
 
     pub fn register_revision(&mut self, project_id: &ProjectId, revision_id: &RevisionId) -> Result<(), StoreError> {
         self.connection.execute(
-            "INSERT INTO revisions(id, project_id, inserted_sequence) VALUES (?1, ?2, NULL)",
+            "INSERT INTO revisions(id, project_id) VALUES (?1, ?2)",
             params![revision_id.as_str(), project_id.as_str()],
         )?;
         Ok(())
@@ -189,8 +189,8 @@ impl SqliteStore {
         let digest = canonical_digest(evidence)?;
         tx.execute(
             "INSERT INTO evidence
-             (id, project_id, revision_id, activity_id, supersedes, payload_json, payload_digest, inserted_sequence)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+             (id, project_id, revision_id, activity_id, supersedes, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 evidence.id,
                 evidence.project_id.as_str(),
@@ -255,14 +255,14 @@ impl SqliteStore {
         }
 
         tx.execute(
-            "INSERT OR IGNORE INTO policies(policy_id, digest, payload_json, inserted_sequence)
-             VALUES (?1, ?2, ?3, NULL)",
+            "INSERT OR IGNORE INTO policies(policy_id, digest, payload_json)
+             VALUES (?1, ?2, ?3)",
             params![policy.id, policy_digest.as_str(), policy_json],
         )?;
         tx.execute(
             "INSERT INTO assessments
-             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, inserted_sequence)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 assessment_id, project_id.as_str(), revision_id.as_str(), policy.id,
                 policy_digest.as_str(), input_digest.as_str(), output_digest.as_str(), assessment_json,
