@@ -38,7 +38,7 @@ fn validate_prefixed_uuid(value: &str, prefix: &'static str) -> Result<(), Ident
         return Err(IdentifierError::Invalid(prefix));
     };
     let parsed = uuid::Uuid::parse_str(raw).map_err(|_| IdentifierError::Invalid(prefix))?;
-    if parsed.get_version_num() != 7 {
+    if parsed.get_version_num() != 7 || parsed.to_string() != raw {
         return Err(IdentifierError::Invalid(prefix));
     }
     Ok(())
@@ -262,6 +262,8 @@ mod tests {
         assert!(ProjectId::parse(format!("prj_{id}")).is_ok());
         assert!(ProjectId::parse(format!("req_{id}")).is_err());
         assert!(ProjectId::parse("prj_not-a-uuid").is_err());
+        assert!(ProjectId::parse(format!("prj_{}", id.to_string().to_uppercase())).is_err());
+        assert!(ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v4())).is_err());
         assert!(ProjectId::parse(format!("prj_{}", uuid::Uuid::nil())).is_err());
     }
 
