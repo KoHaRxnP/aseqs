@@ -639,15 +639,25 @@ mod tests {
     }
 
     #[test]
-    fn file_database_survives_reopen_and_revalidates_evidence() {
+    fn file_database_survives_reopen_and_revalidates_assessment_inputs() {
         let path = std::env::temp_dir().join(format!("aseqs-{}.sqlite", uuid::Uuid::now_v7()));
-        let (project_id, expected_evidence) = {
+        let (project_id, expected_evidence, assessment_id, expected_assessment) = {
             let mut store = SqliteStore::open(&path).unwrap();
             let (project, revision) = setup(&mut store);
             let policy = policy();
             let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
             store.append_evidence(&item).unwrap();
-            (project, item)
+            let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
+            let saved = store
+                .assess_and_store(
+                    &assessment_id,
+                    &policy,
+                    &project,
+                    &revision,
+                    std::slice::from_ref(&item),
+                )
+                .unwrap();
+            (project, item, assessment_id, saved)
         };
 
         {
@@ -657,11 +667,31 @@ mod tests {
                 store.load_evidence(&project_id).unwrap(),
                 vec![expected_evidence]
             );
+            assert_eq!(
+                store.load_assessment(&assessment_id).unwrap(),
+                expected_assessment
+            );
         }
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
         let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn foreign_keys_reject_evidence_for_unregistered_revision() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        store.create_project(&project).unwrap();
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+
+        assert!(matches!(
+            store.append_evidence(&item),
+            Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(_, _)))
+        ));
+        assert!(store.load_evidence(&project).unwrap().is_empty());
     }
 
     #[test]
