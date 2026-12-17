@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use crate::{
     domain::{
-        Evidence, EvidenceOutcome, EvidenceSetError, IndependenceLevel, ProjectId, RevisionId,
+        Evidence, EvidenceOutcome, EvidenceSetError, ProjectId, RevisionId,
         validate_evidence_set,
     },
     policy::{Policy, PolicyError},
