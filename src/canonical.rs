@@ -52,9 +52,7 @@ pub fn canonical_json<T: Serialize>(value: &T) -> Result<Vec<u8>, Canonicalizati
 }
 
 /// Compute SHA-256 over the RFC 8785 canonical representation of a value.
-pub fn canonical_digest<T: Serialize>(
-    value: &T,
-) -> Result<ContentDigest, CanonicalizationError> {
+pub fn canonical_digest<T: Serialize>(value: &T) -> Result<ContentDigest, CanonicalizationError> {
     let bytes = canonical_json(value)?;
     let digest = Sha256::digest(bytes);
     Ok(ContentDigest(format!("sha256:{digest:x}")))
@@ -94,10 +92,7 @@ mod tests {
         });
         let canonical = canonical_json(&value).unwrap();
 
-        assert_eq!(
-            String::from_utf8(canonical).unwrap(),
-            "{\"😀\":1,\"\":2}"
-        );
+        assert_eq!(String::from_utf8(canonical).unwrap(), "{\"😀\":1,\"\":2}");
     }
 
     #[test]
@@ -113,10 +108,12 @@ mod tests {
 
     #[test]
     fn content_digest_rejects_noncanonical_forms() {
-        assert!(ContentDigest::parse(
-            "sha256:43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
-        )
-        .is_ok());
+        assert!(
+            ContentDigest::parse(
+                "sha256:43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+            )
+            .is_ok()
+        );
         assert!(ContentDigest::parse("SHA256:abc").is_err());
         assert!(ContentDigest::parse(format!("sha256:{}", "A".repeat(64))).is_err());
         assert!(ContentDigest::parse(format!("sha256:{}", "a".repeat(63))).is_err());
