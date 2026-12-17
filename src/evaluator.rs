@@ -353,12 +353,12 @@ mod tests {
         assert_ne!(first, assessment_digest(&changed).unwrap());
     }
 
-
     #[test]
     fn assessment_input_digest_is_independent_of_evidence_order() {
         let (policy, project, revision) = fixture();
         let first_evidence = evidence(&project, &revision, EvidenceOutcome::Passed, "first");
-        let second_evidence = evidence(&project, &revision, EvidenceOutcome::Inconclusive, "second");
+        let second_evidence =
+            evidence(&project, &revision, EvidenceOutcome::Inconclusive, "second");
         let first = assessment_input_digest(
             &policy,
             &project,
@@ -387,7 +387,8 @@ mod tests {
     fn evaluation_output_is_independent_of_evidence_input_order() {
         let (policy, project, revision) = fixture();
         let first_evidence = evidence(&project, &revision, EvidenceOutcome::Passed, "first");
-        let second_evidence = evidence(&project, &revision, EvidenceOutcome::Inconclusive, "second");
+        let second_evidence =
+            evidence(&project, &revision, EvidenceOutcome::Inconclusive, "second");
         let forward = evaluate(
             &policy,
             &project,
