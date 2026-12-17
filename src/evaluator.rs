@@ -139,10 +139,10 @@ mod tests {
         let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
         let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
         let policy = Policy {
-            id: "policy-default".into(),
-            gates: vec![GatePolicy { id: "testing".into(), obligations: vec![ObligationPolicy {
-                id: "tests-pass".into(),
-                allowed_activity_ids: vec!["test-suite".into()],
+            id: "pol_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            gates: vec![GatePolicy { id: "gat_018f1f2a-7b3c-7abc-8def-0123456789ab".into(), obligations: vec![ObligationPolicy {
+                id: "req_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+                allowed_activity_ids: vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
                 minimum_independence: IndependenceLevel::IndependentAgent,
                 require_current_revision: true,
             }]}],
