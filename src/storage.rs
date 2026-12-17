@@ -1,0 +1,488 @@
+use std::{path::Path, time::Duration};
+
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+use crate::{
+    canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
+    domain::{Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set, validate_prefixed_uuid},
+    evaluator::{Assessment, EvaluationError, assessment_digest, assessment_input_digest, evaluate},
+    policy::{Policy, PolicyError},
+};
+
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, r#"
+CREATE TABLE projects (
+    id TEXT PRIMARY KEY NOT NULL,
+    inserted_sequence INTEGER NOT NULL UNIQUE
+);
+CREATE TABLE revisions (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL,
+    inserted_sequence INTEGER NOT NULL UNIQUE,
+    UNIQUE(project_id, id),
+    FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+CREATE TABLE policies (
+    policy_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    inserted_sequence INTEGER NOT NULL UNIQUE,
+    PRIMARY KEY(policy_id, digest)
+);
+CREATE TABLE evidence (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL,
+    revision_id TEXT,
+    activity_id TEXT NOT NULL,
+    supersedes TEXT,
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER NOT NULL UNIQUE,
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    FOREIGN KEY(project_id, revision_id) REFERENCES revisions(project_id, id),
+    FOREIGN KEY(supersedes) REFERENCES evidence(id)
+);
+CREATE UNIQUE INDEX evidence_single_successor ON evidence(supersedes) WHERE supersedes IS NOT NULL;
+CREATE TABLE assessments (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    policy_id TEXT NOT NULL,
+    policy_digest TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    output_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    inserted_sequence INTEGER NOT NULL UNIQUE,
+    FOREIGN KEY(project_id, revision_id) REFERENCES revisions(project_id, id),
+    FOREIGN KEY(policy_id, policy_digest) REFERENCES policies(policy_id, digest)
+);
+CREATE TABLE assessment_evidence (
+    assessment_id TEXT NOT NULL,
+    evidence_id TEXT NOT NULL,
+    PRIMARY KEY(assessment_id, evidence_id),
+    FOREIGN KEY(assessment_id) REFERENCES assessments(id),
+    FOREIGN KEY(evidence_id) REFERENCES evidence(id)
+);
+"#),
+    (2, r#"
+CREATE TRIGGER projects_no_update BEFORE UPDATE ON projects
+BEGIN SELECT RAISE(ABORT, 'append-only project identity'); END;
+CREATE TRIGGER projects_no_delete BEFORE DELETE ON projects
+BEGIN SELECT RAISE(ABORT, 'append-only project identity'); END;
+CREATE TRIGGER revisions_no_update BEFORE UPDATE ON revisions
+BEGIN SELECT RAISE(ABORT, 'append-only revision identity'); END;
+CREATE TRIGGER revisions_no_delete BEFORE DELETE ON revisions
+BEGIN SELECT RAISE(ABORT, 'append-only revision identity'); END;
+CREATE TRIGGER policies_no_update BEFORE UPDATE ON policies
+BEGIN SELECT RAISE(ABORT, 'append-only policy versions'); END;
+CREATE TRIGGER policies_no_delete BEFORE DELETE ON policies
+BEGIN SELECT RAISE(ABORT, 'append-only policy versions'); END;
+CREATE TRIGGER evidence_no_update BEFORE UPDATE ON evidence
+BEGIN SELECT RAISE(ABORT, 'append-only evidence'); END;
+CREATE TRIGGER evidence_no_delete BEFORE DELETE ON evidence
+BEGIN SELECT RAISE(ABORT, 'append-only evidence'); END;
+CREATE TRIGGER assessments_no_update BEFORE UPDATE ON assessments
+BEGIN SELECT RAISE(ABORT, 'append-only assessments'); END;
+CREATE TRIGGER assessments_no_delete BEFORE DELETE ON assessments
+BEGIN SELECT RAISE(ABORT, 'append-only assessments'); END;
+CREATE TRIGGER assessment_evidence_no_update BEFORE UPDATE ON assessment_evidence
+BEGIN SELECT RAISE(ABORT, 'append-only assessment evidence links'); END;
+CREATE TRIGGER assessment_evidence_no_delete BEFORE DELETE ON assessment_evidence
+BEGIN SELECT RAISE(ABORT, 'append-only assessment evidence links'); END;
+"#),
+];
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Canonicalization(#[from] CanonicalizationError),
+    #[error(transparent)]
+    Identifier(#[from] IdentifierError),
+    #[error(transparent)]
+    Evidence(#[from] EvidenceSetError),
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+    #[error(transparent)]
+    Evaluation(#[from] EvaluationError),
+    #[error("migration {0} checksum differs from the applied migration")]
+    MigrationChecksumMismatch(i64),
+    #[error("database contains unsupported migration version {0}")]
+    UnsupportedMigration(i64),
+    #[error("evidence has not been persisted: {0}")]
+    EvidenceNotPersisted(String),
+    #[error("persisted evidence differs from supplied evidence: {0}")]
+    EvidencePayloadMismatch(String),
+    #[error("stored assessment digest does not match its payload: {0}")]
+    AssessmentDigestMismatch(String),
+    #[error("invalid storage input: {0}")]
+    InvalidInput(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAssessment {
+    pub id: String,
+    pub policy_digest: ContentDigest,
+    pub input_digest: ContentDigest,
+    pub output_digest: ContentDigest,
+    pub assessment: Assessment,
+}
+
+/// Local transactional persistence. Domain records are append-only; corrections
+/// are represented by new evidence rows linked through supersedes.
+pub struct SqliteStore {
+    connection: Connection,
+}
+
+impl SqliteStore {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        Self::from_connection(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self, StoreError> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(connection: Connection) -> Result<Self, StoreError> {
+        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;",
+        )?;
+        let mut store = Self { connection };
+        store.apply_migrations()?;
+        Ok(store)
+    }
+
+    pub fn create_project(&mut self, project_id: &ProjectId) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO projects(id, inserted_sequence) VALUES (?1, NULL)",
+            params![project_id.as_str()],
+        )?;
+        Ok(())
+    }
+
+    pub fn register_revision(&mut self, project_id: &ProjectId, revision_id: &RevisionId) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO revisions(id, project_id, inserted_sequence) VALUES (?1, ?2, NULL)",
+            params![revision_id.as_str(), project_id.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Validate the complete stored history plus the candidate, then append atomically.
+    pub fn append_evidence(&mut self, evidence: &Evidence) -> Result<ContentDigest, StoreError> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut history = load_all_evidence_tx(&tx)?;
+        history.push(evidence.clone());
+        validate_evidence_set(&history)?;
+
+        let payload = String::from_utf8(canonical_json(evidence)?)
+            .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
+        let digest = canonical_digest(evidence)?;
+        tx.execute(
+            "INSERT INTO evidence
+             (id, project_id, revision_id, activity_id, supersedes, payload_json, payload_digest, inserted_sequence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+            params![
+                evidence.id,
+                evidence.project_id.as_str(),
+                evidence.revision_id.as_ref().map(RevisionId::as_str),
+                evidence.activity_id,
+                evidence.supersedes,
+                payload,
+                digest.as_str(),
+            ],
+        )?;
+        tx.commit()?;
+        Ok(digest)
+    }
+
+    pub fn load_evidence(&self, project_id: &ProjectId) -> Result<Vec<Evidence>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT payload_json FROM evidence WHERE project_id = ?1 ORDER BY id ASC",
+        )?;
+        let rows = statement.query_map(params![project_id.as_str()], |row| row.get::<_, String>(0))?;
+        let mut evidence = Vec::new();
+        for row in rows {
+            evidence.push(serde_json::from_str(&row?)?);
+        }
+        validate_evidence_set(&evidence)?;
+        Ok(evidence)
+    }
+
+    /// Persist an assessment only when every input evidence record already exists unchanged.
+    pub fn assess_and_store(
+        &mut self,
+        assessment_id: &str,
+        policy: &Policy,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        evidence: &[Evidence],
+    ) -> Result<StoredAssessment, StoreError> {
+        validate_prefixed_uuid(assessment_id, "ast")?;
+        policy.validate()?;
+        let assessment = evaluate(policy, project_id, revision_id, evidence)?;
+        let policy_digest = canonical_digest(policy)?;
+        let input_digest = assessment_input_digest(policy, project_id, revision_id, evidence)?;
+        let output_digest = assessment_digest(&assessment)?;
+        let policy_json = String::from_utf8(canonical_json(policy)?)
+            .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
+        let assessment_json = String::from_utf8(canonical_json(&assessment)?)
+            .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
+
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for item in evidence {
+            let stored: Option<String> = tx.query_row(
+                "SELECT payload_json FROM evidence WHERE id = ?1",
+                params![item.id],
+                |row| row.get(0),
+            ).optional()?;
+            let Some(stored) = stored else {
+                return Err(StoreError::EvidenceNotPersisted(item.id.clone()));
+            };
+            let stored_evidence: Evidence = serde_json::from_str(&stored)?;
+            if stored_evidence != *item {
+                return Err(StoreError::EvidencePayloadMismatch(item.id.clone()));
+            }
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO policies(policy_id, digest, payload_json, inserted_sequence)
+             VALUES (?1, ?2, ?3, NULL)",
+            params![policy.id, policy_digest.as_str(), policy_json],
+        )?;
+        tx.execute(
+            "INSERT INTO assessments
+             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, inserted_sequence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+            params![
+                assessment_id, project_id.as_str(), revision_id.as_str(), policy.id,
+                policy_digest.as_str(), input_digest.as_str(), output_digest.as_str(), assessment_json,
+            ],
+        )?;
+        for item in evidence {
+            tx.execute(
+                "INSERT INTO assessment_evidence(assessment_id, evidence_id) VALUES (?1, ?2)",
+                params![assessment_id, item.id],
+            )?;
+        }
+        tx.commit()?;
+
+        Ok(StoredAssessment {
+            id: assessment_id.to_owned(),
+            policy_digest,
+            input_digest,
+            output_digest,
+            assessment,
+        })
+    }
+
+    pub fn load_assessment(&self, assessment_id: &str) -> Result<StoredAssessment, StoreError> {
+        let row = self.connection.query_row(
+            "SELECT policy_digest, input_digest, output_digest, payload_json
+             FROM assessments WHERE id = ?1",
+            params![assessment_id],
+            |row| Ok((
+                row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?, row.get::<_, String>(3)?,
+            )),
+        ).optional()?.ok_or(StoreError::InvalidInput("assessment does not exist"))?;
+
+        let assessment: Assessment = serde_json::from_str(&row.3)?;
+        let actual_output_digest = assessment_digest(&assessment)?;
+        if actual_output_digest.as_str() != row.2 {
+            return Err(StoreError::AssessmentDigestMismatch(assessment_id.to_owned()));
+        }
+        Ok(StoredAssessment {
+            id: assessment_id.to_owned(),
+            policy_digest: ContentDigest::parse(row.0)
+                .map_err(|_| StoreError::InvalidInput("stored policy digest is invalid"))?,
+            input_digest: ContentDigest::parse(row.1)
+                .map_err(|_| StoreError::InvalidInput("stored input digest is invalid"))?,
+            output_digest: ContentDigest::parse(row.2)
+                .map_err(|_| StoreError::InvalidInput("stored output digest is invalid"))?,
+            assessment,
+        })
+    }
+
+    pub fn schema_version(&self) -> Result<i64, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn apply_migrations(&mut self) -> Result<(), StoreError> {
+        self.connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY NOT NULL,
+                checksum TEXT NOT NULL
+            );",
+        )?;
+        let applied: Vec<(i64, String)> = {
+            let mut statement = self.connection.prepare(
+                "SELECT version, checksum FROM schema_migrations ORDER BY version",
+            )?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+
+        for (version, checksum) in &applied {
+            let Some((_, sql)) = MIGRATIONS.iter().find(|(candidate, _)| candidate == version) else {
+                return Err(StoreError::UnsupportedMigration(*version));
+            };
+            if migration_checksum(sql) != *checksum {
+                return Err(StoreError::MigrationChecksumMismatch(*version));
+            }
+        }
+
+        for (version, sql) in MIGRATIONS {
+            if applied.iter().any(|(applied_version, _)| applied_version == version) {
+                continue;
+            }
+            let checksum = migration_checksum(sql);
+            let tx = self.connection.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.execute(
+                "INSERT INTO schema_migrations(version, checksum) VALUES (?1, ?2)",
+                params![version, checksum],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+}
+
+fn migration_checksum(sql: &str) -> String {
+    let digest = Sha256::digest(sql.as_bytes());
+    format!("sha256:{digest:x}")
+}
+
+fn load_all_evidence_tx(tx: &Transaction<'_>) -> Result<Vec<Evidence>, StoreError> {
+    let mut statement = tx.prepare("SELECT payload_json FROM evidence ORDER BY id ASC")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut evidence = Vec::new();
+    for row in rows {
+        evidence.push(serde_json::from_str(&row?)?);
+    }
+    Ok(evidence)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::{EvidenceOutcome, IndependenceLevel},
+        evaluator::GateState,
+        policy::{GatePolicy, ObligationPolicy},
+    };
+
+    fn setup(store: &mut SqliteStore) -> (ProjectId, RevisionId) {
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        store.create_project(&project).unwrap();
+        store.register_revision(&project, &revision).unwrap();
+        (project, revision)
+    }
+
+    fn policy() -> Policy {
+        Policy {
+            id: format!("pol_{}", uuid::Uuid::now_v7()),
+            gates: vec![GatePolicy {
+                id: format!("gat_{}", uuid::Uuid::now_v7()),
+                obligations: vec![ObligationPolicy {
+                    id: format!("req_{}", uuid::Uuid::now_v7()),
+                    allowed_activity_ids: vec![format!("act_{}", uuid::Uuid::now_v7())],
+                    minimum_independence: IndependenceLevel::IndependentAgent,
+                    require_current_revision: true,
+                }],
+            }],
+        }
+    }
+
+    fn evidence(project: &ProjectId, revision: &RevisionId, policy: &Policy, outcome: EvidenceOutcome) -> Evidence {
+        Evidence {
+            id: format!("evd_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            revision_id: Some(revision.clone()),
+            activity_id: policy.gates[0].obligations[0].allowed_activity_ids[0].clone(),
+            outcome,
+            independence: IndependenceLevel::IndependentAgent,
+            obligation_ids: vec![policy.gates[0].obligations[0].id.clone()],
+            revision_is_known: true,
+            supersedes: None,
+            supersession_reason: None,
+        }
+    }
+
+    #[test]
+    fn migrations_are_applied_and_checksummed() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        assert_eq!(store.schema_version().unwrap(), 2);
+    }
+
+    #[test]
+    fn evidence_is_append_only_and_supersession_is_transactional() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let previous = evidence(&project, &revision, &policy, EvidenceOutcome::Failed);
+        store.append_evidence(&previous).unwrap();
+        let mut corrected = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        corrected.supersedes = Some(previous.id.clone());
+        corrected.supersession_reason = Some("Corrected source report".into());
+        store.append_evidence(&corrected).unwrap();
+
+        assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
+        let mut branch = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        branch.supersedes = Some(previous.id.clone());
+        branch.supersession_reason = Some("Second correction".into());
+        assert!(matches!(
+            store.append_evidence(&branch),
+            Err(StoreError::Evidence(EvidenceSetError::MultipleSupersedingRecords(_)))
+        ));
+        assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn assessment_persists_and_round_trips_with_digests() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let evidence = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&evidence).unwrap();
+        let id = format!("ast_{}", uuid::Uuid::now_v7());
+        let saved = store.assess_and_store(&id, &policy, &project, &revision, &[evidence]).unwrap();
+        assert_eq!(saved.assessment.gates[0].state, GateState::Pass);
+        assert_eq!(store.load_assessment(&id).unwrap(), saved);
+    }
+
+    #[test]
+    fn assessment_rejects_unpersisted_or_modified_evidence() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let evidence = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        let id = format!("ast_{}", uuid::Uuid::now_v7());
+        assert!(matches!(
+            store.assess_and_store(&id, &policy, &project, &revision, &[evidence.clone()]),
+            Err(StoreError::EvidenceNotPersisted(_))
+        ));
+        store.append_evidence(&evidence).unwrap();
+        let mut modified = evidence;
+        modified.outcome = EvidenceOutcome::Failed;
+        assert!(matches!(
+            store.assess_and_store(&id, &policy, &project, &revision, &[modified]),
+            Err(StoreError::EvidencePayloadMismatch(_))
+        ));
+    }
+}
