@@ -27,9 +27,9 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Implement assessment and stable reason-code output.
 - [x] Add unit, property, and adversarial policy tests for core precedence and evidence eligibility.
 - [ ] Demonstrate all initial acceptance scenarios from FR-001 through FR-041.
-- [ ] Validate all interchange schemas against Draft 2020-12 in automated tests.
+- [x] Validate all interchange schemas against Draft 2020-12 in automated tests (meta-schema and offline compilation).
 
-**Current vertical slice:** the domain layer now models requirements, acceptance criteria, constraints, assumptions, and explicit requirement-to-verification links. Traceability validation rejects invalid records, duplicate identifiers/links, and dangling requirement or obligation references. In-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
+**Current vertical slice:** the domain layer now models requirements, acceptance criteria, constraints, assumptions, and explicit requirement-to-verification links. Traceability validation rejects invalid records, duplicate identifiers/links, and dangling requirement or obligation references. In-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. The three published interchange schemas are checked against the Draft 2020-12 meta-schema and compiled offline with format validation enabled. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
 
 **Exit:** the evaluator produces reproducible, explainable assessments from in-memory normalized inputs without network access or persistence.
 
