@@ -16,21 +16,22 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [ ] Review the complete baseline against implementation-level edge cases.
 - [ ] Add schema fixtures and automated schema compatibility validation.
 
-**Exit:** implementation contracts are sufficiently explicit to begin a vertical slice. Remaining review items must not block the isolated domain/evaluator implementation.
+## Phase 1 — Deterministic assurance core
 
-## Phase 1 — Deterministic assurance core (next)
-
-- [ ] Establish Cargo project, supported toolchain, lint policy, and CI.
-- [ ] Implement validated identifiers and project/revision value objects.
+- [x] Establish Cargo project, stable Rust toolchain, formatting/lint policy, and CI workflow.
+- [x] Implement UUIDv7-validated project/revision value objects, including validated deserialization.
 - [ ] Implement requirement, constraint, assumption, and traceability domain types.
-- [ ] Implement verification activity and evidence domain types.
-- [ ] Implement policy types and semantic validation.
-- [ ] Implement pure deterministic obligation and gate evaluator.
-- [ ] Implement assessment and stable reason-code output.
-- [ ] Add unit, property, and adversarial policy tests.
+- [x] Implement verification evidence and independence-level domain types.
+- [x] Implement policy types and initial semantic validation.
+- [x] Implement pure deterministic obligation and gate evaluator.
+- [x] Implement assessment and stable reason-code output.
+- [x] Add unit, property, and adversarial policy tests for core precedence and evidence eligibility.
 - [ ] Demonstrate all initial acceptance scenarios from FR-001 through FR-041.
+- [ ] Validate all interchange schemas against Draft 2020-12 in automated tests.
 
-**Exit:** the evaluator can produce reproducible, explainable assessments from in-memory normalized inputs without network access or persistence.
+**Current vertical slice:** in-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
+
+**Exit:** the evaluator produces reproducible, explainable assessments from in-memory normalized inputs without network access or persistence.
 
 ## Phase 2 — Local persistence and CLI
 
