@@ -33,7 +33,7 @@ impl RevisionId {
     pub fn as_str(&self) -> &str { &self.0 }
 }
 
-fn validate_prefixed_uuid(value: &str, prefix: &'static str) -> Result<(), IdentifierError> {
+pub fn validate_prefixed_uuid(value: &str, prefix: &'static str) -> Result<(), IdentifierError> {
     let Some(raw) = value.strip_prefix(&format!("{prefix}_")) else {
         return Err(IdentifierError::Invalid(prefix));
     };
