@@ -86,17 +86,31 @@ impl ArtifactStore {
     /// Acquire a shared lifecycle lock. Writers and attachments use shared
     /// access; a future collector must acquire exclusive access.
     pub(crate) fn lock_shared(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
-        self.lock_lifecycle()
+        self.lock_lifecycle(false)
     }
 
-    fn lock_lifecycle(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
+    /// Acquire exclusive lifecycle access for maintenance operations.
+    ///
+    /// Callers must acquire this before opening a SQLite write transaction.
+    pub(crate) fn lock_exclusive(&self) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
+        self.lock_lifecycle(true)
+    }
+
+    fn lock_lifecycle(
+        &self,
+        exclusive: bool,
+    ) -> Result<ArtifactLifecycleGuard, ArtifactStoreError> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.root.join(".aseqs-lifecycle.lock"))?;
-        FileExt::lock_shared(&file)?;
+        if exclusive {
+            FileExt::lock_exclusive(&file)?;
+        } else {
+            FileExt::lock_shared(&file)?;
+        }
         Ok(ArtifactLifecycleGuard { _file: file })
     }
 
@@ -345,6 +359,50 @@ mod tests {
             lock_path.is_file(),
             "the lock file remains in place after handles close"
         );
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn shared_and_exclusive_lifecycle_locks_are_mutually_exclusive() {
+        let (path, store) = temporary_store();
+        let shared = store.lock_shared().unwrap();
+        let lock_path = path.join(".aseqs-lifecycle.lock");
+        let contender = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+
+        assert_eq!(
+            FileExt::try_lock_exclusive(&contender).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+
+        drop(shared);
+        FileExt::try_lock_exclusive(&contender).unwrap();
+        FileExt::unlock(&contender).unwrap();
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn exclusive_lifecycle_lock_blocks_shared_access() {
+        let (path, store) = temporary_store();
+        let exclusive = store.lock_exclusive().unwrap();
+        let lock_path = path.join(".aseqs-lifecycle.lock");
+        let contender = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+
+        assert_eq!(
+            FileExt::try_lock_shared(&contender).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+
+        drop(exclusive);
+        FileExt::try_lock_shared(&contender).unwrap();
+        FileExt::unlock(&contender).unwrap();
         fs::remove_dir_all(path).unwrap();
     }
 
