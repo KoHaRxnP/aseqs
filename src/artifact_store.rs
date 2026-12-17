@@ -184,7 +184,8 @@ impl ArtifactStore {
                     let object_name = object_entry.file_name().to_string_lossy().into_owned();
                     let relative_path = format!("sha256/{shard_name}/{object_name}");
                     let object_type = object_entry.file_type()?;
-                    let digest = ContentDigest::parse(format!("sha256:{shard_name}{object_name}")).ok();
+                    let digest =
+                        ContentDigest::parse(format!("sha256:{shard_name}{object_name}")).ok();
                     if !object_type.is_file() || object_name.len() != 62 || digest.is_none() {
                         objects.push(ArtifactInventoryEntry {
                             digest: None,
@@ -196,10 +197,14 @@ impl ArtifactStore {
                     }
 
                     let digest = digest.expect("checked above");
-                    let size_bytes = fs::metadata(object_entry.path()).ok().map(|metadata| metadata.len());
+                    let size_bytes = fs::metadata(object_entry.path())
+                        .ok()
+                        .map(|metadata| metadata.len());
                     let integrity = match self.verify_at(&object_entry.path(), &digest) {
                         Ok(()) => ArtifactInventoryIntegrity::Valid,
-                        Err(ArtifactStoreError::DigestMismatch(_)) => ArtifactInventoryIntegrity::Corrupt,
+                        Err(ArtifactStoreError::DigestMismatch(_)) => {
+                            ArtifactInventoryIntegrity::Corrupt
+                        }
                         Err(_) => ArtifactInventoryIntegrity::Unreadable,
                     };
                     objects.push(ArtifactInventoryEntry {
@@ -222,7 +227,10 @@ impl ArtifactStore {
             staging_entries.sort();
         }
         objects.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-        Ok(ArtifactInventory { objects, staging_entries })
+        Ok(ArtifactInventory {
+            objects,
+            staging_entries,
+        })
     }
 
     fn verify_at(&self, path: &Path, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
