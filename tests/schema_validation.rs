@@ -118,8 +118,12 @@ fn evidence_schema_requires_reason_when_superseding() {
     });
 
     assert!(!validator.is_valid(&record));
-    record["payload"]["supersession_reason"] =\n        Value::String("Corrected malformed prior output".into());
+    record["payload"]["supersession_reason"] =
+        Value::String("Corrected malformed prior output".into());
     assert!(validator.is_valid(&record));
-    record["payload"]\n        .as_object_mut()\n        .unwrap()\n        .remove("supersedes");
+    record["payload"]
+        .as_object_mut()
+        .unwrap()
+        .remove("supersedes");
     assert!(!validator.is_valid(&record));
 }
