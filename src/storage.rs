@@ -682,8 +682,8 @@ impl SqliteStore {
     ) -> Result<ArtifactRetirementEvent, StoreError> {
         if reason.trim().is_empty() {
             return Err(StoreError::InvalidInput(
-            "retirement reason must not be empty",
-        ));
+                "retirement reason must not be empty",
+            ));
         }
         let lifecycle = artifacts.lock_exclusive()?;
         artifacts.verify_with_lock(&lifecycle, digest)?;
