@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(result.gates[0].state, GateState::Pass);
         let obligation = &result.gates[0].obligations[0];
         assert_eq!(obligation.accepted_evidence_ids, vec![corrected.id]);
-        assert!(obligation.reasons.iter().any(|reason| reason.code == "EVIDENCE_SUPERSEDED" && reason.evidence_id.as_deref() == Some(&old.id)));
+        assert!(obligation.reasons.iter().any(|reason| reason.code == "EVIDENCE_SUPERSEDED" && reason.evidence_id.as_deref() == Some(old.id.as_str())));
     }
 
     #[test]
