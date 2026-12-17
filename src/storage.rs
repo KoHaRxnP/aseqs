@@ -1097,6 +1097,9 @@ fn append_retirement_event_tx(
     event: &ArtifactRetirementEvent,
 ) -> Result<(), StoreError> {
     validate_prefixed_uuid(&event.event_id, "ret")?;
+    if event.reason.trim().is_empty() {
+        return Err(StoreError::InvalidInput("retirement reason must not be empty"));
+    }
     let previous_state: Option<String> = tx
         .query_row(
             "SELECT state FROM artifact_retirement_events
@@ -1505,6 +1508,174 @@ mod tests {
         assert!(artifacts.object_path(&orphan).unwrap().exists());
         assert!(artifacts.object_path(&referenced).unwrap().exists());
         assert!(root.join(".staging/interrupted.tmp").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn retirement_candidate_is_revalidated_and_journaled_without_deletion() {
+        let root = std::env::temp_dir().join(format!("aseqs-retirement-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"retirement candidate").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+
+        let event = store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Unreferenced object beyond retention period",
+            )
+            .unwrap();
+        assert_eq!(event.state, ArtifactRetirementState::CandidateRecorded);
+        assert_eq!(event.digest, digest);
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap(),
+            vec![event.clone()]
+        );
+        assert!(artifacts.object_path(&digest).unwrap().exists());
+
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE artifact_retirement_events SET reason = 'rewritten' WHERE event_id = ?1",
+                    params![event.event_id],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM artifact_retirement_events WHERE event_id = ?1",
+                    params![event.event_id],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .record_artifact_retirement_candidate(
+                    &artifacts,
+                    &digest,
+                    modified,
+                    1_800_000_001,
+                    "Duplicate candidate must be rejected",
+                )
+                .is_err()
+        );
+        assert!(artifacts.object_path(&digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn retirement_candidate_rejects_recent_and_referenced_objects() {
+        let root = std::env::temp_dir().join(format!("aseqs-retirement-guard-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+
+        let recent = artifacts.put(b"recent object").unwrap();
+        assert!(
+            store
+                .record_artifact_retirement_candidate(
+                    &artifacts,
+                    &recent,
+                    0,
+                    1_800_000_000,
+                    "Too recent",
+                )
+                .is_err()
+        );
+
+        let referenced = artifacts.put(b"referenced object").unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &referenced, "report")
+            .unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &referenced)
+            .unwrap();
+        drop(lifecycle);
+        assert!(
+            store
+                .record_artifact_retirement_candidate(
+                    &artifacts,
+                    &referenced,
+                    modified,
+                    1_800_000_000,
+                    "Must not retire evidence-linked data",
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .load_artifact_retirement_events(&referenced)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(artifacts.object_path(&recent).unwrap().exists());
+        assert!(artifacts.object_path(&referenced).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn retirement_journal_enforces_state_transitions() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let root = std::env::temp_dir().join(format!("aseqs-retirement-state-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let digest = artifacts.put(b"state transition object").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let size = artifacts.size_with_lock(&lifecycle, &digest).unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Initial candidate",
+            )
+            .unwrap();
+
+        let tx = store.connection.transaction().unwrap();
+        let event = ArtifactRetirementEvent {
+            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+            digest: digest.clone(),
+            state: ArtifactRetirementState::DeletionAuthorized,
+            recorded_at_unix_seconds: 1_800_000_001,
+            cutoff_unix_seconds: modified,
+            observed_size_bytes: size,
+            reason: "Fresh eligibility check approved".into(),
+        };
+        append_retirement_event_tx(&tx, &event).unwrap();
+        let invalid = ArtifactRetirementEvent {
+            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+            digest: digest.clone(),
+            state: ArtifactRetirementState::CandidateRecorded,
+            recorded_at_unix_seconds: 1_800_000_002,
+            cutoff_unix_seconds: modified,
+            observed_size_bytes: size,
+            reason: "Invalid transition".into(),
+        };
+        assert!(append_retirement_event_tx(&tx, &invalid).is_err());
+        tx.commit().unwrap();
+
+        let history = store.load_artifact_retirement_events(&digest).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].state, ArtifactRetirementState::DeletionAuthorized);
+        assert!(artifacts.object_path(&digest).unwrap().exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
