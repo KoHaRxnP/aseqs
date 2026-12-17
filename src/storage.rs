@@ -426,6 +426,18 @@ impl SqliteStore {
         if !evidence_exists {
             return Err(StoreError::EvidenceNotPersisted(evidence_id.to_owned()));
         }
+        let retirement_started: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM artifact_retirement_events WHERE digest = ?1
+             )",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if retirement_started {
+            return Err(StoreError::InvalidInput(
+                "artifact with retirement history cannot be attached again",
+            ));
+        }
         tx.execute(
             "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
             params![digest.as_str(), size_i64],
@@ -746,6 +758,100 @@ impl SqliteStore {
             event_id: format!("ret_{}", uuid::Uuid::now_v7()),
             digest: digest.clone(),
             state: ArtifactRetirementState::CandidateRecorded,
+            recorded_at_unix_seconds,
+            cutoff_unix_seconds,
+            observed_size_bytes: size_bytes,
+            reason: reason.to_owned(),
+        };
+        append_retirement_event_tx(&tx, &event)?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// Authorize a previously recorded retirement candidate after a fresh check.
+    ///
+    /// This appends intent only. It does not unlink the object. The object,
+    /// size, age, SQLite metadata, and reference count are revalidated while
+    /// exclusive lifecycle access is held.
+    pub fn authorize_artifact_retirement(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        cutoff_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput("retirement reason must not be empty"));
+        }
+        let lifecycle = artifacts.lock_exclusive()?;
+        artifacts.verify_with_lock(&lifecycle, digest)?;
+        let size_bytes = artifacts.size_with_lock(&lifecycle, digest)?;
+        let size_i64 = i64::try_from(size_bytes)
+            .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
+        let modified = artifacts.modified_unix_seconds_with_lock(&lifecycle, digest)?;
+        if modified > cutoff_unix_seconds {
+            return Err(StoreError::InvalidInput(
+                "artifact is newer than the authorization cutoff",
+            ));
+        }
+
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT state, observed_size_bytes
+                 FROM artifact_retirement_events
+                 WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+                params![digest.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((previous_state, previous_size)) = previous else {
+            return Err(StoreError::InvalidInput(
+                "artifact has no recorded retirement candidate",
+            ));
+        };
+        let previous_state = ArtifactRetirementState::parse(&previous_state)?;
+        if !valid_retirement_transition(
+            Some(previous_state),
+            ArtifactRetirementState::DeletionAuthorized,
+        ) {
+            return Err(StoreError::InvalidInput(
+                "artifact retirement is not eligible for authorization",
+            ));
+        }
+        if u64::try_from(previous_size).ok() != Some(size_bytes) {
+            return Err(StoreError::InvalidInput(
+                "artifact size changed since retirement candidate recording",
+            ));
+        }
+        let stored_size: i64 = tx.query_row(
+            "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if stored_size != size_i64 {
+            return Err(StoreError::InvalidInput(
+                "artifact metadata size conflicts with object",
+            ));
+        }
+        let references: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if references != 0 {
+            return Err(StoreError::InvalidInput(
+                "referenced artifacts cannot be authorized for retirement",
+            ));
+        }
+
+        let event = ArtifactRetirementEvent {
+            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+            digest: digest.clone(),
+            state: ArtifactRetirementState::DeletionAuthorized,
             recorded_at_unix_seconds,
             cutoff_unix_seconds,
             observed_size_bytes: size_bytes,
