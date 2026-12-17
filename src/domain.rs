@@ -1,0 +1,93 @@
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProjectId(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RevisionId(String);
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum IdentifierError {
+    #[error("identifier must use the {0}_ prefix and contain a UUID")]
+    Invalid(&'static str),
+}
+
+impl ProjectId {
+    pub fn parse(value: impl Into<String>) -> Result<Self, IdentifierError> {
+        let value = value.into();
+        validate_prefixed_uuid(&value, "prj")?;
+        Ok(Self(value))
+    }
+    pub fn as_str(&self) -> &str { &self.0 }
+}
+
+impl RevisionId {
+    pub fn parse(value: impl Into<String>) -> Result<Self, IdentifierError> {
+        let value = value.into();
+        validate_prefixed_uuid(&value, "rev")?;
+        Ok(Self(value))
+    }
+    pub fn as_str(&self) -> &str { &self.0 }
+}
+
+fn validate_prefixed_uuid(value: &str, prefix: &'static str) -> Result<(), IdentifierError> {
+    let Some(raw) = value.strip_prefix(&format!("{prefix}_")) else {
+        return Err(IdentifierError::Invalid(prefix));
+    };
+    uuid::Uuid::parse_str(raw).map(|_| ()).map_err(|_| IdentifierError::Invalid(prefix))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerificationActivity {
+    pub id: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceOutcome {
+    Passed,
+    Failed,
+    Inconclusive,
+    Blocked,
+    NotRun,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndependenceLevel {
+    SelfCheck,
+    SameAgentDifferentContext,
+    IndependentAgent,
+    ExternalTool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub id: String,
+    pub project_id: ProjectId,
+    pub revision_id: Option<RevisionId>,
+    pub activity_id: String,
+    pub outcome: EvidenceOutcome,
+    pub independence: IndependenceLevel,
+    /// Explicit obligation identifiers this evidence addresses.
+    pub obligation_ids: Vec<String>,
+    /// False when the producer cannot establish which source revision was checked.
+    pub revision_is_known: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_id_requires_prefix_and_uuid() {
+        let id = uuid::Uuid::nil();
+        assert!(ProjectId::parse(format!("prj_{id}")).is_ok());
+        assert!(ProjectId::parse(format!("req_{id}")).is_err());
+        assert!(ProjectId::parse("prj_not-a-uuid").is_err());
+    }
+}
