@@ -293,6 +293,17 @@ impl SqliteStore {
              VALUES (?1, ?2, ?3)",
             params![policy.id, policy_digest.as_str(), policy_json],
         )?;
+        let persisted_policy_json: String = tx.query_row(
+            "SELECT payload_json FROM policies WHERE policy_id = ?1 AND digest = ?2",
+            params![policy.id, policy_digest.as_str()],
+            |row| row.get(0),
+        )?;
+        let persisted_policy: Policy = serde_json::from_str(&persisted_policy_json)?;
+        if persisted_policy != *policy
+            || canonical_digest(&persisted_policy)?.as_str() != policy_digest.as_str()
+        {
+            return Err(StoreError::PolicyDigestMismatch(policy.id.clone()));
+        }
         tx.execute(
             "INSERT INTO assessments
              (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json)
