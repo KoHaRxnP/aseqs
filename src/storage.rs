@@ -215,6 +215,51 @@ pub struct ArtifactAuditReport {
     /// Names under the staging directory; age and deletion safety are not inferred.
     pub staging_entries: Vec<String>,
 }
+
+/// A digest that is old enough and has no persisted evidence references.
+///
+/// This is a dry-run candidate only. It does not authorize deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactGcCandidate {
+    pub digest: ContentDigest,
+    pub path: String,
+    pub size_bytes: u64,
+    pub modified_unix_seconds: u64,
+    pub reference_count: u64,
+    pub database_metadata_present: bool,
+}
+
+/// Why a filesystem entry was excluded from a dry-run GC candidate set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArtifactGcBlocker {
+    InvalidPath,
+    Corrupt,
+    Unreadable,
+    Referenced,
+    SizeMismatch,
+    TimestampUnavailable,
+    TooRecent,
+}
+
+/// A filesystem entry that must not be considered for collection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactGcBlockedEntry {
+    pub identifier: String,
+    pub blocker: ArtifactGcBlocker,
+    pub path: Option<String>,
+}
+
+/// Deterministic, non-destructive garbage-collection plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactGcPlan {
+    /// Explicit cutoff supplied by the caller; no wall clock is read.
+    pub cutoff_unix_seconds: u64,
+    pub candidates: Vec<ArtifactGcCandidate>,
+    pub blocked: Vec<ArtifactGcBlockedEntry>,
+    /// Staging names are reported but not aged or scheduled for removal.
+    pub staging_entries: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAssessment {
     pub id: String,
@@ -440,6 +485,113 @@ impl SqliteStore {
             staging_entries: inventory.staging_entries,
         })
     }
+    /// Build a deterministic, read-only GC plan using an explicit cutoff.
+    ///
+    /// The exclusive lifecycle lock prevents cooperating writers and
+    /// attachments from changing the CAS while the candidate snapshot is
+    /// assembled. The returned plan is diagnostic only and must be
+    /// recomputed under exclusive access before any future deletion.
+    pub fn plan_artifact_gc(
+        &self,
+        artifacts: &ArtifactStore,
+        cutoff_unix_seconds: u64,
+    ) -> Result<ArtifactGcPlan, StoreError> {
+        let lifecycle = artifacts.lock_exclusive()?;
+        let inventory = artifacts.inventory_with_lock(&lifecycle)?;
+
+        let mut database = BTreeMap::<String, (u64, u64)>::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT ao.digest, ao.size_bytes, COUNT(ea.digest)
+                 FROM artifact_objects ao
+                 LEFT JOIN evidence_artifacts ea ON ea.digest = ao.digest
+                 GROUP BY ao.digest, ao.size_bytes ORDER BY ao.digest",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (digest, size, references) = row?;
+                let size = u64::try_from(size)
+                    .map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
+                let references = u64::try_from(references).map_err(|_| {
+                    StoreError::InvalidInput("stored artifact reference count is negative")
+                })?;
+                database.insert(digest, (size, references));
+            }
+        }
+
+        let mut candidates = Vec::new();
+        let mut blocked = Vec::new();
+        for object in inventory.objects {
+            let Some(digest) = object.digest else {
+                blocked.push(ArtifactGcBlockedEntry {
+                    identifier: object.relative_path.clone(),
+                    blocker: ArtifactGcBlocker::InvalidPath,
+                    path: Some(object.relative_path),
+                });
+                continue;
+            };
+            let identifier = digest.as_str().to_owned();
+            let metadata = database.get(&identifier).copied();
+
+            let blocker = match object.integrity {
+                ArtifactInventoryIntegrity::InvalidAddress => Some(ArtifactGcBlocker::InvalidPath),
+                ArtifactInventoryIntegrity::Corrupt => Some(ArtifactGcBlocker::Corrupt),
+                ArtifactInventoryIntegrity::Unreadable => Some(ArtifactGcBlocker::Unreadable),
+                ArtifactInventoryIntegrity::Valid => match metadata {
+                    Some((db_size, references)) if references > 0 => {
+                        Some(ArtifactGcBlocker::Referenced)
+                    }
+                    Some((db_size, _)) if Some(db_size) != object.size_bytes => {
+                        Some(ArtifactGcBlocker::SizeMismatch)
+                    }
+                    _ if object.modified_unix_seconds.is_none() => {
+                        Some(ArtifactGcBlocker::TimestampUnavailable)
+                    }
+                    _ if object.modified_unix_seconds.unwrap_or(u64::MAX) > cutoff_unix_seconds => {
+                        Some(ArtifactGcBlocker::TooRecent)
+                    }
+                    _ => None,
+                },
+            };
+
+            if let Some(blocker) = blocker {
+                blocked.push(ArtifactGcBlockedEntry {
+                    identifier,
+                    blocker,
+                    path: Some(object.relative_path),
+                });
+                continue;
+            }
+
+            // A valid object with no metadata row is a filesystem orphan.
+            // It can only be listed after the caller's explicit age cutoff;
+            // this planner never performs deletion.
+            candidates.push(ArtifactGcCandidate {
+                digest,
+                path: object.relative_path,
+                size_bytes: object.size_bytes.unwrap_or_default(),
+                modified_unix_seconds: object.modified_unix_seconds.unwrap_or_default(),
+                reference_count: metadata.map(|(_, references)| references).unwrap_or(0),
+                database_metadata_present: metadata.is_some(),
+            });
+        }
+
+        candidates.sort_by(|left, right| left.digest.cmp(&right.digest));
+        blocked.sort_by(|left, right| left.identifier.cmp(&right.identifier));
+        Ok(ArtifactGcPlan {
+            cutoff_unix_seconds,
+            candidates,
+            blocked,
+            staging_entries: inventory.staging_entries,
+        })
+    }
+
     /// List immutable artifact links for an evidence record.
     pub fn load_artifact_links(&self, evidence_id: &str) -> Result<Vec<ArtifactLink>, StoreError> {
         validate_prefixed_uuid(evidence_id, "evd")?;
