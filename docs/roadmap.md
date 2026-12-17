@@ -20,7 +20,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 
 - [x] Establish Cargo project, stable Rust toolchain, formatting/lint policy, and CI workflow.
 - [x] Implement UUIDv7-validated project/revision value objects, including validated deserialization.
-- [x] Implement requirement, constraint, assumption, and requirement-to-verification traceability types with dangling/duplicate-link validation.
+- [x] Implement requirement, constraint, assumption, and requirement-to-verification traceability types with UUIDv7 prefix enforcement and dangling/duplicate-link validation.
 - [x] Implement verification evidence and independence-level domain types.
 - [x] Implement policy types and initial semantic validation.
 - [x] Implement pure deterministic obligation and gate evaluator.
