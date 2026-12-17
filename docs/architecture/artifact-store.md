@@ -20,6 +20,8 @@ The store API provides `open`, `put`, `get`, `verify`, `size`, `inventory`, and 
 
 The staging and object directories must reside on the same filesystem because publication relies on hard-link semantics. Filesystems that do not support hard links are not supported by this initial implementation.
 
+CAS publication, inventory, and artifact attachment coordinate through a persistent store-scoped advisory lock file named `.aseqs-lifecycle.lock`. Writers and attachments acquire shared access; attachment holds the lock from object verification through the SQLite metadata/link transaction. The lock file is intentionally never removed: the operating system releases the advisory lock when the owning handle closes or its process exits. This is cooperative coordination only; direct filesystem edits and older/non-cooperating processes are outside the guarantee. Exclusive maintenance locking and cross-process crash-recovery behavior are not yet exposed.
+
 ## Integrity and security limits
 
 Every read verifies the digest. This detects accidental corruption and content substitution unless an attacker can also replace the expected digest in trusted metadata. SHA-256 is not a signature, access-control mechanism, or defense against a privileged actor modifying both metadata and object files.
@@ -28,7 +30,7 @@ SQLite migration 3 stores immutable object metadata and append-only links from e
 
 `SqliteStore::audit_artifacts` compares the filesystem inventory with immutable SQLite metadata and evidence links. It reports referenced, unreferenced, missing, corrupt, size-mismatched, invalid-path, unreadable, and invalid-metadata entries, plus staging filenames. The audit is strictly read-only: it does not infer that a staging file is stale and never deletes data. It is not an atomic snapshot across SQLite and the filesystem. A concurrent artifact attachment may briefly appear as an unreferenced filesystem object between CAS publication and SQLite commit; consumers must treat findings as diagnostic observations, not deletion authorization.
 
-The store does not yet implement garbage collection, automatic orphan cleanup, cross-resource crash recovery, quotas, or backup/restore. Do not delete unreferenced objects manually while writers or assessments may be active. Garbage collection will be added only with a conservative reference-snapshot and concurrency protocol.
+The store does not yet implement garbage collection, automatic orphan cleanup, exclusive maintenance locking, cross-resource crash recovery, quotas, or backup/restore. Do not delete unreferenced objects manually while writers or assessments may be active. Garbage collection will be added only with a conservative reference-snapshot and concurrency protocol.
 
 ## API
 
