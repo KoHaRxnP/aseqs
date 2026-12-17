@@ -544,7 +544,7 @@ impl SqliteStore {
                 ArtifactInventoryIntegrity::Corrupt => Some(ArtifactGcBlocker::Corrupt),
                 ArtifactInventoryIntegrity::Unreadable => Some(ArtifactGcBlocker::Unreadable),
                 ArtifactInventoryIntegrity::Valid => match metadata {
-                    Some((db_size, references)) if references > 0 => {
+                    Some((_db_size, references)) if references > 0 => {
                         Some(ArtifactGcBlocker::Referenced)
                     }
                     Some((db_size, _)) if Some(db_size) != object.size_bytes => {
@@ -1211,6 +1211,52 @@ mod tests {
             root.join(".staging/interrupted.tmp").exists(),
             "audit must not delete staging entries"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn artifact_gc_plan_is_explicit_cutoff_dry_run_and_never_deletes() {
+        let root = std::env::temp_dir().join(format!("aseqs-gc-plan-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+
+        let referenced = artifacts.put(b"referenced gc bytes").unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &referenced, "report")
+            .unwrap();
+        let orphan = artifacts.put(b"orphan gc bytes").unwrap();
+        std::fs::write(root.join(".staging/interrupted.tmp"), b"partial").unwrap();
+
+        let recent_plan = store.plan_artifact_gc(&artifacts, 0).unwrap();
+        assert_eq!(recent_plan.cutoff_unix_seconds, 0);
+        assert!(recent_plan.candidates.is_empty());
+        assert!(recent_plan.blocked.iter().any(|entry| {
+            entry.identifier == orphan.as_str()
+                && entry.blocker == ArtifactGcBlocker::TooRecent
+        }));
+
+        let eligible_plan = store
+            .plan_artifact_gc(&artifacts, u64::MAX)
+            .unwrap();
+        assert_eq!(eligible_plan.candidates.len(), 1);
+        assert_eq!(eligible_plan.candidates[0].digest, orphan);
+        assert!(!eligible_plan.candidates[0].database_metadata_present);
+        assert!(eligible_plan.blocked.iter().any(|entry| {
+            entry.identifier == referenced.as_str()
+                && entry.blocker == ArtifactGcBlocker::Referenced
+        }));
+        assert_eq!(
+            eligible_plan.staging_entries,
+            vec!["interrupted.tmp".to_owned()]
+        );
+
+        assert!(artifacts.object_path(&orphan).unwrap().exists());
+        assert!(artifacts.object_path(&referenced).unwrap().exists());
+        assert!(root.join(".staging/interrupted.tmp").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
