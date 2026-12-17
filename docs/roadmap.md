@@ -14,7 +14,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Define subprocess/JSONL adapter direction and its security limitations.
 - [x] Specify deterministic policy evaluation and gate aggregation.
 - [ ] Review the complete baseline against implementation-level edge cases.
-- [ ] Add schema fixtures and automated schema compatibility validation.
+- [x] Add schema fixtures and automated schema compatibility validation.
 
 ## Phase 1 — Deterministic assurance core
 
