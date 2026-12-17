@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::domain::IndependenceLevel;
+use crate::domain::{validate_prefixed_uuid, IndependenceLevel};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy { pub id: String, pub gates: Vec<GatePolicy> }
@@ -33,22 +33,24 @@ pub enum PolicyError {
     DuplicateObligation(String),
     #[error("obligation identifier and allowed activities must not be empty")]
     InvalidObligation,
+    #[error("invalid identifier: {0}")]
+    InvalidIdentifier(String),
 }
 
 impl Policy {
     pub fn validate(&self) -> Result<(), PolicyError> {
-        if self.id.trim().is_empty() { return Err(PolicyError::EmptyPolicyId); }
+        if validate_prefixed_uuid(&self.id, "pol").is_err() { return Err(PolicyError::InvalidIdentifier(self.id.clone())); }
         if self.gates.is_empty() { return Err(PolicyError::EmptyGates); }
         let mut gates = std::collections::BTreeSet::new();
         let mut obligations = std::collections::BTreeSet::new();
         for gate in &self.gates {
-            if gate.id.trim().is_empty() { return Err(PolicyError::EmptyGateId); }
+            if validate_prefixed_uuid(&gate.id, "gat").is_err() { return Err(PolicyError::InvalidIdentifier(gate.id.clone())); }
             if !gates.insert(&gate.id) { return Err(PolicyError::DuplicateGate(gate.id.clone())); }
             if gate.obligations.is_empty() {
                 return Err(PolicyError::EmptyGateObligations(gate.id.clone()));
             }
             for obligation in &gate.obligations {
-                if obligation.id.trim().is_empty() || obligation.allowed_activity_ids.iter().any(|id| id.trim().is_empty()) || obligation.allowed_activity_ids.is_empty() {
+                if !["req", "cst", "asm"].iter().any(|prefix| validate_prefixed_uuid(&obligation.id, prefix).is_ok()) || obligation.allowed_activity_ids.iter().any(|id| validate_prefixed_uuid(id, "act").is_err()) || obligation.allowed_activity_ids.is_empty() {
                     return Err(PolicyError::InvalidObligation);
                 }
                 if !obligations.insert(&obligation.id) {
