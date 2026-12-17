@@ -353,6 +353,58 @@ mod tests {
         assert_ne!(first, assessment_digest(&changed).unwrap());
     }
 
+
+    #[test]
+    fn assessment_input_digest_is_independent_of_evidence_order() {
+        let (policy, project, revision) = fixture();
+        let first_evidence = evidence(&project, &revision, EvidenceOutcome::Passed, "first");
+        let second_evidence = evidence(&project, &revision, EvidenceOutcome::Inconclusive, "second");
+        let first = assessment_input_digest(
+            &policy,
+            &project,
+            &revision,
+            &[first_evidence.clone(), second_evidence.clone()],
+        )
+        .unwrap();
+        let reversed = assessment_input_digest(
+            &policy,
+            &project,
+            &revision,
+            &[second_evidence.clone(), first_evidence.clone()],
+        )
+        .unwrap();
+        assert_eq!(first, reversed);
+
+        let mut changed = second_evidence;
+        changed.outcome = EvidenceOutcome::Failed;
+        let changed_digest =
+            assessment_input_digest(&policy, &project, &revision, &[first_evidence, changed])
+                .unwrap();
+        assert_ne!(first, changed_digest);
+    }
+
+    #[test]
+    fn evaluation_output_is_independent_of_evidence_input_order() {
+        let (policy, project, revision) = fixture();
+        let first_evidence = evidence(&project, &revision, EvidenceOutcome::Passed, "first");
+        let second_evidence = evidence(&project, &revision, EvidenceOutcome::Inconclusive, "second");
+        let forward = evaluate(
+            &policy,
+            &project,
+            &revision,
+            &[first_evidence.clone(), second_evidence.clone()],
+        )
+        .unwrap();
+        let reverse = evaluate(
+            &policy,
+            &project,
+            &revision,
+            &[second_evidence, first_evidence],
+        )
+        .unwrap();
+        assert_eq!(forward, reverse);
+    }
+
     #[test]
     fn missing_evidence_is_inconclusive_not_pass() {
         let (policy, project, revision) = fixture();
