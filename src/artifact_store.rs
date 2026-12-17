@@ -328,6 +328,36 @@ impl ArtifactStore {
         Ok(fs::metadata(self.object_path(digest)?)?.len())
     }
 
+    /// Remove a verified CAS object while the caller holds exclusive lifecycle access.
+    ///
+    /// Returns false when the object is already absent. On Unix, the parent
+    /// directory is synced after unlink so the namespace update is requested
+    /// durable before the caller appends a completion event. Other platforms
+    /// rely on their filesystem's unlink durability semantics.
+    pub(crate) fn remove_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+        digest: &ContentDigest,
+    ) -> Result<bool, ArtifactStoreError> {
+        let path = self.object_path(digest)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.file_type().is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "CAS object path is not a regular file",
+            )
+            .into());
+        }
+        self.verify_at(&path, digest)?;
+        fs::remove_file(&path)?;
+        sync_parent_directory(&path)?;
+        Ok(true)
+    }
+
     fn verify_at(&self, path: &Path, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
         let mut file = File::open(path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -353,6 +383,20 @@ impl ArtifactStore {
         }
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> Result<(), ArtifactStoreError> {
+    let parent = path.parent().ok_or(ArtifactStoreError::InvalidRoot)?;
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sync_parent_directory(_path: &Path) -> Result<(), ArtifactStoreError> {
+    // Portable std does not expose a directory-handle flush on all targets.
+    // The journal protocol still makes interrupted unlink operations detectable.
+    Ok(())
 }
 
 fn digest_bytes(bytes: &[u8]) -> ContentDigest {
