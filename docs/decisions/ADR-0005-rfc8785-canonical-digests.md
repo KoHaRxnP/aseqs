@@ -14,12 +14,14 @@ Cryptographic digests must not depend on incidental JSON formatting, object memb
 - Represent digests as `sha256:<64 lowercase hexadecimal characters>` through the validated `ContentDigest` type.
 - Provide generic `canonical_json` and `canonical_digest` helpers.
 - Define `assessment_digest` as a digest of the serialized assessment output only.
+- Define `assessment_input_digest` under the versioned `aseqs-assessment-input/v1` contract, covering project/revision IDs, the full normalized policy, and evidence records sorted by ID.
+- Sort evidence by ID before evaluation so evidence arrival order cannot affect accepted-evidence ordering, reason ordering, or the assessment digest.
 
 ## Assessment digest boundary
 
 The assessment digest covers the assessment representation: project and revision identifiers, policy identifier, gate decisions, obligation results, reason codes, and accepted evidence identifiers.
 
-It does not claim to identify the complete input set. Full input reproducibility requires a separate, versioned input-digest contract covering the policy document, all relevant evidence payloads and artifacts, evaluator version, and explicit evaluation parameters.
+The normalized-input digest covers the complete normalized policy and evidence records plus project/revision identity. It does not yet include external artifact bytes or the evaluator binary, so it must not be described as a complete execution-environment digest.
 
 ## Consequences
 
@@ -28,6 +30,7 @@ It does not claim to identify the complete input set. Full input reproducibility
 - Canonicalization errors are surfaced and never fall back to ordinary JSON serialization.
 - High-precision integers that exceed the interoperable JSON number model must be represented as strings.
 - A future change to canonicalization algorithm or digest scope requires a versioned migration and conformance vectors.
+- Evidence input order is normalized by sorting on evidence ID before hashing and evaluation.
 
 ## Validation
 
