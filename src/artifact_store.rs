@@ -143,6 +143,7 @@ impl ArtifactStore {
 
     /// Read an object and verify its bytes against the requested digest.
     pub fn get(&self, digest: &ContentDigest) -> Result<Vec<u8>, ArtifactStoreError> {
+        let _lifecycle = self.lock_shared()?;
         let path = self.object_path(digest)?;
         let mut file = File::open(&path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -163,13 +164,15 @@ impl ArtifactStore {
 
     /// Return the verified object's byte length.
     pub fn size(&self, digest: &ContentDigest) -> Result<u64, ArtifactStoreError> {
-        self.verify(digest)?;
+        let _lifecycle = self.lock_shared()?;
+        self.verify_at(&self.object_path(digest)?, digest)?;
         let metadata = fs::metadata(self.object_path(digest)?)?;
         Ok(metadata.len())
     }
 
     /// Return whether the object exists and is internally consistent.
     pub fn verify(&self, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
+        let _lifecycle = self.lock_shared()?;
         let path = self.object_path(digest)?;
         self.verify_at(&path, digest)
     }
@@ -189,7 +192,15 @@ impl ArtifactStore {
     /// This is an inventory only: it does not remove stale staging files or
     /// unreferenced objects. Non-canonical entries are returned as findings.
     pub fn inventory(&self) -> Result<ArtifactInventory, ArtifactStoreError> {
-        let _lifecycle = self.lock_shared()?;
+        let lifecycle = self.lock_shared()?;
+        self.inventory_with_lock(&lifecycle)
+    }
+
+    /// Inventory while the caller holds shared lifecycle access.
+    pub(crate) fn inventory_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+    ) -> Result<ArtifactInventory, ArtifactStoreError> {
         let mut objects = Vec::new();
         let objects_root = self.root.join("sha256");
         if objects_root.exists() {
@@ -259,6 +270,25 @@ impl ArtifactStore {
             objects,
             staging_entries,
         })
+    }
+
+    /// Verify an object while the caller holds shared lifecycle access.
+    pub(crate) fn verify_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+        digest: &ContentDigest,
+    ) -> Result<(), ArtifactStoreError> {
+        self.verify_at(&self.object_path(digest)?, digest)
+    }
+
+    /// Return object size while the caller holds shared lifecycle access.
+    pub(crate) fn size_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+        digest: &ContentDigest,
+    ) -> Result<u64, ArtifactStoreError> {
+        self.verify_at(&self.object_path(digest)?, digest)?;
+        Ok(fs::metadata(self.object_path(digest)?)?.len())
     }
 
     fn verify_at(&self, path: &Path, digest: &ContentDigest) -> Result<(), ArtifactStoreError> {
