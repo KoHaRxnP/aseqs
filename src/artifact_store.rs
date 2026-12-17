@@ -305,6 +305,20 @@ mod tests {
     }
 
     #[test]
+    fn publication_creates_a_persistent_lifecycle_lock_file() {
+        let (path, store) = temporary_store();
+        store.put(b"lock coordination").unwrap();
+        let lock_path = path.join(".aseqs-lifecycle.lock");
+        assert!(lock_path.is_file());
+        drop(store);
+        assert!(
+            lock_path.is_file(),
+            "the lock file remains in place after handles close"
+        );
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
     fn writes_deduplicates_reads_and_verifies() {
         let (path, store) = temporary_store();
         let bytes = b"reproducible verification report";
