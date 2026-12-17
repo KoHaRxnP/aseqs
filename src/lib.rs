@@ -3,12 +3,14 @@
 //! This crate deliberately keeps evaluation pure: no filesystem, network,
 //! wall-clock access, or model calls are performed by the evaluator.
 
+pub mod artifact_store;
 pub mod canonical;
 pub mod domain;
 pub mod evaluator;
 pub mod policy;
 pub mod storage;
 
+pub use artifact_store::{ArtifactStore, ArtifactStoreError};
 pub use canonical::*;
 pub use domain::*;
 pub use evaluator::{
