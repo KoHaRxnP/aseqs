@@ -11,6 +11,6 @@ pub mod policy;
 pub use canonical::*;
 pub use domain::*;
 pub use evaluator::{
-    Assessment, EvaluationError, GateDecision, GateState, ObligationResult, ReasonCode, evaluate,
+    Assessment, EvaluationError, GateDecision, GateState, ObligationResult, ReasonCode,\n    assessment_digest, evaluate,
 };
 pub use policy::*;
