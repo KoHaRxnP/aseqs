@@ -39,13 +39,16 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Implement SQLite schema and checksummed migrations.
 - [x] Implement in-memory append-only evidence-set validation, including unique IDs, explicit supersession reasons, predecessor existence, scope compatibility, single-successor history, and cycle rejection.
 - [x] Persist evidence append-only in SQLite with transactional uniqueness and supersession constraints.
-- [ ] Implement content-addressed artifact writes and safe garbage collection.
+- [x] Implement content-addressed artifact writes, reads, deduplication, and digest verification.
+- [ ] Implement conservative artifact garbage collection and orphan staging cleanup.
+- [ ] Persist artifact metadata and evidence-to-artifact references in SQLite.
+- [ ] Coordinate artifact publication and SQLite reference commits with crash-safe recovery.
 - [ ] Implement project initialization and revision capture.
 - [ ] Implement evidence import with strict validation.
 - [ ] Implement assess and report commands with stable exit codes.
 - [x] Add file-backed SQLite reopen, append-only, migration-integrity, and assessment round-trip tests.
 
-**Current persistence slice:** SQLite stores project/revision identities, immutable policy versions, canonical evidence payloads, assessments, and assessment-to-evidence links. Checksummed migrations fail closed on unknown, missing, or modified migration history. Evidence writes validate the full stored supersession history inside an IMMEDIATE transaction; unique indexes, foreign keys, and append-only triggers enforce storage invariants. Evidence payload digests are checked on load. Assessment persistence binds policy, normalized-input, and output digests, and recomputes all three integrity scopes on load. File-backed reopen and adversarial immutability tests pass. Remaining Phase 2 work includes content-addressed artifact storage, project discovery/revision capture, import/export, CLI orchestration, and user-facing reporting. The database triggers are not protection against a privileged local actor editing the database file directly; SHA-256 is not a signature.
+**Current persistence slice:** SQLite stores project/revision identities, immutable policy versions, canonical evidence payloads, assessments, and assessment-to-evidence links. Checksummed migrations fail closed on unknown, missing, or modified migration history. Evidence writes validate the full stored supersession history inside an IMMEDIATE transaction; unique indexes, foreign keys, and append-only triggers enforce storage invariants. Evidence payload digests are checked on load. Assessment persistence binds policy, normalized-input, and output digests, and recomputes all three integrity scopes on load. File-backed reopen and adversarial immutability tests pass. The filesystem artifact store now writes immutable SHA-256-addressed objects using staged writes and no-clobber publication; reads verify bytes against the requested digest. Garbage collection, SQLite reference integration, project discovery/revision capture, import/export, CLI orchestration, and user-facing reporting remain open. The database triggers are not protection against a privileged local actor editing the database file directly; SHA-256 is not a signature.
 
 **Exit:** a developer can assess a local project end-to-end and reproduce the result from exported inputs.
 
