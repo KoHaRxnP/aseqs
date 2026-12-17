@@ -63,12 +63,47 @@ pub fn assessment_digest(assessment: &Assessment) -> Result<ContentDigest, Canon
     canonical_digest(assessment)
 }
 
-#[derive(Debug, Error, PartialEq, Eq)]
+pub const ASSESSMENT_INPUT_DIGEST_CONTRACT: &str = "aseqs-assessment-input/v1";
+
+#[derive(Serialize)]
+struct AssessmentInputDocument<'a> {
+    contract: &'static str,
+    project_id: &'a ProjectId,
+    revision_id: &'a RevisionId,
+    policy: &'a Policy,
+    evidence: Vec<&'a Evidence>,
+}
+
+/// Digest validated normalized inputs, sorting evidence records by ID before canonicalization.
+pub fn assessment_input_digest(
+    policy: &Policy,
+    project_id: &ProjectId,
+    revision_id: &RevisionId,
+    evidence: &[Evidence],
+) -> Result<ContentDigest, EvaluationError> {
+    policy.validate()?;
+    validate_evidence_set(evidence)?;
+    let mut ordered_evidence: Vec<_> = evidence.iter().collect();
+    ordered_evidence.sort_by(|left, right| left.id.cmp(&right.id));
+
+    canonical_digest(&AssessmentInputDocument {
+        contract: ASSESSMENT_INPUT_DIGEST_CONTRACT,
+        project_id,
+        revision_id,
+        policy,
+        evidence: ordered_evidence,
+    })
+    .map_err(EvaluationError::from)
+}
+
+#[derive(Debug, Error)]
 pub enum EvaluationError {
     #[error(transparent)]
     Policy(#[from] PolicyError),
     #[error(transparent)]
     Evidence(#[from] EvidenceSetError),
+    #[error(transparent)]
+    Canonicalization(#[from] CanonicalizationError),
 }
 
 /// Evaluate normalized inputs without I/O, clocks, randomness, or model inference.
@@ -79,8 +114,10 @@ pub fn evaluate(
     evidence: &[Evidence],
 ) -> Result<Assessment, EvaluationError> {
     policy.validate()?;
-    validate_evidence_set(evidence)?;
-    let superseded_ids: std::collections::BTreeSet<String> = evidence
+    let mut ordered_evidence = evidence.to_vec();
+    ordered_evidence.sort_by(|left, right| left.id.cmp(&right.id));
+    validate_evidence_set(&ordered_evidence)?;
+    let superseded_ids: std::collections::BTreeSet<String> = ordered_evidence
         .iter()
         .filter_map(|item| item.supersedes.clone())
         .collect();
@@ -96,7 +133,7 @@ pub fn evaluate(
                         obligation,
                         project_id,
                         revision_id,
-                        evidence,
+                        &ordered_evidence,
                         &superseded_ids,
                     )
                 })
