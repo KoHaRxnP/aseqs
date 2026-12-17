@@ -20,7 +20,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 
 - [x] Establish Cargo project, stable Rust toolchain, formatting/lint policy, and CI workflow.
 - [x] Implement UUIDv7-validated project/revision value objects, including validated deserialization.
-- [ ] Implement requirement, constraint, assumption, and traceability domain types.
+- [x] Implement requirement, constraint, assumption, and requirement-to-verification traceability types with dangling/duplicate-link validation.
 - [x] Implement verification evidence and independence-level domain types.
 - [x] Implement policy types and initial semantic validation.
 - [x] Implement pure deterministic obligation and gate evaluator.
@@ -29,7 +29,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [ ] Demonstrate all initial acceptance scenarios from FR-001 through FR-041.
 - [ ] Validate all interchange schemas against Draft 2020-12 in automated tests.
 
-**Current vertical slice:** in-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
+**Current vertical slice:** the domain layer now models requirements, acceptance criteria, constraints, assumptions, and explicit requirement-to-verification links. Traceability validation rejects invalid records, duplicate identifiers/links, and dangling requirement or obligation references. In-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
 
 **Exit:** the evaluator produces reproducible, explainable assessments from in-memory normalized inputs without network access or persistence.
 
