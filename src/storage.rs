@@ -893,10 +893,26 @@ impl SqliteStore {
                  FROM artifact_retirement_events
                  WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
                 params![digest.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((state_value, observed_size, cutoff, previous_reason, previous_id, previous_recorded_at)) = previous
+        let Some((
+            state_value,
+            observed_size,
+            cutoff,
+            previous_reason,
+            previous_id,
+            previous_recorded_at,
+        )) = previous
         else {
             return Err(StoreError::InvalidInput(
                 "artifact has no retirement journal history",
@@ -947,8 +963,7 @@ impl SqliteStore {
             ));
         }
 
-        if let Some(current_size) =
-            artifacts.size_if_present_with_lock(&lifecycle, digest)?
+        if let Some(current_size) = artifacts.size_if_present_with_lock(&lifecycle, digest)?
         {
             if current_size != observed_size_bytes {
                 return Err(StoreError::InvalidInput(
@@ -1870,7 +1885,9 @@ mod tests {
             std::env::temp_dir().join(format!("aseqs-retirement-collect-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
-        let digest = artifacts.put(b"delete only after durable authorization").unwrap();
+        let digest = artifacts
+            .put(b"delete only after durable authorization")
+            .unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
         let modified = artifacts
             .modified_unix_seconds_with_lock(&lifecycle, &digest)
@@ -1896,17 +1913,15 @@ mod tests {
             .unwrap();
 
         let completed = store
-            .collect_authorized_artifact(
-                &artifacts,
-                &digest,
-                1_800_000_002,
-                "Physical collection",
-            )
+            .collect_authorized_artifact(&artifacts, &digest, 1_800_000_002, "Physical collection")
             .unwrap();
         assert_eq!(completed.state, ArtifactRetirementState::DeletionCompleted);
         assert!(!artifacts.object_path(&digest).unwrap().exists());
         assert_eq!(
-            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .len(),
             3
         );
         let metadata_count: i64 = store
@@ -1937,8 +1952,10 @@ mod tests {
 
     #[test]
     fn collection_recovers_crash_after_unlink_before_completion_event() {
-        let root =
-            std::env::temp_dir().join(format!("aseqs-retirement-recovery-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-retirement-recovery-{}",
+            uuid::Uuid::now_v7()
+        ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"simulate crash after unlink").unwrap();
@@ -1972,7 +1989,12 @@ mod tests {
         assert!(artifacts.remove_with_lock(&lifecycle, &digest).unwrap());
         drop(lifecycle);
         assert_eq!(
-            store.load_artifact_retirement_events(&digest).unwrap().last().unwrap().state,
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .last()
+                .unwrap()
+                .state,
             ArtifactRetirementState::DeletionAuthorized
         );
 
