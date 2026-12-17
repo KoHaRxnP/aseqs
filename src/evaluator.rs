@@ -3,8 +3,8 @@ use thiserror::Error;
 
 use crate::{
     domain::{
-        validate_evidence_set, Evidence, EvidenceOutcome, EvidenceSetError, IndependenceLevel,
-        ProjectId, RevisionId,
+        Evidence, EvidenceOutcome, EvidenceSetError, IndependenceLevel, ProjectId, RevisionId,
+        validate_evidence_set,
     },
     policy::{Policy, PolicyError},
 };
@@ -57,7 +57,6 @@ pub struct Assessment {
     pub gates: Vec<GateDecision>,
 }
 
-
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum EvaluationError {
     #[error(transparent)]
@@ -75,15 +74,41 @@ pub fn evaluate(
 ) -> Result<Assessment, EvaluationError> {
     policy.validate()?;
     validate_evidence_set(evidence)?;
-    let superseded_ids: std::collections::BTreeSet<String> = evidence.iter().filter_map(|item| item.supersedes.clone()).collect();
-    let gates = policy.gates.iter().map(|gate| {
-        let obligations: Vec<_> = gate.obligations.iter()
-            .map(|obligation| assess_obligation(obligation, project_id, revision_id, evidence, &superseded_ids))
-            .collect();
-        let state = aggregate_gate(&obligations);
-        GateDecision { gate_id: gate.id.clone(), state, obligations }
-    }).collect();
-    Ok(Assessment { project_id: project_id.clone(), revision_id: revision_id.clone(), policy_id: policy.id.clone(), gates })
+    let superseded_ids: std::collections::BTreeSet<String> = evidence
+        .iter()
+        .filter_map(|item| item.supersedes.clone())
+        .collect();
+    let gates = policy
+        .gates
+        .iter()
+        .map(|gate| {
+            let obligations: Vec<_> = gate
+                .obligations
+                .iter()
+                .map(|obligation| {
+                    assess_obligation(
+                        obligation,
+                        project_id,
+                        revision_id,
+                        evidence,
+                        &superseded_ids,
+                    )
+                })
+                .collect();
+            let state = aggregate_gate(&obligations);
+            GateDecision {
+                gate_id: gate.id.clone(),
+                state,
+                obligations,
+            }
+        })
+        .collect();
+    Ok(Assessment {
+        project_id: project_id.clone(),
+        revision_id: revision_id.clone(),
+        policy_id: policy.id.clone(),
+        gates,
+    })
 }
 
 fn assess_obligation(
@@ -212,15 +237,25 @@ mod tests {
         (policy, project, revision)
     }
 
-    fn evidence(project: &ProjectId, revision: &RevisionId, outcome: EvidenceOutcome, _id: &str) -> Evidence {
+    fn evidence(
+        project: &ProjectId,
+        revision: &RevisionId,
+        outcome: EvidenceOutcome,
+        _id: &str,
+    ) -> Evidence {
         Evidence {
-            id: format!("evd_{}", uuid::Uuid::now_v7()), project_id: project.clone(), revision_id: Some(revision.clone()),
-            activity_id: "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into(), outcome,
+            id: format!("evd_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            revision_id: Some(revision.clone()),
+            activity_id: "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            outcome,
             independence: IndependenceLevel::IndependentAgent,
-            obligation_ids: vec!["req_018f1f2a-7b3c-7abc-8def-0123456789ab".into()], revision_is_known: true, supersedes: None, supersession_reason: None,
+            obligation_ids: vec!["req_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
+            revision_is_known: true,
+            supersedes: None,
+            supersession_reason: None,
         }
     }
-
 
     #[test]
     fn explicit_supersession_uses_corrected_record_and_retains_history_reason() {
@@ -228,12 +263,25 @@ mod tests {
         let old = evidence(&project, &revision, EvidenceOutcome::Failed, "old");
         let mut corrected = evidence(&project, &revision, EvidenceOutcome::Passed, "corrected");
         corrected.supersedes = Some(old.id.clone());
-        corrected.supersession_reason = Some("The original runner parsed the test report incorrectly".into());
-        let result = evaluate(&policy, &project, &revision, &[old.clone(), corrected.clone()]).unwrap();
+        corrected.supersession_reason =
+            Some("The original runner parsed the test report incorrectly".into());
+        let result = evaluate(
+            &policy,
+            &project,
+            &revision,
+            &[old.clone(), corrected.clone()],
+        )
+        .unwrap();
         assert_eq!(result.gates[0].state, GateState::Pass);
         let obligation = &result.gates[0].obligations[0];
         assert_eq!(obligation.accepted_evidence_ids, vec![corrected.id]);
-        assert!(obligation.reasons.iter().any(|reason| reason.code == "EVIDENCE_SUPERSEDED" && reason.evidence_id.as_deref() == Some(old.id.as_str())));
+        assert!(
+            obligation
+                .reasons
+                .iter()
+                .any(|reason| reason.code == "EVIDENCE_SUPERSEDED"
+                    && reason.evidence_id.as_deref() == Some(old.id.as_str()))
+        );
     }
 
     #[test]
@@ -243,7 +291,9 @@ mod tests {
         invalid.id = "evd-not-a-uuid".into();
         assert!(matches!(
             evaluate(&policy, &project, &revision, &[invalid]),
-            Err(EvaluationError::Evidence(EvidenceSetError::InvalidEvidenceId(_)))
+            Err(EvaluationError::Evidence(
+                EvidenceSetError::InvalidEvidenceId(_)
+            ))
         ));
     }
 
