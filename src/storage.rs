@@ -287,6 +287,10 @@ impl SqliteStore {
         if role.trim().is_empty() {
             return Err(StoreError::InvalidInput("artifact role must not be empty"));
         }
+        // Lock ordering is lifecycle lock first, then SQLite transaction.
+        // Hold it across verification and the complete metadata/link commit so
+        // a cooperating collector cannot observe a false orphan.
+        let _lifecycle = artifacts.lock_shared()?;
         artifacts.verify(digest)?;
         let size_bytes = artifacts.size(digest)?;
         let size_i64 = i64::try_from(size_bytes)
