@@ -10,7 +10,10 @@ pub mod evaluator;
 pub mod policy;
 pub mod storage;
 
-pub use artifact_store::{ArtifactStore, ArtifactStoreError};
+pub use artifact_store::{
+    ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
+    ArtifactStoreError,
+};
 pub use canonical::*;
 pub use domain::*;
 pub use evaluator::{
@@ -18,4 +21,7 @@ pub use evaluator::{
     ObligationResult, ReasonCode, assessment_digest, assessment_input_digest, evaluate,
 };
 pub use policy::*;
-pub use storage::{ArtifactLink, SqliteStore, StoreError, StoredAssessment};
+pub use storage::{
+    ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactLink, SqliteStore,
+    StoreError, StoredAssessment,
+};
