@@ -94,6 +94,7 @@ impl ArtifactStore {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(self.root.join(".aseqs-lifecycle.lock"))?;
         FileExt::lock_shared(&file)?;
         Ok(ArtifactLifecycleGuard { _file: file })
