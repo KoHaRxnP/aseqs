@@ -14,10 +14,7 @@ pub enum ObligationResult { Satisfied, Failed, Inconclusive, Blocked, Exempted }
 pub enum GateState { Pass, Fail, Inconclusive, Blocked }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReasonCode {
-    pub code: String,
-    pub evidence_id: Option<String>,
-}
+pub struct ReasonCode { pub code: String, pub evidence_id: Option<String> }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObligationAssessment {
@@ -42,6 +39,7 @@ pub struct Assessment {
     pub gates: Vec<GateDecision>,
 }
 
+/// Evaluate normalized inputs without I/O, clocks, randomness, or model inference.
 pub fn evaluate(
     policy: &Policy,
     project_id: &ProjectId,
@@ -50,18 +48,13 @@ pub fn evaluate(
 ) -> Result<Assessment, PolicyError> {
     policy.validate()?;
     let gates = policy.gates.iter().map(|gate| {
-        let obligations: Vec<_> = gate.obligations.iter().map(|obligation| {
-            assess_obligation(obligation, project_id, revision_id, evidence)
-        }).collect();
+        let obligations: Vec<_> = gate.obligations.iter()
+            .map(|obligation| assess_obligation(obligation, project_id, revision_id, evidence))
+            .collect();
         let state = aggregate_gate(&obligations);
         GateDecision { gate_id: gate.id.clone(), state, obligations }
     }).collect();
-    Ok(Assessment {
-        project_id: project_id.clone(),
-        revision_id: revision_id.clone(),
-        policy_id: policy.id.clone(),
-        gates,
-    })
+    Ok(Assessment { project_id: project_id.clone(), revision_id: revision_id.clone(), policy_id: policy.id.clone(), gates })
 }
 
 fn assess_obligation(
@@ -119,24 +112,14 @@ fn assess_obligation(
         ObligationResult::Inconclusive
     };
 
-    ObligationAssessment {
-        obligation_id: obligation.id.clone(),
-        result,
-        reasons,
-        accepted_evidence_ids: accepted,
-    }
+    ObligationAssessment { obligation_id: obligation.id.clone(), result, reasons, accepted_evidence_ids: accepted }
 }
 
 fn aggregate_gate(obligations: &[ObligationAssessment]) -> GateState {
-    if obligations.iter().any(|o| o.result == ObligationResult::Failed) {
-        GateState::Fail
-    } else if obligations.iter().any(|o| o.result == ObligationResult::Blocked) {
-        GateState::Blocked
-    } else if obligations.iter().any(|o| o.result == ObligationResult::Inconclusive) {
-        GateState::Inconclusive
-    } else {
-        GateState::Pass
-    }
+    if obligations.iter().any(|o| o.result == ObligationResult::Failed) { GateState::Fail }
+    else if obligations.iter().any(|o| o.result == ObligationResult::Blocked) { GateState::Blocked }
+    else if obligations.iter().any(|o| o.result == ObligationResult::Inconclusive) { GateState::Inconclusive }
+    else { GateState::Pass }
 }
 
 fn reason(code: &str, evidence_id: Option<&str>) -> ReasonCode {
@@ -150,33 +133,26 @@ mod tests {
     use proptest::prelude::*;
 
     fn fixture() -> (Policy, ProjectId, RevisionId) {
-        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::nil())).unwrap();
-        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::nil())).unwrap();
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
         let policy = Policy {
             id: "policy-default".into(),
-            gates: vec![GatePolicy {
-                id: "testing".into(),
-                obligations: vec![ObligationPolicy {
-                    id: "tests-pass".into(),
-                    allowed_activity_ids: vec!["test-suite".into()],
-                    minimum_independence: IndependenceLevel::IndependentAgent,
-                    require_current_revision: true,
-                }],
-            }],
+            gates: vec![GatePolicy { id: "testing".into(), obligations: vec![ObligationPolicy {
+                id: "tests-pass".into(),
+                allowed_activity_ids: vec!["test-suite".into()],
+                minimum_independence: IndependenceLevel::IndependentAgent,
+                require_current_revision: true,
+            }]}],
         };
         (policy, project, revision)
     }
 
-    fn evidence(project: &ProjectId, revision: &RevisionId, outcome: EvidenceOutcome) -> Evidence {
+    fn evidence(project: &ProjectId, revision: &RevisionId, outcome: EvidenceOutcome, id: &str) -> Evidence {
         Evidence {
-            id: format!("evd-{}", outcome as u8),
-            project_id: project.clone(),
-            revision_id: Some(revision.clone()),
-            activity_id: "test-suite".into(),
-            outcome,
+            id: id.into(), project_id: project.clone(), revision_id: Some(revision.clone()),
+            activity_id: "test-suite".into(), outcome,
             independence: IndependenceLevel::IndependentAgent,
-            obligation_ids: vec!["tests-pass".into()],
-            revision_is_known: true,
+            obligation_ids: vec!["tests-pass".into()], revision_is_known: true,
         }
     }
 
@@ -191,8 +167,9 @@ mod tests {
     #[test]
     fn revision_mismatch_is_not_accepted() {
         let (policy, project, revision) = fixture();
-        let other = RevisionId::parse(format!("rev_{}", uuid::Uuid::from_u128(1))).unwrap();
-        let result = evaluate(&policy, &project, &revision, &[evidence(&project, &other, EvidenceOutcome::Passed)]).unwrap();
+        let other = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        let item = evidence(&project, &other, EvidenceOutcome::Passed, "evd-old-revision");
+        let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
         assert!(result.gates[0].obligations[0].accepted_evidence_ids.is_empty());
     }
@@ -200,31 +177,41 @@ mod tests {
     #[test]
     fn a_pass_cannot_erase_a_failure() {
         let (policy, project, revision) = fixture();
-        let evidence = [
-            evidence(&project, &revision, EvidenceOutcome::Passed),
-            evidence(&project, &revision, EvidenceOutcome::Failed),
+        let items = [
+            evidence(&project, &revision, EvidenceOutcome::Passed, "evd-pass"),
+            evidence(&project, &revision, EvidenceOutcome::Failed, "evd-fail"),
         ];
-        let result = evaluate(&policy, &project, &revision, &evidence).unwrap();
+        let result = evaluate(&policy, &project, &revision, &items).unwrap();
         assert_eq!(result.gates[0].state, GateState::Fail);
     }
 
     #[test]
     fn insufficient_independence_is_rejected() {
         let (policy, project, revision) = fixture();
-        let mut item = evidence(&project, &revision, EvidenceOutcome::Passed);
+        let mut item = evidence(&project, &revision, EvidenceOutcome::Passed, "evd-self");
         item.independence = IndependenceLevel::SelfCheck;
         let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
         assert_eq!(result.gates[0].state, GateState::Inconclusive);
         assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_INDEPENDENCE_INSUFFICIENT");
     }
 
+    #[test]
+    fn wrong_project_evidence_is_rejected() {
+        let (policy, project, revision) = fixture();
+        let other = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let item = evidence(&other, &revision, EvidenceOutcome::Passed, "evd-other-project");
+        let result = evaluate(&policy, &project, &revision, &[item]).unwrap();
+        assert_eq!(result.gates[0].state, GateState::Inconclusive);
+        assert_eq!(result.gates[0].obligations[0].reasons[0].code, "EVIDENCE_PROJECT_MISMATCH");
+    }
+
     proptest! {
         #[test]
         fn any_failed_evidence_for_an_obligation_forces_gate_failure(extra_passes in 0usize..20) {
             let (policy, project, revision) = fixture();
-            let mut items = vec![evidence(&project, &revision, EvidenceOutcome::Failed)];
-            for _ in 0..extra_passes {
-                items.push(evidence(&project, &revision, EvidenceOutcome::Passed));
+            let mut items = vec![evidence(&project, &revision, EvidenceOutcome::Failed, "evd-failed")];
+            for index in 0..extra_passes {
+                items.push(evidence(&project, &revision, EvidenceOutcome::Passed, &format!("evd-pass-{index}")));
             }
             let result = evaluate(&policy, &project, &revision, &items).unwrap();
             prop_assert_eq!(result.gates[0].state, GateState::Fail);
