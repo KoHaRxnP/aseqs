@@ -395,6 +395,32 @@ mod tests {
         assert!(matches!(validate_evidence_set(&[old, changed_scope]), Err(EvidenceSetError::IncompatibleSupersession { .. })));
     }
 
+
+    #[test]
+    fn evidence_set_rejects_cycles_and_noncanonical_identifiers() {
+        let a_id = "evd_018f1f2a-7b3c-7abc-8def-0123456789ab";
+        let b_id = "evd_018f1f2a-7b3c-7abc-8def-0123456789ac";
+        let a = evidence_record(a_id, Some(b_id), Some("Cycle A"));
+        let b = evidence_record(b_id, Some(a_id), Some("Cycle B"));
+        assert!(matches!(validate_evidence_set(&[a, b]), Err(EvidenceSetError::SupersessionCycle)));
+        let invalid = evidence_record("evd_not-a-uuid", None, None);
+        assert!(matches!(validate_evidence_set(&[invalid]), Err(EvidenceSetError::InvalidEvidenceId(_))));
+    }
+
+    #[test]
+    fn traceability_rejects_noncanonical_requirement_identifiers() {
+        let invalid = Requirement {
+            id: "req_not-a-uuid".into(),
+            statement: "A requirement".into(),
+            acceptance_criteria: vec!["Observable result".into()],
+            priority: RequirementPriority::Must,
+        };
+        assert!(matches!(
+            validate_traceability(&[invalid], &[], &[], &[], &std::collections::BTreeSet::new()),
+            Err(DomainModelError::InvalidRequirement(_))
+        ));
+    }
+
     #[test]
     fn identifiers_require_prefix_and_uuidv7() {
         let id = uuid::Uuid::now_v7();
