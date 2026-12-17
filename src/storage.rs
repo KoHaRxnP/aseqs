@@ -6,9 +6,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    artifact_store::{
-        ArtifactInventoryIntegrity, ArtifactStore, ArtifactStoreError,
-    },
+    artifact_store::{ArtifactInventoryIntegrity, ArtifactStore, ArtifactStoreError},
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
         Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
@@ -188,7 +186,14 @@ pub struct ArtifactLink {
 /// Classification produced by the read-only artifact integrity audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArtifactAuditStatus {
-    Referenced, Unreferenced, Missing, Corrupt, SizeMismatch, InvalidPath, Unreadable, InvalidMetadata,
+    Referenced,
+    Unreferenced,
+    Missing,
+    Corrupt,
+    SizeMismatch,
+    InvalidPath,
+    Unreadable,
+    InvalidMetadata,
 }
 
 /// One finding from an artifact audit.
@@ -328,7 +333,10 @@ impl SqliteStore {
     /// Compare SQLite artifact metadata with a verified filesystem inventory.
     ///
     /// This operation is read-only. It never removes objects or staging files.
-    pub fn audit_artifacts(&self, artifacts: &ArtifactStore) -> Result<ArtifactAuditReport, StoreError> {
+    pub fn audit_artifacts(
+        &self,
+        artifacts: &ArtifactStore,
+    ) -> Result<ArtifactAuditReport, StoreError> {
         let inventory = artifacts.inventory()?;
         let mut database = BTreeMap::<String, (u64, u64)>::new();
         {
@@ -338,13 +346,19 @@ impl SqliteStore {
                  LEFT JOIN evidence_artifacts ea ON ea.digest = ao.digest
                  GROUP BY ao.digest, ao.size_bytes ORDER BY ao.digest",
             )?;
-            let rows = statement.query_map([], |row| Ok((
-                row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?,
-            )))?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
             for row in rows {
                 let (digest, size, references) = row?;
-                let size = u64::try_from(size).map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
-                let references = u64::try_from(references).map_err(|_| StoreError::InvalidInput("stored artifact reference count is negative"))?;
+                let size = u64::try_from(size)
+                    .map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
+                let references = u64::try_from(references)
+                    .map_err(|_| StoreError::InvalidInput("stored artifact reference count is negative"))?;
                 database.insert(digest, (size, references));
             }
         }
@@ -354,44 +368,67 @@ impl SqliteStore {
         for object in inventory.objects {
             let Some(digest) = object.digest else {
                 findings.push(ArtifactAuditFinding {
-                    identifier: object.relative_path.clone(), status: ArtifactAuditStatus::InvalidPath,
-                    database_size_bytes: None, filesystem_size_bytes: object.size_bytes,
-                    reference_count: 0, path: Some(object.relative_path),
+                    identifier: object.relative_path.clone(),
+                    status: ArtifactAuditStatus::InvalidPath,
+                    database_size_bytes: None,
+                    filesystem_size_bytes: object.size_bytes,
+                    reference_count: 0,
+                    path: Some(object.relative_path),
                 });
                 continue;
             };
             let key = digest.as_str().to_owned();
             let metadata = database.get(&key).copied();
-            if metadata.is_some() { seen_database.insert(key.clone()); }
+            if metadata.is_some() {
+                seen_database.insert(key.clone());
+            }
             let (database_size_bytes, reference_count) = metadata
-                .map(|(size, references)| (Some(size), references)).unwrap_or((None, 0));
+                .map(|(size, references)| (Some(size), references))
+                .unwrap_or((None, 0));
             let status = match object.integrity {
                 ArtifactInventoryIntegrity::InvalidAddress => ArtifactAuditStatus::InvalidPath,
                 ArtifactInventoryIntegrity::Corrupt => ArtifactAuditStatus::Corrupt,
                 ArtifactInventoryIntegrity::Unreadable => ArtifactAuditStatus::Unreadable,
                 ArtifactInventoryIntegrity::Valid => match metadata {
-                    Some((database_size, _)) if Some(database_size) != object.size_bytes => ArtifactAuditStatus::SizeMismatch,
+                    Some((database_size, _)) if Some(database_size) != object.size_bytes => {
+                        ArtifactAuditStatus::SizeMismatch
+                    }
                     Some((_, references)) if references > 0 => ArtifactAuditStatus::Referenced,
                     _ => ArtifactAuditStatus::Unreferenced,
                 },
             };
             findings.push(ArtifactAuditFinding {
-                identifier: key, status, database_size_bytes, filesystem_size_bytes: object.size_bytes,
-                reference_count, path: Some(object.relative_path),
+                identifier: key,
+                status,
+                database_size_bytes,
+                filesystem_size_bytes: object.size_bytes,
+                reference_count,
+                path: Some(object.relative_path),
             });
         }
         for (digest, (database_size, references)) in database {
-            if seen_database.contains(&digest) { continue; }
+            if seen_database.contains(&digest) {
+                continue;
+            }
             let status = if ContentDigest::parse(digest.clone()).is_ok() {
                 ArtifactAuditStatus::Missing
-            } else { ArtifactAuditStatus::InvalidMetadata };
+            } else {
+                ArtifactAuditStatus::InvalidMetadata
+            };
             findings.push(ArtifactAuditFinding {
-                identifier: digest, status, database_size_bytes: Some(database_size),
-                filesystem_size_bytes: None, reference_count: references, path: None,
+                identifier: digest,
+                status,
+                database_size_bytes: Some(database_size),
+                filesystem_size_bytes: None,
+                reference_count: references,
+                path: None,
             });
         }
         findings.sort_by(|left, right| left.identifier.cmp(&right.identifier));
-        Ok(ArtifactAuditReport { findings, staging_entries: inventory.staging_entries })
+        Ok(ArtifactAuditReport {
+            findings,
+            staging_entries: inventory.staging_entries,
+        })
     }
     /// List immutable artifact links for an evidence record.
     pub fn load_artifact_links(&self, evidence_id: &str) -> Result<Vec<ArtifactLink>, StoreError> {
@@ -965,11 +1002,17 @@ mod tests {
         store.append_evidence(&item).unwrap();
 
         let referenced = artifacts.put(b"referenced bytes").unwrap();
-        store.attach_artifact(&artifacts, &item.id, &referenced, "report").unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &referenced, "report")
+            .unwrap();
         let missing = artifacts.put(b"missing bytes").unwrap();
-        store.attach_artifact(&artifacts, &item.id, &missing, "trace").unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &missing, "trace")
+            .unwrap();
         let corrupt = artifacts.put(b"corrupt bytes").unwrap();
-        store.attach_artifact(&artifacts, &item.id, &corrupt, "log").unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &corrupt, "log")
+            .unwrap();
         let orphan = artifacts.put(b"unreferenced bytes").unwrap();
 
         std::fs::remove_file(artifacts.object_path(&missing).unwrap()).unwrap();
@@ -979,17 +1022,33 @@ mod tests {
         std::fs::write(root.join("sha256/not-a-shard/object"), b"unknown").unwrap();
 
         let report = store.audit_artifacts(&artifacts).unwrap();
-        let status_for = |digest: &ContentDigest| report.findings.iter()
-            .find(|finding| finding.identifier == digest.as_str())
-            .map(|finding| finding.status).unwrap();
+        let status_for = |digest: &ContentDigest| {
+            report
+                .findings
+                .iter()
+                .find(|finding| finding.identifier == digest.as_str())
+                .map(|finding| finding.status)
+                .unwrap()
+        };
         assert_eq!(status_for(&referenced), ArtifactAuditStatus::Referenced);
         assert_eq!(status_for(&missing), ArtifactAuditStatus::Missing);
         assert_eq!(status_for(&corrupt), ArtifactAuditStatus::Corrupt);
         assert_eq!(status_for(&orphan), ArtifactAuditStatus::Unreferenced);
-        assert!(report.findings.iter().any(|finding| finding.status == ArtifactAuditStatus::InvalidPath));
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.status == ArtifactAuditStatus::InvalidPath)
+        );
         assert_eq!(report.staging_entries, vec!["interrupted.tmp"]);
-        assert!(artifacts.object_path(&orphan).unwrap().exists(), "audit must not delete objects");
-        assert!(root.join(".staging/interrupted.tmp").exists(), "audit must not delete staging entries");
+        assert!(
+            artifacts.object_path(&orphan).unwrap().exists(),
+            "audit must not delete objects"
+        );
+        assert!(
+            root.join(".staging/interrupted.tmp").exists(),
+            "audit must not delete staging entries"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
