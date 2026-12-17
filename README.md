@@ -8,9 +8,9 @@ ASEQS is a quality and governance foundation for autonomous software engineering
 
 ## Project status
 
-The foundational product and technical contracts are established. The selected baseline is a Rust native CLI, SQLite metadata store, content-addressed artifact storage, versioned JSON contracts, and subprocess-based adapters. The next milestone is the deterministic in-memory assurance core.
+The foundational product and technical contracts are established. The selected baseline is a Rust native CLI, SQLite metadata store, content-addressed artifact storage, versioned JSON contracts, and subprocess-based adapters.
 
-This repository does not claim that autonomous software quality has been solved. Assessments must expose their scope, evidence, limitations, and uncertainty. The first executable Rust vertical slice now contains validated project/revision identifiers, policy validation, evidence eligibility checks, deterministic obligation/gate aggregation, and unit/property tests. The CLI is currently a bootstrap entry point; persistence and evidence import are not implemented yet.
+This repository does not claim that autonomous software quality has been solved. Assessments must expose their scope, evidence, limitations, and uncertainty. The executable Rust core now contains validated domain identifiers, policy validation, deterministic evidence eligibility and gate aggregation, RFC 8785 canonical JSON, versioned input/output digests, and a SQLite persistence slice. SQLite currently persists project/revision identities, immutable policy versions, append-only evidence, assessment snapshots, and evidence links with checksummed migrations and integrity verification. The CLI remains a bootstrap entry point; project discovery, artifact storage, evidence import/export, and user-facing assess/report commands are still pending.
 
 ## Design principles
 
@@ -32,6 +32,8 @@ This repository does not claim that autonomous software quality has been solved.
 - [Technology stack](docs/architecture/technology-stack.md)
 - [Core domain model](docs/architecture/domain-model.md)
 - [Deterministic policy evaluation](docs/architecture/policy-evaluation.md)
+- [Canonical digest contract](docs/architecture/canonical-digests.md)
+- [SQLite storage contract](docs/architecture/sqlite-storage.md)
 - [Adapter protocol v1](docs/architecture/adapter-protocol-v1.md)
 - [Quality model and gates](docs/quality/quality-model.md)
 - [Interchange schemas](docs/schemas/)
@@ -41,13 +43,13 @@ This repository does not claim that autonomous software quality has been solved.
 ## Initial technical baseline
 
 - Rust stable, native CLI, modular monolith.
-- SQLite for structured metadata.
+- SQLite via rusqlite 0.32.1 (bundled) for structured metadata, checksummed migrations, and append-only evidence/assessment records.
 - SHA-256 content-addressed storage for large artifacts.
 - Versioned JSON documents and JSON Schema Draft 2020-12.
 - RFC 8785 canonical JSON for deterministic input digests.
 - JSON Lines over subprocess stdio for adapter protocol v1.
 
-See the ADRs for rationale and trade-offs. Exact dependency versions and supported targets are set during implementation and CI setup.
+See the ADRs for rationale and trade-offs. The initial implementation pins the canonicalization and SQLite crates; the dependency lockfile and supported target matrix remain follow-up work.
 
 ## Non-goals
 
