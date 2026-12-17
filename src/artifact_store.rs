@@ -150,7 +150,9 @@ impl ArtifactStore {
         }
         let actual = format!("sha256:{:x}", hasher.finalize());
         if actual != digest.as_str() {
-            return Err(ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()));
+            return Err(ArtifactStoreError::DigestMismatch(
+                digest.as_str().to_owned(),
+            ));
         }
         Ok(())
     }
