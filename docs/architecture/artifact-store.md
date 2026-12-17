@@ -42,3 +42,12 @@ The store now exposes a read-only dry-run GC planner. It requires an explicit Un
 - `ArtifactStore::inventory()`
 - `SqliteStore::audit_artifacts(&artifact_store)`
 - `ArtifactStore::object_path(digest)`
+
+
+## Artifact retirement journal
+
+SQLite migration 4 adds the append-only `artifact_retirement_events` journal. A candidate event records the digest, UUIDv7 event ID, explicit recorded-at timestamp, eligibility cutoff, observed size, and non-empty reason. The journal has database-level UPDATE/DELETE rejection and a validated state machine: candidate recorded, deletion authorized, deletion completed, and deletion failed.
+
+`SqliteStore::record_artifact_retirement_candidate` acquires exclusive lifecycle access and rechecks the object's digest, size, modification time, and evidence reference count before appending a candidate event. It registers immutable object metadata for previously unregistered filesystem orphans. Both the cutoff and recorded-at time are caller-supplied; the operation does not read the wall clock. Candidate recording does not authorize or perform deletion.
+
+The current implementation does not expose deletion authorization, physical deletion, failure recording for deletion attempts, startup reconciliation, or staging cleanup. The journal is groundwork for crash recovery, not a completed garbage collector. See ADR-0010 for the state machine and intended crash windows.
