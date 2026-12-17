@@ -1,0 +1,37 @@
+# ADR-0005: RFC 8785 Canonical JSON and SHA-256 Digests
+
+**Status:** Accepted
+
+## Context
+
+Cryptographic digests must not depend on incidental JSON formatting, object member order, or serializer implementation details. Hand-written canonicalization would create a high-risk interoperability surface, especially around UTF-16 key ordering, Unicode handling, and ECMAScript number serialization.
+
+## Decision
+
+- Use RFC 8785 JSON Canonicalization Scheme for canonical JSON bytes.
+- Pin `serde_json_canonicalizer` 0.3.2 as the initial Rust implementation.
+- Use `sha2` 0.10 for SHA-256.
+- Represent digests as `sha256:<64 lowercase hexadecimal characters>` through the validated `ContentDigest` type.
+- Provide generic `canonical_json` and `canonical_digest` helpers.
+- Define `assessment_digest` as a digest of the serialized assessment output only.
+
+## Assessment digest boundary
+
+The assessment digest covers the assessment representation: project and revision identifiers, policy identifier, gate decisions, obligation results, reason codes, and accepted evidence identifiers.
+
+It does not claim to identify the complete input set. Full input reproducibility requires a separate, versioned input-digest contract covering the policy document, all relevant evidence payloads and artifacts, evaluator version, and explicit evaluation parameters.
+
+## Consequences
+
+- Equivalent serializable values produce the same canonical bytes when their JSON semantics are equivalent.
+- Arrays retain their order; callers must normalize semantically unordered collections before hashing.
+- Canonicalization errors are surfaced and never fall back to ordinary JSON serialization.
+- High-precision integers that exceed the interoperable JSON number model must be represented as strings.
+- A future change to canonicalization algorithm or digest scope requires a versioned migration and conformance vectors.
+
+## Validation
+
+- Struct field order does not change canonical bytes.
+- Property names are sorted according to UTF-16 code units.
+- A known canonical JSON byte sequence produces a fixed SHA-256 digest.
+- Invalid digest encodings are rejected during parsing and deserialization.
