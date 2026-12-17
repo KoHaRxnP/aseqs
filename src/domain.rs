@@ -226,6 +226,7 @@ pub enum EvidenceSetError {
     #[error("evidence {0} has an invalid supersession reason")] InvalidSupersessionReason(String),
     #[error("evidence {evidence_id} is incompatible with predecessor {superseded_id}")] IncompatibleSupersession { evidence_id: String, superseded_id: String },
     #[error("evidence {0} has multiple superseding records")] MultipleSupersedingRecords(String),
+    #[error("evidence {0} has inconsistent revision knowledge")] RevisionKnowledgeMismatch(String),
     #[error("evidence supersession graph contains a cycle")] SupersessionCycle,
 }
 
@@ -243,7 +244,7 @@ pub fn validate_evidence_set(evidence: &[Evidence]) -> Result<(), EvidenceSetErr
             if !obligations.insert(id) { return Err(EvidenceSetError::DuplicateObligationReference(item.id.clone())); }
         }
         if item.revision_is_known != item.revision_id.is_some() {
-            return Err(EvidenceSetError::IncompatibleSupersession { evidence_id: item.id.clone(), superseded_id: "revision-knowledge-invariant".into() });
+            return Err(EvidenceSetError::RevisionKnowledgeMismatch(item.id.clone()));
         }
         match (&item.supersedes, &item.supersession_reason) {
             (None, None) => {},
@@ -320,6 +321,78 @@ mod tests {
             validate_traceability(&[requirement], &[], &[], &[], &std::collections::BTreeSet::new()),
             Err(DomainModelError::InvalidRequirement(_))
         ));
+    }
+
+
+    fn evidence_record(id: &str, supersedes: Option<&str>, reason: Option<&str>) -> Evidence {
+        Evidence {
+            id: id.into(),
+            project_id: ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap(),
+            revision_id: Some(RevisionId::parse("rev_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap()),
+            activity_id: "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            outcome: EvidenceOutcome::Passed,
+            independence: IndependenceLevel::ExternalTool,
+            obligation_ids: vec!["req_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
+            revision_is_known: true,
+            supersedes: supersedes.map(str::to_owned),
+            supersession_reason: reason.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn evidence_set_accepts_explicit_scope_preserving_supersession() {
+        let old = evidence_record("evd_018f1f2a-7b3c-7abc-8def-0123456789ab", None, None);
+        let new = evidence_record(
+            "evd_018f1f2a-7b3c-7abc-8def-0123456789ac",
+            Some("evd_018f1f2a-7b3c-7abc-8def-0123456789ab"),
+            Some("Corrected parser output after fixing a serialization defect"),
+        );
+        assert!(validate_evidence_set(&[old, new]).is_ok());
+    }
+
+    #[test]
+    fn evidence_set_rejects_missing_predecessor_and_missing_reason() {
+        let missing = evidence_record(
+            "evd_018f1f2a-7b3c-7abc-8def-0123456789ac",
+            Some("evd_018f1f2a-7b3c-7abc-8def-0123456789ab"),
+            Some("Correction"),
+        );
+        assert!(matches!(validate_evidence_set(&[missing]), Err(EvidenceSetError::MissingSupersededEvidence { .. })));
+
+        let no_reason = evidence_record(
+            "evd_018f1f2a-7b3c-7abc-8def-0123456789ac",
+            Some("evd_018f1f2a-7b3c-7abc-8def-0123456789ab"),
+            None,
+        );
+        assert!(matches!(validate_evidence_set(&[no_reason]), Err(EvidenceSetError::InvalidSupersessionReason(_))));
+    }
+
+    #[test]
+    fn evidence_set_rejects_duplicate_ids_and_branching_history() {
+        let old = evidence_record("evd_018f1f2a-7b3c-7abc-8def-0123456789ab", None, None);
+        assert!(matches!(validate_evidence_set(&[old.clone(), old.clone()]), Err(EvidenceSetError::DuplicateEvidenceId(_))));
+        let first = evidence_record("evd_018f1f2a-7b3c-7abc-8def-0123456789ac", Some(&old.id), Some("Correction A"));
+        let second = evidence_record("evd_018f1f2a-7b3c-7abc-8def-0123456789ad", Some(&old.id), Some("Correction B"));
+        assert!(matches!(validate_evidence_set(&[old, first, second]), Err(EvidenceSetError::MultipleSupersedingRecords(_))));
+    }
+
+    #[test]
+    fn evidence_set_rejects_self_supersession_and_scope_changes() {
+        let self_link = evidence_record(
+            "evd_018f1f2a-7b3c-7abc-8def-0123456789ab",
+            Some("evd_018f1f2a-7b3c-7abc-8def-0123456789ab"),
+            Some("Self link"),
+        );
+        assert!(matches!(validate_evidence_set(&[self_link]), Err(EvidenceSetError::SelfSupersession(_))));
+
+        let old = evidence_record("evd_018f1f2a-7b3c-7abc-8def-0123456789ab", None, None);
+        let mut changed_scope = evidence_record(
+            "evd_018f1f2a-7b3c-7abc-8def-0123456789ac",
+            Some(&old.id),
+            Some("Changed scope"),
+        );
+        changed_scope.activity_id = "act_018f1f2a-7b3c-7abc-8def-0123456789ac".into();
+        assert!(matches!(validate_evidence_set(&[old, changed_scope]), Err(EvidenceSetError::IncompatibleSupersession { .. })));
     }
 
     #[test]
