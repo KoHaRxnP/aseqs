@@ -304,6 +304,20 @@ impl ArtifactStore {
         self.verify_at(&self.object_path(digest)?, digest)
     }
 
+    /// Return object modification time while the caller holds lifecycle access.
+    pub(crate) fn modified_unix_seconds_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+        digest: &ContentDigest,
+    ) -> Result<u64, ArtifactStoreError> {
+        let metadata = fs::metadata(self.object_path(digest)?)?;
+        let modified = metadata.modified()?;
+        let duration = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        Ok(duration.as_secs())
+    }
+
     /// Return object size while the caller holds shared lifecycle access.
     pub(crate) fn size_with_lock(
         &self,
