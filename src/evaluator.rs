@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    domain::{validate_evidence_set, Evidence, EvidenceOutcome, EvidenceSetError, IndependenceLevel, ProjectId, RevisionId},
+    domain::{
+        validate_evidence_set, Evidence, EvidenceOutcome, EvidenceSetError, IndependenceLevel,
+        ProjectId, RevisionId,
+    },
     policy::{Policy, PolicyError},
 };
 
@@ -94,7 +97,7 @@ fn assess_obligation(
     let mut accepted = Vec::new();
     let mut outcomes = Vec::new();
 
-    for item in evidence.iter().filter(|e| e.obligation_ids.iter().any(|id| id == &obligation.id)) {
+    for item in evidence\n        .iter()\n        .filter(|e| e.obligation_ids.iter().any(|id| id == &obligation.id))\n    {
         if superseded_ids.contains(&item.id) {
             reasons.push(reason("EVIDENCE_SUPERSEDED", Some(&item.id)));
             continue;
