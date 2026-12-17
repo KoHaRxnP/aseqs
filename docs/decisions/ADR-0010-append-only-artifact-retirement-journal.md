@@ -77,7 +77,7 @@ The intended deletion protocol is:
 
 If the process crashes after authorization but before unlinking, recovery sees an authorized event and an existing object; it can revalidate and retry. If it crashes after unlinking but before completion is recorded, recovery sees an authorized event and a missing object; it can verify that no references exist and append completion. If removal fails while the object remains, recovery can append `deletion_failed` with the failure reason.
 
-The deletion and recovery operations are not implemented by this ADR's initial code change. No API in the current implementation authorizes or performs physical deletion.
+The deletion and recovery operations are not implemented by this ADR's initial code change. Authorization is an intent record only: no API in the current implementation performs physical deletion.
 
 ## Consequences
 
@@ -104,7 +104,10 @@ Implemented:
 - typed retirement states and immutable event records;
 - state-transition validation;
 - candidate recording with exclusive locking and fresh integrity, age, size, and reference checks;
-- journal loading and tests for immutability and rejection of recent or referenced objects.
+- deletion-intent authorization with a second fresh check and append-only state transition;
+- rejection of new evidence attachments once retirement history exists;
+- journal loading with identifier, state-transition, and size-consistency validation;
+- tests for immutability, authorization, reattachment prevention, and rejection of recent or referenced objects.
 
 Not implemented:
 
