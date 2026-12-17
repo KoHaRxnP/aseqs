@@ -29,14 +29,15 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [ ] Demonstrate all initial acceptance scenarios from FR-001 through FR-041.
 - [x] Validate all interchange schemas against Draft 2020-12 in automated tests (meta-schema and offline compilation).
 
-**Current vertical slice:** the domain layer now models requirements, acceptance criteria, constraints, assumptions, and explicit requirement-to-verification links. Traceability validation enforces canonical lowercase UUIDv7 identifiers with `req_`, `cst_`, and `asm_` prefixes, and rejects duplicate identifiers/links and dangling requirement or obligation references. Policy validation enforces `pol_` and `gat_` identifiers, schema-compatible requirement/constraint/assumption obligation IDs, and `act_` activity IDs. In-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. The three published interchange schemas are checked against the Draft 2020-12 meta-schema and compiled offline with format validation enabled. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
+**Current vertical slice:** the domain layer now models requirements, acceptance criteria, constraints, assumptions, and explicit requirement-to-verification links. Traceability validation enforces canonical lowercase UUIDv7 identifiers with `req_`, `cst_`, and `asm_` prefixes, and rejects duplicate identifiers/links and dangling requirement or obligation references. Policy validation enforces `pol_` and `gat_` identifiers, schema-compatible requirement/constraint/assumption obligation IDs, and `act_` activity IDs. In-memory policy evaluation rejects missing, wrong-project, stale-revision, disallowed-activity, and insufficient-independence evidence. A qualifying failure cannot be cancelled by a pass. Missing evidence remains inconclusive. Evidence-set validation checks canonical IDs, duplicate records and obligation references, revision-knowledge consistency, and explicit, scope-preserving, non-branching supersession chains. The three published interchange schemas are checked against the Draft 2020-12 meta-schema and compiled offline with format validation enabled. CI is configured to run formatting, Clippy, and tests; the workflow must complete successfully before the slice is considered CI-verified.
 
 **Exit:** the evaluator produces reproducible, explainable assessments from in-memory normalized inputs without network access or persistence.
 
 ## Phase 2 — Local persistence and CLI
 
 - [ ] Implement SQLite schema and checksummed migrations.
-- [ ] Implement append-only evidence behavior and supersession.
+- [x] Implement in-memory append-only evidence-set validation, including unique IDs, explicit supersession reasons, predecessor existence, scope compatibility, single-successor history, and cycle rejection.
+- [ ] Persist evidence append-only in SQLite with transactional uniqueness and supersession constraints.
 - [ ] Implement content-addressed artifact writes and safe garbage collection.
 - [ ] Implement project initialization and revision capture.
 - [ ] Implement evidence import with strict validation.
