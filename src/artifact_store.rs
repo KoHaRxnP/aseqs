@@ -46,6 +46,8 @@ pub struct ArtifactInventoryEntry {
     pub digest: Option<ContentDigest>,
     pub relative_path: String,
     pub size_bytes: Option<u64>,
+    /// Filesystem modification time in Unix seconds, when available.
+    pub modified_unix_seconds: Option<u64>,
     pub integrity: ArtifactInventoryIntegrity,
 }
 
@@ -227,6 +229,7 @@ impl ArtifactStore {
                         digest: None,
                         relative_path: format!("sha256/{shard_name}"),
                         size_bytes: None,
+                        modified_unix_seconds: None,
                         integrity: ArtifactInventoryIntegrity::InvalidAddress,
                     });
                     continue;
@@ -244,15 +247,20 @@ impl ArtifactStore {
                             digest: None,
                             relative_path,
                             size_bytes: None,
+                            modified_unix_seconds: None,
                             integrity: ArtifactInventoryIntegrity::InvalidAddress,
                         });
                         continue;
                     }
 
                     let digest = digest.expect("checked above");
-                    let size_bytes = fs::metadata(object_entry.path())
-                        .ok()
-                        .map(|metadata| metadata.len());
+                    let metadata = fs::metadata(object_entry.path()).ok();
+                    let size_bytes = metadata.as_ref().map(|metadata| metadata.len());
+                    let modified_unix_seconds = metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.modified().ok())
+                        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|duration| duration.as_secs());
                     let integrity = match self.verify_at(&object_entry.path(), &digest) {
                         Ok(()) => ArtifactInventoryIntegrity::Valid,
                         Err(ArtifactStoreError::DigestMismatch(_)) => {
@@ -264,6 +272,7 @@ impl ArtifactStore {
                         digest: Some(digest),
                         relative_path,
                         size_bytes,
+                        modified_unix_seconds,
                         integrity,
                     });
                 }
