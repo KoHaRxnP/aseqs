@@ -20,7 +20,7 @@ This document turns the logical architecture into an implementable baseline. It 
 | Adapter v1 | Subprocess + JSON Lines over stdio | Explicit capabilities, timeouts, and normalized outputs. |
 | Tests | Rust unit/integration tests; property testing where useful | Core policy tests do not require network access. |
 
-Exact crate versions are not frozen in this document. They must be selected at implementation time, pinned through Cargo.lock for applications, and reviewed for maintenance, license, security, and MSRV implications.
+The initial canonicalization implementation pins `serde_json_canonicalizer` 0.3.2 for RFC 8785 output and uses `sha2` 0.10 for SHA-256. These choices must be reviewed for maintenance, license, security, and MSRV implications when the dependency lockfile is introduced.
 
 ## 2. Why Rust
 
