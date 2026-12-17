@@ -119,7 +119,7 @@ pub fn validate_traceability(
 
     let mut ids = BTreeSet::new();
     for requirement in requirements {
-        if requirement.id.trim().is_empty() || requirement.statement.trim().is_empty()
+        if validate_prefixed_uuid(&requirement.id, "req").is_err() || requirement.statement.trim().is_empty()
             || requirement.acceptance_criteria.is_empty()
             || requirement.acceptance_criteria.iter().any(|c| c.trim().is_empty()) {
             return Err(DomainModelError::InvalidRequirement(requirement.id.clone()));
@@ -129,7 +129,7 @@ pub fn validate_traceability(
         }
     }
     for constraint in constraints {
-        if constraint.id.trim().is_empty() || constraint.statement.trim().is_empty() {
+        if validate_prefixed_uuid(&constraint.id, "cst").is_err() || constraint.statement.trim().is_empty() {
             return Err(DomainModelError::InvalidConstraint(constraint.id.clone()));
         }
         if !ids.insert(constraint.id.as_str()) {
@@ -137,7 +137,7 @@ pub fn validate_traceability(
         }
     }
     for assumption in assumptions {
-        if assumption.id.trim().is_empty() || assumption.statement.trim().is_empty() {
+        if validate_prefixed_uuid(&assumption.id, "asm").is_err() || assumption.statement.trim().is_empty() {
             return Err(DomainModelError::InvalidAssumption(assumption.id.clone()));
         }
         if !ids.insert(assumption.id.as_str()) {
@@ -148,10 +148,10 @@ pub fn validate_traceability(
     let requirement_ids: BTreeSet<_> = requirements.iter().map(|r| r.id.as_str()).collect();
     let mut seen_links = BTreeSet::new();
     for link in links {
-        if !requirement_ids.contains(link.requirement_id.as_str()) {
+        if validate_prefixed_uuid(&link.requirement_id, "req").is_err() || !requirement_ids.contains(link.requirement_id.as_str()) {
             return Err(DomainModelError::UnknownRequirement(link.requirement_id.clone()));
         }
-        if !known_obligation_ids.contains(&link.obligation_id) {
+        if !["req", "cst", "asm"].iter().any(|prefix| validate_prefixed_uuid(&link.obligation_id, prefix).is_ok()) || !known_obligation_ids.contains(&link.obligation_id) {
             return Err(DomainModelError::UnknownObligation(link.obligation_id.clone()));
         }
         if !seen_links.insert((link.requirement_id.as_str(), link.obligation_id.as_str())) {
