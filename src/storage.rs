@@ -582,7 +582,7 @@ impl SqliteStore {
             });
         }
 
-        candidates.sort_by(|left, right| left.digest.cmp(&right.digest));
+        candidates.sort_by(|left, right| left.digest.as_str().cmp(right.digest.as_str()));
         blocked.sort_by(|left, right| left.identifier.cmp(&right.identifier));
         Ok(ArtifactGcPlan {
             cutoff_unix_seconds,
