@@ -1235,13 +1235,10 @@ mod tests {
         assert_eq!(recent_plan.cutoff_unix_seconds, 0);
         assert!(recent_plan.candidates.is_empty());
         assert!(recent_plan.blocked.iter().any(|entry| {
-            entry.identifier == orphan.as_str()
-                && entry.blocker == ArtifactGcBlocker::TooRecent
+            entry.identifier == orphan.as_str() && entry.blocker == ArtifactGcBlocker::TooRecent
         }));
 
-        let eligible_plan = store
-            .plan_artifact_gc(&artifacts, u64::MAX)
-            .unwrap();
+        let eligible_plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
         assert_eq!(eligible_plan.candidates.len(), 1);
         assert_eq!(eligible_plan.candidates[0].digest, orphan);
         assert!(!eligible_plan.candidates[0].database_metadata_present);
