@@ -1396,7 +1396,7 @@ mod tests {
 
         {
             let store = SqliteStore::open(&path).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 3);
+            assert_eq!(store.schema_version().unwrap(), 4);
             assert_eq!(
                 store.load_evidence(&project_id).unwrap(),
                 vec![expected_evidence]
