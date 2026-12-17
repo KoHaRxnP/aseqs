@@ -4,16 +4,10 @@ use thiserror::Error;
 use crate::domain::IndependenceLevel;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Policy {
-    pub id: String,
-    pub gates: Vec<GatePolicy>,
-}
+pub struct Policy { pub id: String, pub gates: Vec<GatePolicy> }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GatePolicy {
-    pub id: String,
-    pub obligations: Vec<ObligationPolicy>,
-}
+pub struct GatePolicy { pub id: String, pub obligations: Vec<ObligationPolicy> }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObligationPolicy {
@@ -31,6 +25,8 @@ pub enum PolicyError {
     DuplicateGate(String),
     #[error("gate identifier must not be empty")]
     EmptyGateId,
+    #[error("gate must contain at least one obligation: {0}")]
+    EmptyGateObligations(String),
     #[error("duplicate obligation identifier: {0}")]
     DuplicateObligation(String),
     #[error("obligation identifier and allowed activities must not be empty")]
@@ -45,8 +41,11 @@ impl Policy {
         for gate in &self.gates {
             if gate.id.trim().is_empty() { return Err(PolicyError::EmptyGateId); }
             if !gates.insert(&gate.id) { return Err(PolicyError::DuplicateGate(gate.id.clone())); }
+            if gate.obligations.is_empty() {
+                return Err(PolicyError::EmptyGateObligations(gate.id.clone()));
+            }
             for obligation in &gate.obligations {
-                if obligation.id.trim().is_empty() || obligation.allowed_activity_ids.is_empty() {
+                if obligation.id.trim().is_empty() || obligation.allowed_activity_ids.iter().any(|id| id.trim().is_empty()) || obligation.allowed_activity_ids.is_empty() {
                     return Err(PolicyError::InvalidObligation);
                 }
                 if !obligations.insert(&obligation.id) {
