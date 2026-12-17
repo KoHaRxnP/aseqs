@@ -1174,7 +1174,6 @@ fn append_retirement_event_tx(
         .map(ArtifactRetirementState::parse)
         .transpose()?;
     if !valid_retirement_transition(previous_state, event.state) {
-    if !valid_transition {
         return Err(StoreError::InvalidInput(
             "invalid artifact retirement state transition",
         ));
