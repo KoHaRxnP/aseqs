@@ -208,6 +208,10 @@ pub struct Evidence {
     pub obligation_ids: Vec<String>,
     /// False when the producer cannot establish which source revision was checked.
     pub revision_is_known: bool,
+    /// ID of the immutable predecessor record corrected by this evidence.
+    pub supersedes: Option<String>,
+    /// Required explanation for the correction.
+    pub supersession_reason: Option<String>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
