@@ -71,7 +71,7 @@ Evidence is a record of an observation or externally checked result. Minimum con
 
 Evidence outcomes: `pass`, `fail`, `inconclusive`, `not_run`, `not_applicable`, `error`.
 
-Evidence is append-only in the logical model. A correction creates a superseding record with a reason and a link to the prior record.
+Evidence is append-only in the logical model. A correction creates a new record with `supersedes` and a non-empty `supersession_reason`; the prior record remains immutable. A superseding record must preserve project, revision, activity, and obligation scope. A predecessor may have at most one direct successor; supersession cycles and dangling predecessor references are invalid.
 
 ## 6. Independence characteristics
 
