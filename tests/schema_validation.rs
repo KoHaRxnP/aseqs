@@ -9,10 +9,7 @@ const SCHEMAS: &[(&str, &str)] = &[
         "assessment",
         include_str!("../docs/schemas/assessment.schema.json"),
     ),
-    (
-        "policy",
-        include_str!("../docs/schemas/policy.schema.json"),
-    ),
+    ("policy", include_str!("../docs/schemas/policy.schema.json")),
 ];
 
 #[test]
@@ -77,7 +74,10 @@ fn policy_schema_rejects_empty_gates_and_unknown_fields() {
 
 #[test]
 fn evidence_schema_requires_reason_when_superseding() {
-    let (_, source) = SCHEMAS.iter().find(|(name, _)| *name == "evidence-record").unwrap();
+    let (_, source) = SCHEMAS
+        .iter()
+        .find(|(name, _)| *name == "evidence-record")
+        .unwrap();
     let schema: Value = serde_json::from_str(source).unwrap();
     let validator = jsonschema::draft202012::options()
         .offline()
