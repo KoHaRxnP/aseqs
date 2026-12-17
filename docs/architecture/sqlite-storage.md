@@ -4,7 +4,7 @@
 
 The first persistence vertical slice is implemented by the Rust storage module. SQLite is the local transactional source of truth for project and revision identities, immutable policy versions, verification evidence, assessments, and assessment-to-evidence links.
 
-Requirements, constraints, assumptions, findings, artifact bytes, retention, export, and CLI workflows are not yet fully persisted. Their presence in the broader domain model must not be interpreted as a completed storage implementation.
+Requirements, constraints, assumptions, findings, retention, export, and CLI workflows are not yet fully persisted. Artifact bytes are stored by the filesystem CAS; SQLite stores immutable artifact metadata and evidence-to-artifact links. Their presence in the broader domain model must not be interpreted as a completed storage implementation.
 
 ## Connection configuration
 
@@ -46,7 +46,7 @@ SQLite insertion sequence is storage metadata used for local ordering only. It i
 
 Append-only triggers protect against accidental mutation through the normal database connection; they are not a security boundary against a local actor who can replace or edit the database file. SHA-256 detects payload changes when the recorded digest remains trusted, but is not a digital signature or a tamper-proof ledger. Stronger tamper evidence requires external anchoring, signatures, or protected storage.
 
-Large logs and reports are not stored as SQLite blobs. The content-addressed filesystem artifact store, atomic artifact/database coordination, conservative garbage collection, backup/restore, and portable export are future work.
+Large logs and reports are not stored as SQLite blobs. Artifact bytes are written and verified by the filesystem CAS before an immutable SQLite reference is committed. A failed reference transaction can leave an unreferenced object, which is safe but consumes space. Cross-resource atomicity is deliberately not claimed; conservative garbage collection, crash recovery, backup/restore, and portable export remain future work.
 
 ## Public API
 
@@ -55,4 +55,4 @@ Large logs and reports are not stored as SQLite blobs. The content-addressed fil
 - append_evidence(...) validates and appends immutable evidence.
 - load_evidence(...) loads and verifies a project's evidence records.
 - assess_and_store(...) evaluates and persists an assessment snapshot.
-- load_assessment(...) verifies and reconstructs the persisted assessment.
+- load_assessment(...) verifies and reconstructs the persisted assessment.\n- attach_artifact(...) verifies an existing CAS object and appends its metadata and evidence link transactionally.\n- load_artifact_links(...) lists immutable artifact references for evidence.
