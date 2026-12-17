@@ -681,7 +681,9 @@ impl SqliteStore {
         reason: &str,
     ) -> Result<ArtifactRetirementEvent, StoreError> {
         if reason.trim().is_empty() {
-            return Err(StoreError::InvalidInput("retirement reason must not be empty"));
+            return Err(StoreError::InvalidInput(
+            "retirement reason must not be empty",
+        ));
         }
         let lifecycle = artifacts.lock_exclusive()?;
         artifacts.verify_with_lock(&lifecycle, digest)?;
@@ -690,7 +692,9 @@ impl SqliteStore {
             .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
         let modified = artifacts.modified_unix_seconds_with_lock(&lifecycle, digest)?;
         if modified > cutoff_unix_seconds {
-            return Err(StoreError::InvalidInput("artifact is newer than the retirement cutoff"));
+            return Err(StoreError::InvalidInput(
+                "artifact is newer than the retirement cutoff",
+            ));
         }
 
         let tx = self
@@ -706,7 +710,9 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         if stored_size != size_i64 {
-            return Err(StoreError::InvalidInput("artifact metadata size conflicts with object"));
+            return Err(StoreError::InvalidInput(
+                "artifact metadata size conflicts with object",
+            ));
         }
         let references: i64 = tx.query_row(
             "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
@@ -714,7 +720,9 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         if references != 0 {
-            return Err(StoreError::InvalidInput("referenced artifacts cannot be retired"));
+            return Err(StoreError::InvalidInput(
+                "referenced artifacts cannot be retired",
+            ));
         }
 
         let previous_state: Option<String> = tx
@@ -1091,7 +1099,6 @@ impl SqliteStore {
     }
 }
 
-
 fn append_retirement_event_tx(
     tx: &Transaction<'_>,
     event: &ArtifactRetirementEvent,
@@ -1109,19 +1116,39 @@ fn append_retirement_event_tx(
         )
         .optional()?;
     let valid_transition = match (
-        previous_state.as_deref().map(ArtifactRetirementState::parse).transpose()?,
+        previous_state
+            .as_deref()
+            .map(ArtifactRetirementState::parse)
+            .transpose()?,
         event.state,
     ) {
         (None, ArtifactRetirementState::CandidateRecorded) => true,
-        (Some(ArtifactRetirementState::DeletionFailed), ArtifactRetirementState::CandidateRecorded) => true,
-        (Some(ArtifactRetirementState::CandidateRecorded), ArtifactRetirementState::DeletionAuthorized) => true,
-        (Some(ArtifactRetirementState::DeletionFailed), ArtifactRetirementState::DeletionAuthorized) => true,
-        (Some(ArtifactRetirementState::DeletionAuthorized), ArtifactRetirementState::DeletionCompleted) => true,
-        (Some(ArtifactRetirementState::DeletionAuthorized), ArtifactRetirementState::DeletionFailed) => true,
+        (
+            Some(ArtifactRetirementState::DeletionFailed),
+            ArtifactRetirementState::CandidateRecorded,
+        ) => true,
+        (
+            Some(ArtifactRetirementState::CandidateRecorded),
+            ArtifactRetirementState::DeletionAuthorized,
+        ) => true,
+        (
+            Some(ArtifactRetirementState::DeletionFailed),
+            ArtifactRetirementState::DeletionAuthorized,
+        ) => true,
+        (
+            Some(ArtifactRetirementState::DeletionAuthorized),
+            ArtifactRetirementState::DeletionCompleted,
+        ) => true,
+        (
+            Some(ArtifactRetirementState::DeletionAuthorized),
+            ArtifactRetirementState::DeletionFailed,
+        ) => true,
         _ => false,
     };
     if !valid_transition {
-        return Err(StoreError::InvalidInput("invalid artifact retirement state transition"));
+        return Err(StoreError::InvalidInput(
+            "invalid artifact retirement state transition",
+        ));
     }
     let recorded_at = i64::try_from(event.recorded_at_unix_seconds)
         .map_err(|_| StoreError::InvalidInput("retirement timestamp exceeds SQLite range"))?;
@@ -1575,7 +1602,8 @@ mod tests {
 
     #[test]
     fn retirement_candidate_rejects_recent_and_referenced_objects() {
-        let root = std::env::temp_dir().join(format!("aseqs-retirement-guard-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-retirement-guard-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision) = setup(&mut store);
@@ -1630,7 +1658,8 @@ mod tests {
     #[test]
     fn retirement_journal_enforces_state_transitions() {
         let mut store = SqliteStore::open_in_memory().unwrap();
-        let root = std::env::temp_dir().join(format!("aseqs-retirement-state-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-retirement-state-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let digest = artifacts.put(b"state transition object").unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
@@ -1674,7 +1703,10 @@ mod tests {
 
         let history = store.load_artifact_retirement_events(&digest).unwrap();
         assert_eq!(history.len(), 2);
-        assert_eq!(history[1].state, ArtifactRetirementState::DeletionAuthorized);
+        assert_eq!(
+            history[1].state,
+            ArtifactRetirementState::DeletionAuthorized
+        );
         assert!(artifacts.object_path(&digest).unwrap().exists());
         std::fs::remove_dir_all(root).unwrap();
     }
