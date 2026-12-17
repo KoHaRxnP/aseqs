@@ -290,9 +290,9 @@ impl SqliteStore {
         // Lock ordering is lifecycle lock first, then SQLite transaction.
         // Hold it across verification and the complete metadata/link commit so
         // a cooperating collector cannot observe a false orphan.
-        let _lifecycle = artifacts.lock_shared()?;
-        artifacts.verify(digest)?;
-        let size_bytes = artifacts.size(digest)?;
+        let lifecycle = artifacts.lock_shared()?;
+        artifacts.verify_with_lock(&lifecycle, digest)?;
+        let size_bytes = artifacts.size_with_lock(&lifecycle, digest)?;
         let size_i64 = i64::try_from(size_bytes)
             .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
 
@@ -341,7 +341,12 @@ impl SqliteStore {
         &self,
         artifacts: &ArtifactStore,
     ) -> Result<ArtifactAuditReport, StoreError> {
-        let inventory = artifacts.inventory()?;
+        // Keep shared lifecycle access until both the filesystem inventory and
+        // SQLite reference snapshot have been collected. This excludes a
+        // future exclusive collector, while remaining diagnostic relative to
+        // concurrent shared writers and attachments.
+        let lifecycle = artifacts.lock_shared()?;
+        let inventory = artifacts.inventory_with_lock(&lifecycle)?;
         let mut database = BTreeMap::<String, (u64, u64)>::new();
         {
             let mut statement = self.connection.prepare(
