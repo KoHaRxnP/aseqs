@@ -213,12 +213,15 @@ impl SqliteStore {
 
     pub fn load_evidence(&self, project_id: &ProjectId) -> Result<Vec<Evidence>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT payload_json FROM evidence WHERE project_id = ?1 ORDER BY id ASC",
+            "SELECT payload_json, payload_digest FROM evidence WHERE project_id = ?1 ORDER BY id ASC",
         )?;
-        let rows = statement.query_map(params![project_id.as_str()], |row| row.get::<_, String>(0))?;
+        let rows = statement.query_map(params![project_id.as_str()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         let mut evidence = Vec::new();
         for row in rows {
-            evidence.push(serde_json::from_str(&row?)?);
+            let (payload, digest) = row?;
+            evidence.push(decode_verified_evidence(&payload, &digest)?);
         }
         validate_evidence_set(&evidence)?;
         Ok(evidence)
@@ -293,27 +296,63 @@ impl SqliteStore {
 
     pub fn load_assessment(&self, assessment_id: &str) -> Result<StoredAssessment, StoreError> {
         let row = self.connection.query_row(
-            "SELECT policy_digest, input_digest, output_digest, payload_json
-             FROM assessments WHERE id = ?1",
+            "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
+                    a.payload_json, p.payload_json
+             FROM assessments a
+             JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
+             WHERE a.id = ?1",
             params![assessment_id],
             |row| Ok((
                 row.get::<_, String>(0)?, row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?, row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?, row.get::<_, String>(5)?,
             )),
         ).optional()?.ok_or(StoreError::InvalidInput("assessment does not exist"))?;
 
-        let assessment: Assessment = serde_json::from_str(&row.3)?;
+        let assessment: Assessment = serde_json::from_str(&row.4)?;
+        let policy: Policy = serde_json::from_str(&row.5)?;
+        let actual_policy_digest = canonical_digest(&policy)?;
+        if actual_policy_digest.as_str() != row.1 {
+            return Err(StoreError::PolicyDigestMismatch(assessment_id.to_owned()));
+        }
+
+        let mut statement = self.connection.prepare(
+            "SELECT e.payload_json, e.payload_digest
+             FROM evidence e
+             JOIN assessment_evidence ae ON ae.evidence_id = e.id
+             WHERE ae.assessment_id = ?1
+             ORDER BY e.id ASC",
+        )?;
+        let rows = statement.query_map(params![assessment_id], |item| {
+            Ok((item.get::<_, String>(0)?, item.get::<_, String>(1)?))
+        })?;
+        let mut evidence = Vec::new();
+        for item in rows {
+            let (payload, digest) = item?;
+            evidence.push(decode_verified_evidence(&payload, &digest)?);
+        }
+        validate_evidence_set(&evidence)?;
+        let actual_input_digest = assessment_input_digest(
+            &policy,
+            &assessment.project_id,
+            &assessment.revision_id,
+            &evidence,
+        )?;
+        if actual_input_digest.as_str() != row.2 {
+            return Err(StoreError::InputDigestMismatch(assessment_id.to_owned()));
+        }
+
         let actual_output_digest = assessment_digest(&assessment)?;
-        if actual_output_digest.as_str() != row.2 {
+        if actual_output_digest.as_str() != row.3 {
             return Err(StoreError::AssessmentDigestMismatch(assessment_id.to_owned()));
         }
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
-            policy_digest: ContentDigest::parse(row.0)
+            policy_digest: ContentDigest::parse(row.1)
                 .map_err(|_| StoreError::InvalidInput("stored policy digest is invalid"))?,
-            input_digest: ContentDigest::parse(row.1)
+            input_digest: ContentDigest::parse(row.2)
                 .map_err(|_| StoreError::InvalidInput("stored input digest is invalid"))?,
-            output_digest: ContentDigest::parse(row.2)
+            output_digest: ContentDigest::parse(row.3)
                 .map_err(|_| StoreError::InvalidInput("stored output digest is invalid"))?,
             assessment,
         })
@@ -376,12 +415,26 @@ fn migration_checksum(sql: &str) -> String {
     format!("sha256:{digest:x}")
 }
 
+fn decode_verified_evidence(payload: &str, expected_digest: &str) -> Result<Evidence, StoreError> {
+    let evidence: Evidence = serde_json::from_str(payload)?;
+    let actual_digest = canonical_digest(&evidence)?;
+    if actual_digest.as_str() != expected_digest {
+        return Err(StoreError::EvidenceDigestMismatch(evidence.id));
+    }
+    Ok(evidence)
+}
+
 fn load_all_evidence_tx(tx: &Transaction<'_>) -> Result<Vec<Evidence>, StoreError> {
-    let mut statement = tx.prepare("SELECT payload_json FROM evidence ORDER BY id ASC")?;
-    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut statement = tx.prepare(
+        "SELECT payload_json, payload_digest FROM evidence ORDER BY id ASC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
     let mut evidence = Vec::new();
     for row in rows {
-        evidence.push(serde_json::from_str(&row?)?);
+        let (payload, digest) = row?;
+        evidence.push(decode_verified_evidence(&payload, &digest)?);
     }
     Ok(evidence)
 }
