@@ -864,6 +864,130 @@ impl SqliteStore {
         Ok(event)
     }
 
+    /// Execute an authorized retirement, or reconcile an interrupted unlink.
+    ///
+    /// The exclusive lifecycle lock is acquired before the SQLite IMMEDIATE
+    /// transaction. The authorization event is already durable from the
+    /// preceding API call. If the object is absent, this is treated as the
+    /// crash window after unlink and before completion-event commit.
+    pub fn collect_authorized_artifact(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput(
+                "retirement reason must not be empty",
+            ));
+        }
+        let lifecycle = artifacts.lock_exclusive()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous: Option<(String, i64, i64, String, String)> = tx
+            .query_row(
+                "SELECT state, observed_size_bytes, cutoff_unix_seconds, reason, event_id
+                 FROM artifact_retirement_events
+                 WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+                params![digest.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .optional()?;
+        let Some((state_value, observed_size, cutoff, previous_reason, previous_id)) = previous
+        else {
+            return Err(StoreError::InvalidInput(
+                "artifact has no retirement journal history",
+            ));
+        };
+        let state = ArtifactRetirementState::parse(&state_value)?;
+        let observed_size_bytes = u64::try_from(observed_size)
+            .map_err(|_| StoreError::InvalidInput("negative retirement object size"))?;
+        let cutoff_unix_seconds = u64::try_from(cutoff)
+            .map_err(|_| StoreError::InvalidInput("negative retirement cutoff"))?;
+        if state == ArtifactRetirementState::DeletionCompleted {
+            tx.commit()?;
+            return Ok(ArtifactRetirementEvent {
+                event_id: previous_id,
+                digest: digest.clone(),
+                state,
+                recorded_at_unix_seconds: 0,
+                cutoff_unix_seconds,
+                observed_size_bytes,
+                reason: previous_reason,
+            });
+        }
+        if state != ArtifactRetirementState::DeletionAuthorized {
+            return Err(StoreError::InvalidInput(
+                "artifact retirement does not have deletion authorization",
+            ));
+        }
+
+        let stored_size: i64 = tx.query_row(
+            "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if u64::try_from(stored_size).ok() != Some(observed_size_bytes) {
+            return Err(StoreError::InvalidInput(
+                "artifact metadata size conflicts with retirement authorization",
+            ));
+        }
+        let references: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if references != 0 {
+            return Err(StoreError::InvalidInput(
+                "referenced artifacts cannot be physically retired",
+            ));
+        }
+
+        if let Some(current_size) =
+            artifacts.size_if_present_with_lock(&lifecycle, digest)?
+        {
+            if current_size != observed_size_bytes {
+                return Err(StoreError::InvalidInput(
+                    "artifact size changed after deletion authorization",
+                ));
+            }
+            if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
+                if artifacts
+                    .size_if_present_with_lock(&lifecycle, digest)?
+                    .is_some()
+                {
+                    let failed = ArtifactRetirementEvent {
+                        event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+                        digest: digest.clone(),
+                        state: ArtifactRetirementState::DeletionFailed,
+                        recorded_at_unix_seconds,
+                        cutoff_unix_seconds,
+                        observed_size_bytes,
+                        reason: format!("{}: {}", reason, removal_error),
+                    };
+                    append_retirement_event_tx(&tx, &failed)?;
+                    tx.commit()?;
+                }
+                return Err(removal_error.into());
+            }
+        }
+
+        let completed = ArtifactRetirementEvent {
+            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+            digest: digest.clone(),
+            state: ArtifactRetirementState::DeletionCompleted,
+            recorded_at_unix_seconds,
+            cutoff_unix_seconds,
+            observed_size_bytes,
+            reason: reason.to_owned(),
+        };
+        append_retirement_event_tx(&tx, &completed)?;
+        tx.commit()?;
+        Ok(completed)
+    }
+
     /// Load the append-only retirement history for one digest.
     pub fn load_artifact_retirement_events(
         &self,
