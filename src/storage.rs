@@ -1944,7 +1944,10 @@ mod tests {
             .unwrap();
         assert_eq!(repeated, completed);
         assert_eq!(
-            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .len(),
             3
         );
         std::fs::remove_dir_all(root).unwrap();
