@@ -8,5 +8,7 @@ pub mod evaluator;
 pub mod policy;
 
 pub use domain::*;
-pub use evaluator::{Assessment, EvaluationError, GateDecision, GateState, ObligationResult, ReasonCode, evaluate};
+pub use evaluator::{
+    Assessment, EvaluationError, GateDecision, GateState, ObligationResult, ReasonCode, evaluate,
+};
 pub use policy::*;
