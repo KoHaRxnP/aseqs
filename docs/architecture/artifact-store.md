@@ -24,7 +24,7 @@ The staging and object directories must reside on the same filesystem because pu
 
 Every read verifies the digest. This detects accidental corruption and content substitution unless an attacker can also replace the expected digest in trusted metadata. SHA-256 is not a signature, access-control mechanism, or defense against a privileged actor modifying both metadata and object files.
 
-The store does not yet implement garbage collection, automatic orphan cleanup, SQLite transaction coordination, artifact-reference persistence, quotas, or backup/restore. Do not delete unreferenced objects manually while writers or assessments may be active. Garbage collection will be added only with a conservative reference-snapshot and concurrency protocol.
+SQLite migration 3 stores immutable object metadata and append-only links from evidence records to artifact digests. `SqliteStore::attach_artifact` verifies the CAS object before recording its size and link in one SQLite transaction. The object is written before the metadata transaction; if that transaction fails, an unreferenced object may remain. This ordering favors safety (no dangling DB reference to an object that was never published) over atomicity across two independent storage systems.\n\nThe store does not yet implement garbage collection, automatic orphan cleanup, cross-resource crash recovery, quotas, or backup/restore. Do not delete unreferenced objects manually while writers or assessments may be active. Garbage collection will be added only with a conservative reference-snapshot and concurrency protocol.
 
 ## API
 
