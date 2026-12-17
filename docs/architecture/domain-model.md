@@ -124,7 +124,7 @@ A quality gate passing is necessary for some actions but is not sufficient autho
 3. Missing evidence is not passing evidence.
 4. Every gate decision identifies the exact policy version and input digest.
 5. Every assessment can explain its gate outcomes from persisted inputs.
-6. Corrections preserve prior evidence and record supersession.
+6. Corrections preserve prior evidence and record supersession. Only a validated, scope-preserving superseding record is active for evaluation; the predecessor remains visible as superseded history and is not silently deleted.
 7. A producer cannot gain authority merely by submitting evidence.
 8. Unknown, inconclusive, and not-run remain distinct states.
 9. A report cannot claim stronger assurance than its evidence supports.
