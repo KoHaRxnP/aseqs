@@ -20,7 +20,7 @@ All operations that can change or rely on CAS object lifecycle state will coordi
 
 - CAS publication (put) acquires a shared lock for the complete staging-and-publication operation.
 - Artifact attachment acquires a shared lock before verifying the object and holds it through the SQLite transaction that commits the metadata and evidence link.
-- Inventory and audit acquire a shared lock when they need a stable view relative to cooperating writers.
+- Inventory acquires a shared lock while enumerating the filesystem. Audit currently uses that locked inventory but remains a diagnostic, non-atomic cross-resource observation. Any future audit that must exclude collection must hold shared access for its entire operation; only exclusive access blocks writers and attachments.
 - Garbage collection and staging recovery acquire an exclusive lock before taking their reference snapshot, planning, rechecking, or mutating files.
 
 The lock is an OS advisory lock, not a create-new sentinel. The lock file itself is persistent and is never unlinked as part of normal operation. The operating system releases a process's lock when its handle closes or the process exits, including abnormal termination. This avoids stale-lock ownership inferred from a leftover file.
