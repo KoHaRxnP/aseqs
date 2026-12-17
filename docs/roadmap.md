@@ -43,7 +43,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [ ] Implement conservative artifact garbage collection and orphan staging cleanup.
 - [x] Implement read-only CAS/SQLite integrity audit with explicit orphan, missing, corrupt, invalid-path, and staging findings.
 - [x] Persist immutable artifact metadata and evidence-to-artifact references in SQLite.
-- [x] Add store-scoped advisory shared locking for CAS publication and artifact attachment through SQLite commit.
+- [x] Add store-scoped advisory shared locking for CAS publication, reads, inventory/audit snapshots, and artifact attachment through SQLite commit.
 - [ ] Add exclusive maintenance locking, conservative staging recovery, and crash-safe garbage collection.
 - [x] Specify the coordinated artifact lifecycle, advisory-lock protocol, conservative staging recovery rules, and staged GC implementation sequence (ADR-0009).
 - [ ] Implement project initialization and revision capture.
