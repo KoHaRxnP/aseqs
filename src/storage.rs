@@ -260,7 +260,9 @@ impl SqliteStore {
         let size_i64 = i64::try_from(size_bytes)
             .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
 
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let evidence_exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM evidence WHERE id = ?1)",
             params![evidence_id],
@@ -279,7 +281,9 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         if stored_size != size_i64 {
-            return Err(StoreError::InvalidInput("artifact metadata size conflicts with object"));
+            return Err(StoreError::InvalidInput(
+                "artifact metadata size conflicts with object",
+            ));
         }
         tx.execute(
             "INSERT INTO evidence_artifacts(evidence_id, digest, role) VALUES (?1, ?2, ?3)",
@@ -818,21 +822,40 @@ mod tests {
             Err(StoreError::EvidenceNotPersisted(_))
         ));
         store.append_evidence(&item).unwrap();
-        let link = store.attach_artifact(&artifacts, &item.id, &digest, "test-log").unwrap();
+        let link = store
+            .attach_artifact(&artifacts, &item.id, &digest, "test-log")
+            .unwrap();
         assert_eq!(link.evidence_id, item.id);
         assert_eq!(link.digest, digest);
         assert_eq!(link.size_bytes, b"test execution log".len() as u64);
-        assert_eq!(store.load_artifact_links(&item.id).unwrap(), vec![link.clone()]);
-        assert!(store.attach_artifact(&artifacts, &item.id, &digest, "test-log").is_err());
+        assert_eq!(
+            store.load_artifact_links(&item.id).unwrap(),
+            vec![link.clone()]
+        );
+        assert!(
+            store
+                .attach_artifact(&artifacts, &item.id, &digest, "test-log")
+                .is_err()
+        );
 
-        assert!(store.connection.execute(
-            "UPDATE artifact_objects SET size_bytes = 0 WHERE digest = ?1",
-            params![digest.as_str()]
-        ).is_err());
-        assert!(store.connection.execute(
-            "DELETE FROM evidence_artifacts WHERE evidence_id = ?1",
-            params![item.id]
-        ).is_err());
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE artifact_objects SET size_bytes = 0 WHERE digest = ?1",
+                    params![digest.as_str()]
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM evidence_artifacts WHERE evidence_id = ?1",
+                    params![item.id]
+                )
+                .is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
