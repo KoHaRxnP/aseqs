@@ -688,13 +688,7 @@ impl SqliteStore {
         let size_bytes = artifacts.size_with_lock(&lifecycle, digest)?;
         let size_i64 = i64::try_from(size_bytes)
             .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
-        let path = artifacts.object_path(digest)?;
-        let modified = std::fs::metadata(path)?
-            .modified()
-            .map_err(ArtifactStoreError::from)?
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| StoreError::InvalidInput("artifact modification time predates Unix epoch"))?
-            .as_secs();
+        let modified = artifacts.modified_unix_seconds_with_lock(&lifecycle, digest)?;
         if modified > cutoff_unix_seconds {
             return Err(StoreError::InvalidInput("artifact is newer than the retirement cutoff"));
         }
@@ -1233,7 +1227,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 3);
+        assert_eq!(store.schema_version().unwrap(), 4);
     }
 
     #[test]
