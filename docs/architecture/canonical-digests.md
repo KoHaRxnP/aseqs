@@ -28,7 +28,7 @@ This digest identifies the assessment output representation: project ID, revisio
 
 It is not the digest of the complete assessment input set. In particular, it does not by itself commit to the full policy document, complete evidence payloads, adapter artifacts, or evaluator binary. A future input_digest contract must define and include those inputs explicitly before ASEQS claims full input reproducibility.
 
-The assessment digest is computed externally from the assessment value and is not embedded into that same value, avoiding a self-referential digest.
+Both digests are computed externally and are not embedded into the values they hash, avoiding self-referential digests. The input digest contract version must change when the normalized input representation or its inclusion rules change.
 
 ## Stability rules
 
@@ -37,3 +37,4 @@ The assessment digest is computed externally from the assessment value and is no
 3. Fields must not be silently omitted from a digest scope.
 4. A change to digest scope requires a versioned contract and new test vectors.
 5. Known-answer tests must verify canonical bytes and SHA-256 output independently.
+6. Evidence records are sorted by canonical evidence ID before input hashing and before evaluation, so evidence arrival order cannot change the assessment.
