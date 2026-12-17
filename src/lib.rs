@@ -22,6 +22,7 @@ pub use evaluator::{
 };
 pub use policy::*;
 pub use storage::{
-    ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactLink, SqliteStore,
-    StoreError, StoredAssessment,
+    ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactGcBlockedEntry,
+    ArtifactGcBlocker, ArtifactGcCandidate, ArtifactGcPlan, ArtifactLink, SqliteStore, StoreError,
+    StoredAssessment,
 };
