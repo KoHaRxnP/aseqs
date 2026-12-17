@@ -21,6 +21,8 @@ pub struct ObligationPolicy {
 pub enum PolicyError {
     #[error("policy identifier must not be empty")]
     EmptyPolicyId,
+    #[error("policy must contain at least one gate")]
+    EmptyGates,
     #[error("duplicate gate identifier: {0}")]
     DuplicateGate(String),
     #[error("gate identifier must not be empty")]
@@ -36,6 +38,7 @@ pub enum PolicyError {
 impl Policy {
     pub fn validate(&self) -> Result<(), PolicyError> {
         if self.id.trim().is_empty() { return Err(PolicyError::EmptyPolicyId); }
+        if self.gates.is_empty() { return Err(PolicyError::EmptyGates); }
         let mut gates = std::collections::BTreeSet::new();
         let mut obligations = std::collections::BTreeSet::new();
         for gate in &self.gates {
