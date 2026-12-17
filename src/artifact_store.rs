@@ -55,7 +55,9 @@ impl ArtifactStore {
     pub fn put(&self, bytes: &[u8]) -> Result<ContentDigest, ArtifactStoreError> {
         let digest = digest_bytes(bytes);
         let destination = self.object_path(&digest)?;
-        let parent = destination.parent().ok_or(ArtifactStoreError::InvalidRoot)?;
+        let parent = destination
+            .parent()
+            .ok_or(ArtifactStoreError::InvalidRoot)?;
         fs::create_dir_all(parent)?;
 
         if destination.exists() {
@@ -66,7 +68,10 @@ impl ArtifactStore {
         let staging = self.root.join(".staging");
         let temporary = staging.join(format!("{}.tmp", uuid::Uuid::now_v7()));
         let write_result = (|| -> Result<(), ArtifactStoreError> {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)?;
             file.write_all(bytes)?;
             file.sync_all()?;
             match fs::hard_link(&temporary, &destination) {
@@ -96,7 +101,9 @@ impl ArtifactStore {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         if digest_bytes(&bytes) != *digest {
-            return Err(ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()));
+            return Err(ArtifactStoreError::DigestMismatch(
+                digest.as_str().to_owned(),
+            ));
         }
         Ok(bytes)
     }
@@ -116,7 +123,9 @@ impl ArtifactStore {
 
     /// Return the canonical on-disk location for a validated digest.
     pub fn object_path(&self, digest: &ContentDigest) -> Result<PathBuf, ArtifactStoreError> {
-        let raw = digest.as_str().strip_prefix("sha256:")
+        let raw = digest
+            .as_str()
+            .strip_prefix("sha256:")
             .ok_or_else(|| ArtifactStoreError::DigestMismatch(digest.as_str().to_owned()))?;
         // ContentDigest validates lowercase hexadecimal and exact length.
         Ok(self.root.join("sha256").join(&raw[..2]).join(&raw[2..]))
@@ -134,7 +143,9 @@ impl ArtifactStore {
         let mut buffer = [0_u8; 64 * 1024];
         loop {
             let count = file.read(&mut buffer)?;
-            if count == 0 { break; }
+            if count == 0 {
+                break;
+            }
             hasher.update(&buffer[..count]);
         }
         let actual = format!("sha256:{:x}", hasher.finalize());
@@ -184,7 +195,10 @@ mod tests {
     fn missing_objects_are_reported() {
         let (path, store) = temporary_store();
         let digest = digest_bytes(b"not stored");
-        assert!(matches!(store.get(&digest), Err(ArtifactStoreError::NotFound(_))));
+        assert!(matches!(
+            store.get(&digest),
+            Err(ArtifactStoreError::NotFound(_))
+        ));
         fs::remove_dir_all(path).unwrap();
     }
 
@@ -194,7 +208,10 @@ mod tests {
         let digest = store.put(b"original").unwrap();
         let object = store.object_path(&digest).unwrap();
         fs::write(object, b"tampered").unwrap();
-        assert!(matches!(store.verify(&digest), Err(ArtifactStoreError::DigestMismatch(_))));
+        assert!(matches!(
+            store.verify(&digest),
+            Err(ArtifactStoreError::DigestMismatch(_))
+        ));
         fs::remove_dir_all(path).unwrap();
     }
 }
