@@ -153,9 +153,9 @@ mod tests {
     fn evidence(project: &ProjectId, revision: &RevisionId, outcome: EvidenceOutcome, id: &str) -> Evidence {
         Evidence {
             id: id.into(), project_id: project.clone(), revision_id: Some(revision.clone()),
-            activity_id: "test-suite".into(), outcome,
+            activity_id: "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into(), outcome,
             independence: IndependenceLevel::IndependentAgent,
-            obligation_ids: vec!["tests-pass".into()], revision_is_known: true,
+            obligation_ids: vec!["req_018f1f2a-7b3c-7abc-8def-0123456789ab".into()], revision_is_known: true,
         }
     }
 
