@@ -328,6 +328,29 @@ impl ArtifactStore {
         Ok(fs::metadata(self.object_path(digest)?)?.len())
     }
 
+    /// Return the verified object size, or None when the object is absent.
+    pub(crate) fn size_if_present_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+        digest: &ContentDigest,
+    ) -> Result<Option<u64>, ArtifactStoreError> {
+        let path = self.object_path(digest)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.file_type().is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "CAS object path is not a regular file",
+            )
+            .into());
+        }
+        self.verify_at(&path, digest)?;
+        Ok(Some(metadata.len()))
+    }
+
     /// Remove a verified CAS object while the caller holds exclusive lifecycle access.
     ///
     /// Returns false when the object is already absent. On Unix, the parent
