@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::{
-    domain::{Evidence, EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId},
+    domain::{validate_evidence_set, Evidence, EvidenceOutcome, EvidenceSetError, IndependenceLevel, ProjectId, RevisionId},
     policy::{Policy, PolicyError},
 };
 
@@ -39,17 +40,28 @@ pub struct Assessment {
     pub gates: Vec<GateDecision>,
 }
 
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum EvaluationError {
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+    #[error(transparent)]
+    Evidence(#[from] EvidenceSetError),
+}
+
 /// Evaluate normalized inputs without I/O, clocks, randomness, or model inference.
 pub fn evaluate(
     policy: &Policy,
     project_id: &ProjectId,
     revision_id: &RevisionId,
     evidence: &[Evidence],
-) -> Result<Assessment, PolicyError> {
+) -> Result<Assessment, EvaluationError> {
     policy.validate()?;
+    validate_evidence_set(evidence)?;
+    let superseded_ids: std::collections::BTreeSet<String> = evidence.iter().filter_map(|item| item.supersedes.clone()).collect();
     let gates = policy.gates.iter().map(|gate| {
         let obligations: Vec<_> = gate.obligations.iter()
-            .map(|obligation| assess_obligation(obligation, project_id, revision_id, evidence))
+            .map(|obligation| assess_obligation(obligation, project_id, revision_id, evidence, &superseded_ids))
             .collect();
         let state = aggregate_gate(&obligations);
         GateDecision { gate_id: gate.id.clone(), state, obligations }
@@ -62,12 +74,17 @@ fn assess_obligation(
     project_id: &ProjectId,
     revision_id: &RevisionId,
     evidence: &[Evidence],
+    superseded_ids: &std::collections::BTreeSet<String>,
 ) -> ObligationAssessment {
     let mut reasons = Vec::new();
     let mut accepted = Vec::new();
     let mut outcomes = Vec::new();
 
     for item in evidence.iter().filter(|e| e.obligation_ids.iter().any(|id| id == &obligation.id)) {
+        if superseded_ids.contains(&item.id) {
+            reasons.push(reason("EVIDENCE_SUPERSEDED", Some(&item.id)));
+            continue;
+        }
         if &item.project_id != project_id {
             reasons.push(reason("EVIDENCE_PROJECT_MISMATCH", Some(&item.id)));
             continue;
@@ -150,9 +167,9 @@ mod tests {
         (policy, project, revision)
     }
 
-    fn evidence(project: &ProjectId, revision: &RevisionId, outcome: EvidenceOutcome, id: &str) -> Evidence {
+    fn evidence(project: &ProjectId, revision: &RevisionId, outcome: EvidenceOutcome, _id: &str) -> Evidence {
         Evidence {
-            id: id.into(), project_id: project.clone(), revision_id: Some(revision.clone()),
+            id: format!("evd_{}", uuid::Uuid::now_v7()), project_id: project.clone(), revision_id: Some(revision.clone()),
             activity_id: "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into(), outcome,
             independence: IndependenceLevel::IndependentAgent,
             obligation_ids: vec!["req_018f1f2a-7b3c-7abc-8def-0123456789ab".into()], revision_is_known: true, supersedes: None, supersession_reason: None,
