@@ -131,6 +131,35 @@ CREATE TRIGGER evidence_artifacts_no_delete BEFORE DELETE ON evidence_artifacts
 BEGIN SELECT RAISE(ABORT, 'append-only evidence artifact links'); END;
 "#,
     ),
+    (
+        4,
+        r#"
+CREATE TABLE artifact_retirement_events (
+    event_id TEXT NOT NULL UNIQUE,
+    digest TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN (
+        'candidate_recorded',
+        'deletion_authorized',
+        'deletion_completed',
+        'deletion_failed'
+    )),
+    recorded_at_unix_seconds INTEGER NOT NULL CHECK(recorded_at_unix_seconds >= 0),
+    cutoff_unix_seconds INTEGER NOT NULL CHECK(cutoff_unix_seconds >= 0),
+    observed_size_bytes INTEGER NOT NULL CHECK(observed_size_bytes >= 0),
+    reason TEXT NOT NULL CHECK(length(trim(reason)) > 0),
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(digest) REFERENCES artifact_objects(digest)
+);
+CREATE INDEX artifact_retirement_events_digest_sequence
+    ON artifact_retirement_events(digest, inserted_sequence);
+CREATE TRIGGER artifact_retirement_events_no_update
+BEFORE UPDATE ON artifact_retirement_events
+BEGIN SELECT RAISE(ABORT, 'append-only artifact retirement journal'); END;
+CREATE TRIGGER artifact_retirement_events_no_delete
+BEFORE DELETE ON artifact_retirement_events
+BEGIN SELECT RAISE(ABORT, 'append-only artifact retirement journal'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -258,6 +287,50 @@ pub struct ArtifactGcPlan {
     pub blocked: Vec<ArtifactGcBlockedEntry>,
     /// Staging names are reported but not aged or scheduled for removal.
     pub staging_entries: Vec<String>,
+}
+
+
+/// Durable states in the append-only artifact retirement journal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactRetirementState {
+    CandidateRecorded,
+    DeletionAuthorized,
+    DeletionCompleted,
+    DeletionFailed,
+}
+
+impl ArtifactRetirementState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CandidateRecorded => "candidate_recorded",
+            Self::DeletionAuthorized => "deletion_authorized",
+            Self::DeletionCompleted => "deletion_completed",
+            Self::DeletionFailed => "deletion_failed",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, StoreError> {
+        match value {
+            "candidate_recorded" => Ok(Self::CandidateRecorded),
+            "deletion_authorized" => Ok(Self::DeletionAuthorized),
+            "deletion_completed" => Ok(Self::DeletionCompleted),
+            "deletion_failed" => Ok(Self::DeletionFailed),
+            _ => Err(StoreError::InvalidInput("unknown artifact retirement state")),
+        }
+    }
+}
+
+/// Immutable event in the artifact retirement journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactRetirementEvent {
+    pub event_id: String,
+    pub digest: ContentDigest,
+    pub state: ArtifactRetirementState,
+    pub recorded_at_unix_seconds: u64,
+    pub cutoff_unix_seconds: u64,
+    pub observed_size_bytes: u64,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,6 +665,137 @@ impl SqliteStore {
         })
     }
 
+
+    /// Record a verified, aged, unreferenced object as a retirement candidate.
+    ///
+    /// This is an append-only journal operation, not deletion authorization.
+    /// The explicit timestamps make the decision reproducible; no wall clock
+    /// is consulted. The exclusive lifecycle lock is held through the SQLite
+    /// transaction so a cooperating attachment cannot race this check.
+    pub fn record_artifact_retirement_candidate(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        cutoff_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput("retirement reason must not be empty"));
+        }
+        let lifecycle = artifacts.lock_exclusive()?;
+        artifacts.verify_with_lock(&lifecycle, digest)?;
+        let size_bytes = artifacts.size_with_lock(&lifecycle, digest)?;
+        let size_i64 = i64::try_from(size_bytes)
+            .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
+        let path = artifacts.object_path(digest)?;
+        let modified = std::fs::metadata(path)?
+            .modified()
+            .map_err(ArtifactStoreError::from)?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| StoreError::InvalidInput("artifact modification time predates Unix epoch"))?
+            .as_secs();
+        if modified > cutoff_unix_seconds {
+            return Err(StoreError::InvalidInput("artifact is newer than the retirement cutoff"));
+        }
+
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
+            params![digest.as_str(), size_i64],
+        )?;
+        let stored_size: i64 = tx.query_row(
+            "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if stored_size != size_i64 {
+            return Err(StoreError::InvalidInput("artifact metadata size conflicts with object"));
+        }
+        let references: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if references != 0 {
+            return Err(StoreError::InvalidInput("referenced artifacts cannot be retired"));
+        }
+
+        let previous_state: Option<String> = tx
+            .query_row(
+                "SELECT state FROM artifact_retirement_events
+                 WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+                params![digest.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(previous_state) = previous_state {
+            let previous = ArtifactRetirementState::parse(&previous_state)?;
+            if previous != ArtifactRetirementState::DeletionFailed {
+                return Err(StoreError::InvalidInput(
+                    "retirement candidate already has a non-retryable journal state",
+                ));
+            }
+        }
+
+        let event = ArtifactRetirementEvent {
+            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+            digest: digest.clone(),
+            state: ArtifactRetirementState::CandidateRecorded,
+            recorded_at_unix_seconds,
+            cutoff_unix_seconds,
+            observed_size_bytes: size_bytes,
+            reason: reason.to_owned(),
+        };
+        append_retirement_event_tx(&tx, &event)?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// Load the append-only retirement history for one digest.
+    pub fn load_artifact_retirement_events(
+        &self,
+        digest: &ContentDigest,
+    ) -> Result<Vec<ArtifactRetirementEvent>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT event_id, digest, state, recorded_at_unix_seconds,
+                    cutoff_unix_seconds, observed_size_bytes, reason
+             FROM artifact_retirement_events
+             WHERE digest = ?1 ORDER BY inserted_sequence",
+        )?;
+        let rows = statement.query_map(params![digest.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (event_id, digest, state, recorded_at, cutoff, size, reason) = row?;
+            events.push(ArtifactRetirementEvent {
+                event_id,
+                digest: ContentDigest::parse(digest)
+                    .map_err(|_| StoreError::InvalidInput("stored retirement digest is invalid"))?,
+                state: ArtifactRetirementState::parse(&state)?,
+                recorded_at_unix_seconds: u64::try_from(recorded_at)
+                    .map_err(|_| StoreError::InvalidInput("negative retirement timestamp"))?,
+                cutoff_unix_seconds: u64::try_from(cutoff)
+                    .map_err(|_| StoreError::InvalidInput("negative retirement cutoff"))?,
+                observed_size_bytes: u64::try_from(size)
+                    .map_err(|_| StoreError::InvalidInput("negative retirement object size"))?,
+                reason,
+            });
+        }
+        Ok(events)
+    }
+
     /// List immutable artifact links for an evidence record.
     pub fn load_artifact_links(&self, evidence_id: &str) -> Result<Vec<ArtifactLink>, StoreError> {
         validate_prefixed_uuid(evidence_id, "evd")?;
@@ -891,6 +1095,59 @@ impl SqliteStore {
         }
         Ok(())
     }
+}
+
+
+fn append_retirement_event_tx(
+    tx: &Transaction<'_>,
+    event: &ArtifactRetirementEvent,
+) -> Result<(), StoreError> {
+    validate_prefixed_uuid(&event.event_id, "ret")?;
+    let previous_state: Option<String> = tx
+        .query_row(
+            "SELECT state FROM artifact_retirement_events
+             WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+            params![event.digest.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let valid_transition = match (
+        previous_state.as_deref().map(ArtifactRetirementState::parse).transpose()?,
+        event.state,
+    ) {
+        (None, ArtifactRetirementState::CandidateRecorded) => true,
+        (Some(ArtifactRetirementState::DeletionFailed), ArtifactRetirementState::CandidateRecorded) => true,
+        (Some(ArtifactRetirementState::CandidateRecorded), ArtifactRetirementState::DeletionAuthorized) => true,
+        (Some(ArtifactRetirementState::DeletionFailed), ArtifactRetirementState::DeletionAuthorized) => true,
+        (Some(ArtifactRetirementState::DeletionAuthorized), ArtifactRetirementState::DeletionCompleted) => true,
+        (Some(ArtifactRetirementState::DeletionAuthorized), ArtifactRetirementState::DeletionFailed) => true,
+        _ => false,
+    };
+    if !valid_transition {
+        return Err(StoreError::InvalidInput("invalid artifact retirement state transition"));
+    }
+    let recorded_at = i64::try_from(event.recorded_at_unix_seconds)
+        .map_err(|_| StoreError::InvalidInput("retirement timestamp exceeds SQLite range"))?;
+    let cutoff = i64::try_from(event.cutoff_unix_seconds)
+        .map_err(|_| StoreError::InvalidInput("retirement cutoff exceeds SQLite range"))?;
+    let size = i64::try_from(event.observed_size_bytes)
+        .map_err(|_| StoreError::InvalidInput("artifact size exceeds SQLite range"))?;
+    tx.execute(
+        "INSERT INTO artifact_retirement_events
+         (event_id, digest, state, recorded_at_unix_seconds, cutoff_unix_seconds,
+          observed_size_bytes, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            event.event_id,
+            event.digest.as_str(),
+            event.state.as_str(),
+            recorded_at,
+            cutoff,
+            size,
+            event.reason
+        ],
+    )?;
+    Ok(())
 }
 
 fn migration_checksum(sql: &str) -> String {
