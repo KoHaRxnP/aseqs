@@ -1,6 +1,6 @@
 use std::{fs, process::Command};
 
-use aseqs::capture_source;
+use aseqs::{ProjectId, RevisionId, SqliteStore, StoreError, capture_source};
 
 fn git(directory: &std::path::Path, args: &[&str]) {
     let output = Command::new("git")
@@ -68,6 +68,34 @@ fn snapshot_includes_non_ignored_untracked_files() {
     assert!(with_untracked.dirty);
     assert_eq!(with_untracked.entry_count, clean.entry_count + 1);
     assert_ne!(with_untracked.workspace_digest, clean.workspace_digest);
+
+    fs::remove_dir_all(directory).expect("temporary repository should be removed");
+}
+
+#[test]
+fn captured_source_is_persisted_immutably_per_revision() {
+    let directory = initialized_repository();
+    let source = capture_source(&directory).expect("repository should be captured");
+    let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+    let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+    let mut store = SqliteStore::open_in_memory().expect("store should open");
+    store.create_project(&project_id).expect("project should be created");
+
+    let stored = store
+        .register_captured_revision(&project_id, &revision_id, &source)
+        .expect("captured revision should be registered");
+    assert_eq!(stored.source, source);
+    let loaded = store
+        .load_revision_source(&project_id, &revision_id)
+        .expect("source should load")
+        .expect("source record should exist");
+    assert_eq!(loaded.payload_digest, stored.payload_digest);
+
+    fs::write(directory.join("tracked.txt"), "changed after capture\n")
+        .expect("tracked file should change");
+    let changed = capture_source(&directory).expect("changed repository should be captured");
+    let conflict = store.register_revision_source(&project_id, &revision_id, &changed);
+    assert!(matches!(conflict, Err(StoreError::RevisionSourceConflict(_))));
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
