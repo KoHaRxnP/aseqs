@@ -907,13 +907,32 @@ impl SqliteStore {
             if latest != Some(ArtifactRetirementState::CandidateRecorded)
                 && latest != Some(ArtifactRetirementState::DeletionAuthorized)
             {
-                match self.record_artifact_retirement_candidate(
-                    artifacts,
-                    digest,
-                    cutoff_unix_seconds,
-                    recorded_at_unix_seconds,
-                    reason,
-                ) {
+                let candidate_recording = if let Some((
+                    approval_id,
+                    plan_digest,
+                    candidate_digest,
+                )) = approval_context
+                {
+                    self.record_artifact_retirement_candidate_with_approval(
+                        artifacts,
+                        digest,
+                        cutoff_unix_seconds,
+                        recorded_at_unix_seconds,
+                        reason,
+                        approval_id,
+                        plan_digest,
+                        candidate_digest,
+                    )
+                } else {
+                    self.record_artifact_retirement_candidate(
+                        artifacts,
+                        digest,
+                        cutoff_unix_seconds,
+                        recorded_at_unix_seconds,
+                        reason,
+                    )
+                };
+                match candidate_recording {
                     Ok(event) => {
                         latest = Some(event.state);
                         entry.events.push(event);
@@ -1186,6 +1205,18 @@ impl SqliteStore {
                 "revocation timestamp precedes approval timestamp",
             ));
         }
+        let retirement_started: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM artifact_retirement_events WHERE digest = ?1
+             )",
+            params![original.digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if retirement_started {
+            return Err(StoreError::InvalidInput(
+                "approval cannot be revoked after artifact retirement has started",
+            ));
+        }
         let event = ArtifactGcApprovalEvent {
             event_id: format!("aev_{}", uuid::Uuid::now_v7()),
             approval_id: approval_id.to_owned(),
@@ -1229,6 +1260,46 @@ impl SqliteStore {
         recorded_at_unix_seconds: u64,
         reason: &str,
     ) -> Result<ArtifactRetirementEvent, StoreError> {
+        self.record_artifact_retirement_candidate_inner(
+            artifacts,
+            digest,
+            cutoff_unix_seconds,
+            recorded_at_unix_seconds,
+            reason,
+            None,
+        )
+    }
+
+    fn record_artifact_retirement_candidate_with_approval(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        cutoff_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+        approval_id: &str,
+        plan_digest: &ContentDigest,
+        candidate_digest: &ContentDigest,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        self.record_artifact_retirement_candidate_inner(
+            artifacts,
+            digest,
+            cutoff_unix_seconds,
+            recorded_at_unix_seconds,
+            reason,
+            Some((approval_id, plan_digest, candidate_digest)),
+        )
+    }
+
+    fn record_artifact_retirement_candidate_inner(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        cutoff_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+        approval_context: Option<(&str, &ContentDigest, &ContentDigest)>,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
         if reason.trim().is_empty() {
             return Err(StoreError::InvalidInput(
                 "retirement reason must not be empty",
@@ -1249,6 +1320,73 @@ impl SqliteStore {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let metadata_present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifact_objects WHERE digest = ?1)",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        let references_before_insert: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if let Some((approval_id, expected_plan_digest, expected_candidate_digest)) =
+            approval_context
+        {
+            validate_prefixed_uuid(approval_id, "apr")?;
+            let latest: Option<(String, String, String, i64, Option<i64>)> = tx
+                .query_row(
+                    "SELECT action, digest, plan_digest, cutoff_unix_seconds,
+                            expires_at_unix_seconds
+                     FROM artifact_gc_approval_events
+                     WHERE approval_id = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+                    params![approval_id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((action, approved_digest, plan_value, approved_cutoff, expiry)) = latest
+            else {
+                return Err(StoreError::InvalidInput(
+                    "approval disappeared before retirement candidate recording",
+                ));
+            };
+            let expiry = expiry
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| StoreError::InvalidInput("negative approval expiry"))?;
+            let raw_digest = digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .ok_or(StoreError::InvalidInput("invalid artifact digest"))?;
+            let candidate = ArtifactGcCandidate {
+                digest: digest.clone(),
+                path: format!("sha256/{}/{}", &raw_digest[..2], &raw_digest[2..]),
+                size_bytes,
+                modified_unix_seconds: modified,
+                reference_count: u64::try_from(references_before_insert)
+                    .map_err(|_| StoreError::InvalidInput("negative artifact reference count"))?,
+                database_metadata_present: metadata_present,
+            };
+            if action != "approved"
+                || approved_digest != digest.as_str()
+                || plan_value != expected_plan_digest.as_str()
+                || u64::try_from(approved_cutoff).ok() != Some(cutoff_unix_seconds)
+                || expiry.is_some_and(|value| recorded_at_unix_seconds > value)
+                || canonical_digest(&candidate)? != *expected_candidate_digest
+            {
+                return Err(StoreError::InvalidInput(
+                    "approval is revoked, expired, or candidate changed before retirement",
+                ));
+            }
+        }
         tx.execute(
             "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
             params![digest.as_str(), size_i64],
