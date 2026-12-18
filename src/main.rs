@@ -187,6 +187,16 @@ fn assess(
         )
         .into());
     }
+    if store
+        .load_revision_source(&config.project_id, &revision_id)?
+        .is_none()
+    {
+        return Err(format!(
+            "revision {} has no captured source identity; run 'aseqs revision capture'",
+            revision_id.as_str()
+        )
+        .into());
+    }
     let mut combined_evidence = store.load_evidence(&config.project_id)?;
     for item in &evidence {
         if item.project_id != config.project_id {
