@@ -1093,7 +1093,8 @@ impl SqliteStore {
         {
             return Err(StoreError::InvalidInput("approval is revoked or invalid"));
         }
-        if approval.expires_at_unix_seconds
+        if approval
+            .expires_at_unix_seconds
             .is_some_and(|expiry| now_unix_seconds >= expiry)
         {
             return Err(StoreError::InvalidInput("approval has expired"));
@@ -1307,7 +1308,8 @@ impl SqliteStore {
             || final_history[0].digest != *digest
             || final_history[0].plan_digest != approval.plan_digest
             || final_history[0].candidate_digest != approval.candidate_digest
-            || final_history[0].expires_at_unix_seconds
+            || final_history[0]
+                .expires_at_unix_seconds
                 .is_some_and(|expiry| now_unix_seconds >= expiry)
         {
             return Err(StoreError::InvalidInput(
@@ -1337,7 +1339,10 @@ impl SqliteStore {
         if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
             // remove_with_lock may report a directory-sync failure after unlink.
             // In that case commit the durable authorization for startup recovery.
-            if artifacts.size_if_present_with_lock(&lifecycle, digest)?.is_some() {
+            if artifacts
+                .size_if_present_with_lock(&lifecycle, digest)?
+                .is_some()
+            {
                 let failed = ArtifactRetirementEvent {
                     event_id: format!("ret_{}", uuid::Uuid::now_v7()),
                     digest: digest.clone(),
@@ -1384,8 +1389,7 @@ impl SqliteStore {
             return Err(StoreError::InvalidInput("approval does not exist"));
         };
         if approval.action != ArtifactGcApprovalAction::Approved
-            || history.last().map(|event| event.action)
-                != Some(ArtifactGcApprovalAction::Approved)
+            || history.last().map(|event| event.action) != Some(ArtifactGcApprovalAction::Approved)
         {
             return Err(StoreError::InvalidInput("approval is revoked or invalid"));
         }
@@ -1401,7 +1405,9 @@ impl SqliteStore {
                 "approval is stale because the GC plan has changed",
             ));
         }
-        let candidate = fresh_plan.candidates.iter()
+        let candidate = fresh_plan
+            .candidates
+            .iter()
             .find(|candidate| candidate.digest == approval.digest)
             .ok_or(StoreError::InvalidInput(
                 "approved artifact is no longer a GC candidate",
@@ -2893,46 +2899,83 @@ mod tests {
 
     #[test]
     fn gc_approval_validation_rejects_expiry_and_revocation() {
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-gc-approval-validation-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-gc-approval-validation-{}",
+            uuid::Uuid::now_v7()
+        ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"approval validation").unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
-        let cutoff = artifacts.modified_unix_seconds_with_lock(&lifecycle, &digest).unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
         drop(lifecycle);
         let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
-        let approval = store.approve_artifact_gc_candidate(
-            &artifacts, &plan, &digest, "operator", "approved maintenance",
-            1_800_000_000, Some(1_800_000_100),
-        ).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "approved maintenance",
+                1_800_000_000,
+                Some(1_800_000_100),
+            )
+            .unwrap();
 
         assert_eq!(
-            store.validate_artifact_gc_approval(&artifacts, &approval.approval_id, 1_800_000_050)
+            store
+                .validate_artifact_gc_approval(
+                    &artifacts,
+                    &approval.approval_id,
+                    1_800_000_050
+                )
                 .unwrap(),
             approval
         );
-        assert!(store.validate_artifact_gc_approval(
-            &artifacts, &approval.approval_id, 1_800_000_100
-        ).is_err());
-        store.revoke_artifact_gc_approval(
-            &approval.approval_id, "operator", "maintenance cancelled", 1_800_000_060
-        ).unwrap();
-        assert!(store.validate_artifact_gc_approval(
-            &artifacts, &approval.approval_id, 1_800_000_070
-        ).is_err());
+        assert!(
+            store
+                .validate_artifact_gc_approval(
+                    &artifacts,
+                    &approval.approval_id,
+                    1_800_000_100
+                )
+                .is_err()
+        );
+        store
+            .revoke_artifact_gc_approval(
+                &approval.approval_id,
+                "operator",
+                "maintenance cancelled",
+                1_800_000_060,
+            )
+            .unwrap();
+        assert!(
+            store
+                .validate_artifact_gc_approval(
+                    &artifacts,
+                    &approval.approval_id,
+                    1_800_000_070
+                )
+                .is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn ledger_backed_gc_execution_atomically_deletes_approved_object() {
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-gc-ledger-execution-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-gc-ledger-execution-{}",
+            uuid::Uuid::now_v7()
+        ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"ledger-backed collection").unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
-        let cutoff = artifacts.modified_unix_seconds_with_lock(&lifecycle, &digest).unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
         drop(lifecycle);
         let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
         let approval = store
@@ -2969,7 +3012,9 @@ mod tests {
             ]
         );
         assert_eq!(
-            store.load_artifact_gc_approval_events(&approval.approval_id).unwrap(),
+            store
+                .load_artifact_gc_approval_events(&approval.approval_id)
+                .unwrap(),
             vec![approval]
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -2977,8 +3022,10 @@ mod tests {
 
     #[test]
     fn ledger_backed_gc_execution_rejects_revoked_and_expired_approvals() {
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-gc-ledger-rejections-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-gc-ledger-rejections-{}",
+            uuid::Uuid::now_v7()
+        ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
 
@@ -2991,16 +3038,34 @@ mod tests {
         let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
         let revoked = store
             .approve_artifact_gc_candidate(
-                &artifacts, &plan, &revoked_digest, "operator", "test revocation",
-                1_800_000_000, None,
+                &artifacts,
+                &plan,
+                &revoked_digest,
+                "operator",
+                "test revocation",
+                1_800_000_000,
+                None,
             )
             .unwrap();
-        store.revoke_artifact_gc_approval(
-            &revoked.approval_id, "operator", "revoke before execution", 1_800_000_001,
-        ).unwrap();
-        assert!(store.execute_artifact_gc_approval(
-            &artifacts, &revoked.approval_id, 1_800_000_002, 1_800_000_003, "must reject",
-        ).is_err());
+        store
+            .revoke_artifact_gc_approval(
+                &revoked.approval_id,
+                "operator",
+                "revoke before execution",
+                1_800_000_001,
+            )
+            .unwrap();
+        assert!(
+            store
+                .execute_artifact_gc_approval(
+                    &artifacts,
+                    &revoked.approval_id,
+                    1_800_000_002,
+                    1_800_000_003,
+                    "must reject",
+                )
+                .is_err()
+        );
         assert!(artifacts.object_path(&revoked_digest).unwrap().exists());
 
         let expired_digest = artifacts.put(b"expired approval object").unwrap();
@@ -3012,37 +3077,65 @@ mod tests {
         let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
         let expired = store
             .approve_artifact_gc_candidate(
-                &artifacts, &plan, &expired_digest, "operator", "test expiry",
-                1_800_000_010, Some(1_800_000_020),
+                &artifacts,
+                &plan,
+                &expired_digest,
+                "operator",
+                "test expiry",
+                1_800_000_010,
+                Some(1_800_000_020),
             )
             .unwrap();
-        assert!(store.execute_artifact_gc_approval(
-            &artifacts, &expired.approval_id, 1_800_000_020, 1_800_000_021, "must reject",
-        ).is_err());
+        assert!(
+            store
+                .execute_artifact_gc_approval(
+                    &artifacts,
+                    &expired.approval_id,
+                    1_800_000_020,
+                    1_800_000_021,
+                    "must reject",
+                )
+                .is_err()
+        );
         assert!(artifacts.object_path(&expired_digest).unwrap().exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn gc_approval_validation_rejects_changed_plan() {
-        let root = std::env::temp_dir()
-            .join(format!("aseqs-gc-approval-stale-{}", uuid::Uuid::now_v7()));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-gc-approval-stale-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"approval snapshot").unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
-        let cutoff = artifacts.modified_unix_seconds_with_lock(&lifecycle, &digest).unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
         drop(lifecycle);
         let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
-        let approval = store.approve_artifact_gc_candidate(
-            &artifacts, &plan, &digest, "operator", "approved snapshot",
-            1_800_000_000, None,
-        ).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "approved snapshot",
+                1_800_000_000,
+                None,
+            )
+            .unwrap();
         artifacts.put(b"changes the plan inventory").unwrap();
 
-        assert!(store.validate_artifact_gc_approval(
-            &artifacts, &approval.approval_id, 1_800_000_001
-        ).is_err());
+        assert!(
+            store
+                .validate_artifact_gc_approval(
+                    &artifacts,
+                    &approval.approval_id,
+                    1_800_000_001
+                )
+                .is_err()
+        );
         assert!(artifacts.object_path(&digest).unwrap().is_file());
         std::fs::remove_dir_all(root).unwrap();
     }
