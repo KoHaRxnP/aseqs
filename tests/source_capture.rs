@@ -1,6 +1,9 @@
 use std::{fs, process::Command};
 
-use aseqs::{ProjectId, RevisionId, SqliteStore, StoreError, capture_source};
+use aseqs::{
+    GatePolicy, IndependenceLevel, ObligationPolicy, Policy, ProjectId, RevisionId, SqliteStore,
+    StoreError, capture_source,
+};
 
 fn git(directory: &std::path::Path, args: &[&str]) {
     let output = Command::new("git")
@@ -102,6 +105,51 @@ fn captured_source_is_persisted_immutably_per_revision() {
         conflict,
         Err(StoreError::RevisionSourceConflict(_))
     ));
+
+    fs::remove_dir_all(directory).expect("temporary repository should be removed");
+}
+
+#[test]
+fn assessments_are_bound_to_the_exact_captured_source_digest() {
+    let directory = initialized_repository();
+    let source = capture_source(&directory).expect("repository should be captured");
+    let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+    let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+    let policy = Policy {
+        id: format!("pol_{}", uuid::Uuid::now_v7()),
+        gates: vec![GatePolicy {
+            id: format!("gat_{}", uuid::Uuid::now_v7()),
+            obligations: vec![ObligationPolicy {
+                id: format!("req_{}", uuid::Uuid::now_v7()),
+                allowed_activity_ids: vec![format!("act_{}", uuid::Uuid::now_v7())],
+                minimum_independence: IndependenceLevel::SelfCheck,
+                require_current_revision: true,
+            }],
+        }],
+    };
+    let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
+    let mut store = SqliteStore::open_in_memory().expect("store should open");
+    store.create_project(&project_id).expect("project should be created");
+    store
+        .register_captured_revision(&project_id, &revision_id, &source)
+        .expect("captured revision should be registered");
+
+    let stored = store
+        .assess_and_store_bound(
+            &assessment_id,
+            &policy,
+            &project_id,
+            &revision_id,
+            &[],
+        )
+        .expect("assessment should persist with source binding");
+    assert_eq!(stored.source_digest.as_ref(), Some(&store.load_revision_source(&project_id, &revision_id).unwrap().unwrap().payload_digest));
+
+    let loaded = store
+        .load_assessment(&assessment_id)
+        .expect("source-bound assessment should load");
+    assert_eq!(loaded.source_digest, stored.source_digest);
+    assert_eq!(loaded.input_digest, stored.input_digest);
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
