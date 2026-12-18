@@ -4,7 +4,7 @@
 
 An ASEQS revision must identify the exact source state evaluated, not merely an opaque identifier or a Git commit. A commit hash describes a committed tree; it does not describe staged, unstaged, or untracked workspace changes.
 
-The first local implementation captures both the Git `HEAD` object ID and a deterministic digest of the current worktree.
+The first local implementation captures both the Git `HEAD` object ID and a deterministic digest of the current worktree. Capture now repeats the complete observation and fails closed when the two snapshots disagree.
 
 ## Capture contract v1
 
@@ -44,7 +44,7 @@ Loading a source identity recomputes its canonical payload digest. The digest de
 
 ## Known limitations
 
-- Capture is a best-effort filesystem walk, not an atomic filesystem snapshot. A concurrent writer can change files during capture; callers should avoid modifying the worktree while capture runs. A future capture contract should add stability checks or filesystem snapshot support.
+- Capture performs two complete observations and rejects the capture if the resulting source snapshots differ. This detects many concurrent-write races, including changes to HEAD, status, file membership, file contents, and represented metadata between observations. It is still not an atomic filesystem snapshot: a writer that changes and restores data between observations, or coordinates changes to evade both observations, can escape detection. Callers should keep the worktree stable; stronger guarantees require filesystem snapshots or an OS-level immutable checkout.
 - Submodules are rejected rather than recursively captured. Their pinned commit and dirty nested worktrees are not yet represented.
 - Git LFS pointer files are hashed as ordinary file bytes; the referenced LFS object is not fetched or verified.
 - Non-UTF-8 paths and symlink targets are rejected for cross-platform canonical representation.
