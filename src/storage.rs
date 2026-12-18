@@ -3028,6 +3028,112 @@ mod tests {
     }
 
     #[test]
+    fn ledger_gc_crash_worker() {
+        let Ok(root) = std::env::var("ASEQS_LEDGER_GC_CRASH_ROOT") else {
+            return;
+        };
+        let database_path = std::env::var("ASEQS_LEDGER_GC_CRASH_DATABASE").unwrap();
+        let approval_id = std::env::var("ASEQS_LEDGER_GC_CRASH_APPROVAL").unwrap();
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open(&database_path).unwrap();
+        assert!(
+            store
+                .execute_artifact_gc_approval(
+                    &artifacts,
+                    &approval_id,
+                    1_800_000_001,
+                    1_800_000_002,
+                    "child-process crash injection",
+                )
+                .is_err()
+        );
+        // The completion trigger forces an error after unlink. Abort the child
+        // to exercise recovery from a real process termination boundary.
+        std::process::abort();
+    }
+
+    #[test]
+    fn ledger_backed_gc_recovers_after_child_process_abort() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-ledger-gc-process-crash-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let database_path = root.join("metadata.sqlite");
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open(&database_path).unwrap();
+        let digest = artifacts.put(b"ledger-backed process crash").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "approve process crash recovery test",
+                1_800_000_000,
+                None,
+            )
+            .unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_gc_completion
+                 BEFORE INSERT ON artifact_retirement_events
+                 WHEN NEW.state = 'deletion_completed'
+                 BEGIN SELECT RAISE(ABORT, 'injected completion failure'); END;",
+            )
+            .unwrap();
+        drop(store);
+
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("storage::tests::ledger_gc_crash_worker")
+            .arg("--nocapture")
+            .env("ASEQS_LEDGER_GC_CRASH_ROOT", &root)
+            .env("ASEQS_LEDGER_GC_CRASH_DATABASE", &database_path)
+            .env("ASEQS_LEDGER_GC_CRASH_APPROVAL", &approval.approval_id)
+            .status()
+            .unwrap();
+        assert!(!status.success(), "child process should abort after unlink");
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+
+        let mut store = SqliteStore::open(&database_path).unwrap();
+        assert_eq!(
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .last()
+                .unwrap()
+                .state,
+            ArtifactRetirementState::DeletionAuthorized
+        );
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_gc_completion;")
+            .unwrap();
+        let recovery = store
+            .recover_authorized_artifact_retirements(
+                &artifacts,
+                1_800_000_003,
+                "recover ledger-backed child process crash",
+            )
+            .unwrap();
+        assert_eq!(recovery.attempted, 1);
+        assert_eq!(recovery.failures.len(), 0);
+        assert_eq!(recovery.completed.len(), 1);
+        assert_eq!(
+            recovery.completed[0].state,
+            ArtifactRetirementState::DeletionCompleted
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn ledger_backed_gc_recovers_when_completion_transaction_fails() {
         let root = std::env::temp_dir().join(format!(
             "aseqs-gc-ledger-completion-failure-{}",
