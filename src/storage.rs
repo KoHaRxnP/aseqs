@@ -780,9 +780,8 @@ impl SqliteStore {
                 detail: None,
             };
             if !eligible.contains(&key) {
-                entry.detail = Some(
-                    "digest is not a candidate in the freshly recomputed GC plan".to_owned(),
-                );
+                entry.detail =
+                    Some("digest is not a candidate in the freshly recomputed GC plan".to_owned());
                 report.entries.push(entry);
                 continue;
             }
@@ -2233,7 +2232,10 @@ mod tests {
         assert_eq!(report.entries[0].events.len(), 3);
         assert!(!artifacts.object_path(&digest).unwrap().exists());
         assert_eq!(
-            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .len(),
             3
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -2273,12 +2275,17 @@ mod tests {
             )
             .unwrap();
         assert_eq!(report.fresh_candidate_count, 0);
-        assert_eq!(report.entries[0].status, ArtifactGcExecutionStatus::NotEligible);
+        assert_eq!(
+            report.entries[0].status,
+            ArtifactGcExecutionStatus::NotEligible
+        );
         assert!(artifacts.object_path(&digest).unwrap().is_file());
-        assert!(store
-            .load_artifact_retirement_events(&digest)
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .is_empty()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
