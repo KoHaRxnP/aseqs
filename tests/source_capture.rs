@@ -21,7 +21,10 @@ fn initialized_repository() -> std::path::PathBuf {
     fs::create_dir_all(&directory).expect("temporary repository should be created");
     git(&directory, &["init", "-q"]);
     git(&directory, &["config", "user.name", "ASEQS Test"]);
-    git(&directory, &["config", "user.email", "aseqs-test@example.invalid"]);
+    git(
+        &directory,
+        &["config", "user.email", "aseqs-test@example.invalid"],
+    );
     fs::write(directory.join(".gitignore"), "ignored.txt\n")
         .expect("gitignore should be written");
     fs::write(directory.join("tracked.txt"), "initial\n")
@@ -79,7 +82,9 @@ fn captured_source_is_persisted_immutably_per_revision() {
     let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
     let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
     let mut store = SqliteStore::open_in_memory().expect("store should open");
-    store.create_project(&project_id).expect("project should be created");
+    store
+        .create_project(&project_id)
+        .expect("project should be created");
 
     let stored = store
         .register_captured_revision(&project_id, &revision_id, &source)
@@ -95,7 +100,10 @@ fn captured_source_is_persisted_immutably_per_revision() {
         .expect("tracked file should change");
     let changed = capture_source(&directory).expect("changed repository should be captured");
     let conflict = store.register_revision_source(&project_id, &revision_id, &changed);
-    assert!(matches!(conflict, Err(StoreError::RevisionSourceConflict(_))));
+    assert!(matches!(
+        conflict,
+        Err(StoreError::RevisionSourceConflict(_))
+    ));
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
