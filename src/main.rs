@@ -1,7 +1,7 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, validate_evidence_set,
+    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, capture_source, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,10 +37,14 @@ fn run() -> Result<(), Box<dyn Error>> {
             let Some(action) = args.next() else {
                 return Err("usage: aseqs revision add".into());
             };
-            if action != "add" || args.next().is_some() {
-                return Err("usage: aseqs revision add".into());
+            if args.next().is_some() {
+                return Err("unexpected argument; run 'aseqs help' for usage".into());
             }
-            add_revision()
+            match action.as_str() {
+                "add" => add_revision(),
+                "capture" => capture_revision(),
+                _ => Err("usage: aseqs revision <add|capture>".into()),
+            }
         }
         "assess" => {
             let revision = required_option(&mut args, "--revision")?;
@@ -139,6 +143,25 @@ fn add_revision() -> Result<(), Box<dyn Error>> {
     let mut store = open_store()?;
     store.register_revision(&config.project_id, &revision_id)?;
     print_json(&revision_id)?;
+    Ok(())
+}
+
+fn capture_revision() -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let working_directory = env::current_dir()?.canonicalize()?;
+    let source = capture_source(&working_directory)?;
+    if source.git_root != working_directory.to_string_lossy() {
+        return Err(format!(
+            "run 'aseqs revision capture' from the Git repository root (detected {})",
+            source.git_root
+        )
+        .into());
+    }
+
+    let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7()))?;
+    let mut store = open_store()?;
+    let stored = store.register_captured_revision(&config.project_id, &revision_id, &source)?;
+    print_json(&stored)?;
     Ok(())
 }
 
@@ -242,6 +265,6 @@ USAGE:
   aseqs report <assessment-id>
   aseqs help
 
-The project database and artifact store are created under .aseqs/."
+The project database and artifact store are created under .aseqs/.\nrevision capture requires a Git repository root and records a workspace snapshot."
     );
 }
