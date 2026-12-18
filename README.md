@@ -8,9 +8,22 @@ ASEQS is a quality and governance foundation for autonomous software engineering
 
 ## Project status
 
-The foundational product and technical contracts are established. The selected baseline is a Rust native CLI, SQLite metadata store, content-addressed artifact storage, versioned JSON contracts, and subprocess-based adapters.
+ASEQS is under active development. The deterministic assurance core, append-only SQLite persistence, and immutable content-addressed artifact storage are implemented. The current executable is still a bootstrap entry point: end-user project initialization, evidence import, assessment, reporting, and adapter workflows are not yet available as complete CLI commands.
 
-This repository does not claim that autonomous software quality has been solved. Assessments must expose their scope, evidence, limitations, and uncertainty. The executable Rust core now contains validated domain identifiers, policy validation, deterministic evidence eligibility and gate aggregation, RFC 8785 canonical JSON, versioned input/output digests, and a SQLite persistence slice. SQLite currently persists project/revision identities, immutable policy versions, append-only evidence, assessment snapshots, and evidence links with checksummed migrations and integrity verification. The CLI remains a bootstrap entry point; project discovery, artifact storage, evidence import/export, and user-facing assess/report commands are still pending.
+Implemented capabilities include:
+
+- Validated project, revision, requirement, constraint, assumption, policy, and evidence domain types.
+- Deterministic evidence eligibility and quality-gate evaluation, including explicit handling of missing, failed, inconclusive, blocked, and not-run evidence.
+- Evidence supersession with scope validation and append-only history.
+- RFC 8785 canonical JSON and SHA-256 input/output digests.
+- SQLite persistence with checksummed migrations, append-only records, integrity validation, and assessment snapshots.
+- Immutable SHA-256 content-addressed artifact storage.
+- Read-only SQLite/CAS integrity audits and deterministic dry-run garbage-collection plans.
+- Append-only artifact-retirement and GC approval/revocation ledgers.
+- Durable deletion authorization committed before filesystem unlink, plus recovery for interrupted retirement.
+- CI checks for formatting, Clippy, and tests.
+
+These capabilities are library-level foundations, not yet a complete operator-facing product. Adapter execution, project/revision capture, import/export, user-facing CLI orchestration, authenticated approval authority, and automatic maintenance scheduling remain future work.
 
 ## Design principles
 
@@ -34,6 +47,7 @@ This repository does not claim that autonomous software quality has been solved.
 - [Deterministic policy evaluation](docs/architecture/policy-evaluation.md)
 - [Canonical digest contract](docs/architecture/canonical-digests.md)
 - [SQLite storage contract](docs/architecture/sqlite-storage.md)
+- [Artifact store](docs/architecture/artifact-store.md)
 - [Adapter protocol v1](docs/architecture/adapter-protocol-v1.md)
 - [Quality model and gates](docs/quality/quality-model.md)
 - [Interchange schemas](docs/schemas/)
@@ -43,13 +57,13 @@ This repository does not claim that autonomous software quality has been solved.
 ## Initial technical baseline
 
 - Rust stable, native CLI, modular monolith.
-- SQLite via rusqlite 0.32.1 (bundled) for structured metadata, checksummed migrations, and append-only evidence/assessment records.
+- SQLite via rusqlite (bundled) for structured metadata, checksummed migrations, and append-only records.
 - SHA-256 content-addressed storage for large artifacts.
 - Versioned JSON documents and JSON Schema Draft 2020-12.
 - RFC 8785 canonical JSON for deterministic input digests.
 - JSON Lines over subprocess stdio for adapter protocol v1.
 
-See the ADRs for rationale and trade-offs. The initial implementation pins the canonicalization and SQLite crates; the dependency lockfile and supported target matrix remain follow-up work.
+See the ADRs for rationale, constraints, and trade-offs.
 
 ## Non-goals
 
@@ -65,4 +79,4 @@ Build with `cargo build`, run checks with `cargo fmt --all -- --check`, `cargo c
 
 ## License
 
-No license has been selected yet. Until a license is added, all rights are reserved by default; do not assume the code is available for reuse or redistribution.
+ASEQS is licensed under the MIT License. See [LICENSE](LICENSE).
