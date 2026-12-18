@@ -26,9 +26,16 @@ assessment_digest(assessment) hashes the serialized Assessment value using RFC 8
 
 This digest identifies the assessment output representation: project ID, revision ID, policy ID, gate decisions, obligation results, reason codes, and accepted evidence IDs.
 
-It is not the digest of the complete assessment input set. In particular, it does not by itself commit to the full policy document, complete evidence payloads, adapter artifacts, or evaluator binary. A future input_digest contract must define and include those inputs explicitly before ASEQS claims full input reproducibility.
+It is not the digest of the complete assessment input set. In particular, it does not by itself commit to the full policy document, complete evidence payloads, adapter artifacts, or evaluator binary. Neither input contract includes external artifact bytes or the evaluator binary. The v2 source digest commits to the captured Git/worktree record, but does not prove that the capture included every build input or that the build environment is reproducible.
 
-Both digests are computed externally and are not embedded into the values they hash, avoiding self-referential digests. The input digest contract version must change when the normalized input representation or its inclusion rules change.
+The normalized input digest uses explicit contract identifiers:
+
+- `aseqs-assessment-input/v1` commits to project ID, revision ID, the full normalized policy, and evidence records sorted by evidence ID. It is retained for legacy library-level assessments that predate source binding.
+- `aseqs-assessment-input/v2` commits to the same fields plus the captured revision source payload digest. The CLI uses v2 exclusively and refuses to assess a revision without a verified source identity.
+
+The source payload digest is computed over the canonical serialized SourceSnapshot, including its Git root locator, HEAD commit, dirty flag, entry count, and workspace digest. The workspace digest itself excludes the absolute root path, but the full source payload digest deliberately identifies the exact capture record used by the assessment. The source digest is also recorded in an append-only assessment-to-source relation and revalidated when loading a report.
+
+Both output and input digests are computed externally and are not embedded into the values they hash, avoiding self-referential digests. The input digest contract version must change when the normalized input representation or its inclusion rules change.
 
 ## Stability rules
 
