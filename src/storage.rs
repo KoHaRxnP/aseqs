@@ -1536,7 +1536,36 @@ impl SqliteStore {
             ));
         }
 
-        if let Some(current_size) = artifacts.size_if_present_with_lock(&lifecycle, digest)? {
+        let current_size = artifacts.size_if_present_with_lock(&lifecycle, digest)?;
+        if let Some((_, _, expected_candidate_digest)) = approval_context {
+            let current_size = current_size.ok_or(StoreError::InvalidInput(
+                "approved artifact disappeared before ledger-authorized collection",
+            ))?;
+            artifacts.verify_with_lock(&lifecycle, digest)?;
+            let modified_unix_seconds =
+                artifacts.modified_unix_seconds_with_lock(&lifecycle, digest)?;
+            let reference_count = u64::try_from(references)
+                .map_err(|_| StoreError::InvalidInput("negative artifact reference count"))?;
+            let raw_digest = digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .ok_or(StoreError::InvalidInput("invalid artifact digest"))?;
+            let candidate = ArtifactGcCandidate {
+                digest: digest.clone(),
+                path: format!("sha256/{}/{}", &raw_digest[..2], &raw_digest[2..]),
+                size_bytes: current_size,
+                modified_unix_seconds,
+                reference_count,
+                database_metadata_present: true,
+            };
+            if canonical_digest(&candidate)? != *expected_candidate_digest {
+                return Err(StoreError::InvalidInput(
+                    "artifact candidate changed after approval",
+                ));
+            }
+        }
+        if let Some(current_size) = current_size {
+            artifacts.verify_with_lock(&lifecycle, digest)?;
             if current_size != observed_size_bytes {
                 return Err(StoreError::InvalidInput(
                     "artifact size changed after deletion authorization",
