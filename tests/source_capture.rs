@@ -2,7 +2,7 @@ use std::{fs, process::Command};
 
 use aseqs::{
     GatePolicy, IndependenceLevel, ObligationPolicy, Policy, ProjectId, RevisionId, SqliteStore,
-    StoreError, capture_source,
+    StoreError, assessment_input_digest_with_source, canonical_digest, capture_source,
 };
 
 fn git(directory: &std::path::Path, args: &[&str]) {
@@ -154,6 +154,20 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
         .expect("source-bound assessment should load");
     assert_eq!(loaded.source_digest, stored.source_digest);
     assert_eq!(loaded.input_digest, stored.input_digest);
+
+    fs::write(directory.join("tracked.txt"), "changed after assessment\n")
+        .expect("tracked file should change");
+    let changed_source = capture_source(&directory).expect("changed source should be captured");
+    let changed_source_digest = canonical_digest(&changed_source).unwrap();
+    let changed_input_digest = assessment_input_digest_with_source(
+        &policy,
+        &project_id,
+        &revision_id,
+        &changed_source_digest,
+        &[],
+    )
+    .unwrap();
+    assert_ne!(changed_input_digest, stored.input_digest);
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
