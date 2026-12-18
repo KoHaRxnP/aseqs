@@ -83,8 +83,8 @@ fn cli_initializes_revision_assesses_and_loads_report() {
         "assess failed: {}",
         String::from_utf8_lossy(&assessment.stderr)
     );
-    let assessment_json: Value = serde_json::from_slice(&assessment.stdout)
-        .expect("assessment should emit JSON");
+    let assessment_json: Value =
+        serde_json::from_slice(&assessment.stdout).expect("assessment should emit JSON");
     let assessment_id = assessment_json["id"]
         .as_str()
         .expect("assessment id should be emitted");
