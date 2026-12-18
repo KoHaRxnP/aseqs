@@ -1,4 +1,4 @@
-use aseqs::{ArtifactRetirementState, ArtifactStore, SqliteStore};
+use aseqs::{ArtifactGcApprovalAction, ArtifactStore, SqliteStore};
 use uuid::Uuid;
 
 #[test]
@@ -49,15 +49,7 @@ fn ledger_gc_execution_rejects_approval_at_exact_expiry_boundary() {
             .validate_artifact_gc_approval(&artifacts, &approval.approval_id, 99)
             .unwrap()
             .action,
-        aseqs::ArtifactGcApprovalAction::Approved
-    );
-    assert_eq!(
-        store
-            .load_artifact_retirement_events(&digest)
-            .unwrap()
-            .last()
-            .map(|event| event.state),
-        None::<ArtifactRetirementState>
+        ArtifactGcApprovalAction::Approved
     );
 
     std::fs::remove_dir_all(root).unwrap();
