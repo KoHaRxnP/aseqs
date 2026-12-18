@@ -12,7 +12,7 @@ pub mod storage;
 
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
-    ArtifactStoreError,
+    ArtifactStoreError, StagingRecoveryDisposition, StagingRecoveryEntry, StagingRecoveryReport,
 };
 pub use canonical::*;
 pub use domain::*;
@@ -24,5 +24,6 @@ pub use policy::*;
 pub use storage::{
     ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactGcBlockedEntry,
     ArtifactGcBlocker, ArtifactGcCandidate, ArtifactGcPlan, ArtifactLink, ArtifactRetirementEvent,
-    ArtifactRetirementState, SqliteStore, StoreError, StoredAssessment,
+    ArtifactRetirementRecoveryFailure, ArtifactRetirementRecoveryReport, ArtifactRetirementState,
+    SqliteStore, StoreError, StoredAssessment,
 };
