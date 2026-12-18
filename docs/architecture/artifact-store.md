@@ -30,7 +30,7 @@ SQLite migration 3 stores immutable object metadata and append-only links from e
 
 `SqliteStore::audit_artifacts` compares the filesystem inventory with immutable SQLite metadata and evidence links. It reports referenced, unreferenced, missing, corrupt, size-mismatched, invalid-path, unreadable, and invalid-metadata entries, plus staging filenames. The audit is strictly read-only: it does not infer that a staging file is stale and never deletes data. It is not an atomic snapshot across SQLite and the filesystem. A concurrent artifact attachment may briefly appear as an unreferenced filesystem object between CAS publication and SQLite commit; consumers must treat findings as diagnostic observations, not deletion authorization.
 
-The store now exposes a read-only dry-run GC planner. It requires an explicit Unix-time cutoff and takes an exclusive lifecycle lock while collecting the CAS inventory and SQLite reference counts. Only valid, zero-reference objects old enough for the cutoff and with consistent metadata sizes become candidates. Other objects are reported as blocked; staging entries are reported but never scheduled. The plan can become stale after the lock is released and is not deletion authorization. The store does not yet implement destructive garbage collection, staging recovery, a durable retirement journal, cross-resource crash recovery, quotas, or backup/restore. Do not delete unreferenced objects manually while writers or assessments may be active. Garbage collection will be added only with a conservative reference-snapshot and concurrency protocol.
+The store now exposes a read-only dry-run GC planner. It requires an explicit Unix-time cutoff and takes an exclusive lifecycle lock while collecting the CAS inventory and SQLite reference counts. Only valid, zero-reference objects old enough for the cutoff and with consistent metadata sizes become candidates. Other objects are reported as blocked; staging entries are reported but never scheduled. The plan can become stale after the lock is released and is not deletion authorization. The store implements explicit, approval-backed physical collection, a durable retirement journal, and explicit recovery. Staging recovery is conservative and separate from object collection. Quotas and backup/restore remain future work. Do not delete unreferenced objects manually while writers or assessments may be active.
 
 ## API
 
@@ -63,11 +63,11 @@ A real child-process abort test now exercises the unlink-before-completion-event
 
 ### Explicitly approved GC execution
 
-`SqliteStore::execute_approved_artifact_gc` accepts a caller-supplied unique digest list representing items that have received the caller's required approval. It does not accept or trust a previously generated plan. It recomputes the GC plan immediately, rejects approved digests that are no longer candidates, and then runs candidate recording, deletion authorization, and collection with each stage's own exclusive-lock revalidation.
+`SqliteStore::execute_approved_artifact_gc` is a legacy caller-authorized orchestration API. The stronger `SqliteStore::execute_artifact_gc_approval` consumes a durable approval ID and performs candidate recording, deletion authorization, and collection under one exclusive CAS lifecycle lock and one SQLite IMMEDIATE transaction.
 
 The orchestrator can resume an existing `candidate_recorded` or `deletion_authorized` state, starts a fresh candidate cycle after `deletion_failed`, and refuses to silently collect a digest whose latest state is `deletion_completed` but whose object has unexpectedly reappeared. Per-digest outcomes and newly appended journal events are returned in `ArtifactGcExecutionReport`.
 
-This is an execution primitive, not a policy engine or approval system. The caller remains responsible for obtaining and preserving the approval decision. Audit reports and dry-run plans are advisory evidence, never deletion authorization.
+The digest-list API is an execution primitive, not an approval system. For ledger-backed authorization, callers should use `execute_artifact_gc_approval`. Audit reports and dry-run plans are advisory evidence, never deletion authorization.
 
 ### Approval ledger
 
@@ -77,9 +77,9 @@ Migration 5 adds the append-only `artifact_gc_approval_events` ledger. An approv
 
 `SqliteStore::revoke_artifact_gc_approval` appends a revocation event. It never edits or deletes the original approval. Approval history is loaded in insertion order and validated for identifier format, action ordering, immutable snapshot fields, and timestamp consistency.
 
-The approval ledger is currently a persistence and audit primitive. It is not yet consumed by the physical GC execution API; the existing digest-list executor still relies on the caller to enforce approval externally. The next integration step must make ledger-backed execution reject unknown, revoked, expired, and stale approvals, and recheck the active approval at the unlink boundary.
+`SqliteStore::execute_artifact_gc_approval` rejects unknown, revoked, expired, and stale approvals. It recomputes the exact plan while holding the exclusive lifecycle lock and SQLite IMMEDIATE transaction, validates the candidate and zero-reference invariant, and records retirement intent. Immediately before unlink it reloads the approval history in the same transaction. Concurrent revocation therefore cannot commit between the final approval check and physical deletion.
 
-The actor field is caller-supplied audit metadata, not authenticated identity. The ledger does not provide cryptographic signatures, user authentication, role-based access control, or an external approval workflow. A trusted application boundary must authenticate the actor and control who may call approval and revocation APIs.
+If unlink succeeds but the filesystem directory sync reports an error, the transaction commits the durable `deletion_authorized` event and leaves startup recovery to reconcile the missing object. If unlink fails while the object remains, a `deletion_failed` event is appended. The actor field is caller-supplied audit metadata, not authenticated identity. The ledger does not provide cryptographic signatures, user authentication, role-based access control, or an external approval workflow. A trusted application boundary must authenticate the actor and control who may call approval and revocation APIs.
 
 ### Physical collection API
 
