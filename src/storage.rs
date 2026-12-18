@@ -1056,6 +1056,317 @@ impl SqliteStore {
         Ok(event)
     }
 
+    /// Execute one durable GC approval while holding the CAS lifecycle lock and a
+    /// SQLite IMMEDIATE transaction through the physical unlink boundary.
+    ///
+    /// The explicit timestamp keeps expiry evaluation deterministic. Approval
+    /// revocation serializes on SQLite's write transaction and cannot commit
+    /// between the final approval check and unlink.
+    pub fn execute_artifact_gc_approval(
+        &mut self,
+        artifacts: &ArtifactStore,
+        approval_id: &str,
+        now_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        validate_prefixed_uuid(approval_id, "apr")?;
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput(
+                "garbage collection reason must not be empty",
+            ));
+        }
+
+        // Lock order is lifecycle lock, then SQLite write transaction everywhere.
+        let lifecycle = artifacts.lock_exclusive()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let approval_history = load_gc_approval_events_tx(&tx, approval_id)?;
+        let Some(approval) = approval_history.first() else {
+            return Err(StoreError::InvalidInput("approval does not exist"));
+        };
+        if approval.action != ArtifactGcApprovalAction::Approved
+            || approval_history.last().map(|event| event.action)
+                != Some(ArtifactGcApprovalAction::Approved)
+        {
+            return Err(StoreError::InvalidInput("approval is revoked or invalid"));
+        }
+        if approval.expires_at_unix_seconds
+            .is_some_and(|expiry| now_unix_seconds >= expiry)
+        {
+            return Err(StoreError::InvalidInput("approval has expired"));
+        }
+
+        // Rebuild the exact plan under both locks. This deliberately mirrors the
+        // public planner rather than calling it (which would reacquire the lock).
+        let inventory = artifacts.inventory_with_lock(&lifecycle)?;
+        let mut database = BTreeMap::<String, (u64, u64)>::new();
+        {
+            let mut statement = tx.prepare(
+                "SELECT ao.digest, ao.size_bytes, COUNT(ea.digest)
+                 FROM artifact_objects ao
+                 LEFT JOIN evidence_artifacts ea ON ea.digest = ao.digest
+                 GROUP BY ao.digest, ao.size_bytes ORDER BY ao.digest",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (digest, size, references) = row?;
+                database.insert(
+                    digest,
+                    (
+                        u64::try_from(size).map_err(|_| {
+                            StoreError::InvalidInput("stored artifact size is negative")
+                        })?,
+                        u64::try_from(references).map_err(|_| {
+                            StoreError::InvalidInput("stored artifact reference count is negative")
+                        })?,
+                    ),
+                );
+            }
+        }
+
+        let mut candidates = Vec::new();
+        let mut blocked = Vec::new();
+        for object in inventory.objects {
+            let Some(digest) = object.digest else {
+                blocked.push(ArtifactGcBlockedEntry {
+                    identifier: object.relative_path.clone(),
+                    blocker: ArtifactGcBlocker::InvalidPath,
+                    path: Some(object.relative_path),
+                });
+                continue;
+            };
+            let identifier = digest.as_str().to_owned();
+            let metadata = database.get(&identifier).copied();
+            let blocker = match object.integrity {
+                ArtifactInventoryIntegrity::InvalidAddress => Some(ArtifactGcBlocker::InvalidPath),
+                ArtifactInventoryIntegrity::Corrupt => Some(ArtifactGcBlocker::Corrupt),
+                ArtifactInventoryIntegrity::Unreadable => Some(ArtifactGcBlocker::Unreadable),
+                ArtifactInventoryIntegrity::Valid => match metadata {
+                    Some((_, references)) if references > 0 => Some(ArtifactGcBlocker::Referenced),
+                    Some((db_size, _)) if Some(db_size) != object.size_bytes => {
+                        Some(ArtifactGcBlocker::SizeMismatch)
+                    }
+                    _ if object.modified_unix_seconds.is_none() => {
+                        Some(ArtifactGcBlocker::TimestampUnavailable)
+                    }
+                    _ if object.modified_unix_seconds.unwrap_or(u64::MAX)
+                        > approval.cutoff_unix_seconds =>
+                    {
+                        Some(ArtifactGcBlocker::TooRecent)
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(blocker) = blocker {
+                blocked.push(ArtifactGcBlockedEntry {
+                    identifier,
+                    blocker,
+                    path: Some(object.relative_path),
+                });
+            } else {
+                candidates.push(ArtifactGcCandidate {
+                    digest,
+                    path: object.relative_path,
+                    size_bytes: object.size_bytes.unwrap_or_default(),
+                    modified_unix_seconds: object.modified_unix_seconds.unwrap_or_default(),
+                    reference_count: metadata.map(|(_, refs)| refs).unwrap_or(0),
+                    database_metadata_present: metadata.is_some(),
+                });
+            }
+        }
+        candidates.sort_by(|left, right| left.digest.as_str().cmp(right.digest.as_str()));
+        blocked.sort_by(|left, right| left.identifier.cmp(&right.identifier));
+        let fresh_plan = ArtifactGcPlan {
+            cutoff_unix_seconds: approval.cutoff_unix_seconds,
+            candidates,
+            blocked,
+            staging_entries: inventory.staging_entries,
+        };
+        if canonical_digest(&fresh_plan)? != approval.plan_digest {
+            return Err(StoreError::InvalidInput(
+                "approval is stale because the GC plan has changed",
+            ));
+        }
+        let candidate = fresh_plan
+            .candidates
+            .iter()
+            .find(|candidate| candidate.digest == approval.digest)
+            .ok_or(StoreError::InvalidInput(
+                "approved artifact is no longer a GC candidate",
+            ))?;
+        if canonical_digest(candidate)? != approval.candidate_digest {
+            return Err(StoreError::InvalidInput(
+                "approval is stale because the GC candidate has changed",
+            ));
+        }
+
+        let digest = &approval.digest;
+        let size_bytes = candidate.size_bytes;
+        let size_i64 = i64::try_from(size_bytes)
+            .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
+        artifacts.verify_with_lock(&lifecycle, digest)?;
+        let modified = artifacts.modified_unix_seconds_with_lock(&lifecycle, digest)?;
+        if modified > approval.cutoff_unix_seconds {
+            return Err(StoreError::InvalidInput(
+                "artifact is newer than the approved retirement cutoff",
+            ));
+        }
+
+        // Preserve the metadata row required by the append-only retirement FK.
+        tx.execute(
+            "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
+            params![digest.as_str(), size_i64],
+        )?;
+        let stored_size: i64 = tx.query_row(
+            "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if stored_size != size_i64 {
+            return Err(StoreError::InvalidInput(
+                "artifact metadata size conflicts with object",
+            ));
+        }
+        let references: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if references != 0 {
+            return Err(StoreError::InvalidInput(
+                "referenced artifacts cannot be physically retired",
+            ));
+        }
+
+        let previous: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT state, observed_size_bytes FROM artifact_retirement_events
+                 WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+                params![digest.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let previous_state = previous
+            .as_ref()
+            .map(|(state, _)| ArtifactRetirementState::parse(state))
+            .transpose()?;
+        if previous_state == Some(ArtifactRetirementState::DeletionCompleted) {
+            return Err(StoreError::InvalidInput(
+                "completed retirement history is terminal",
+            ));
+        }
+        if let Some((_, previous_size)) = previous.as_ref() {
+            if u64::try_from(*previous_size).ok() != Some(size_bytes) {
+                return Err(StoreError::InvalidInput(
+                    "artifact size changed since retirement candidate recording",
+                ));
+            }
+        }
+
+        if previous_state != Some(ArtifactRetirementState::CandidateRecorded)
+            && previous_state != Some(ArtifactRetirementState::DeletionAuthorized)
+        {
+            let candidate_event = ArtifactRetirementEvent {
+                event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+                digest: digest.clone(),
+                state: ArtifactRetirementState::CandidateRecorded,
+                recorded_at_unix_seconds,
+                cutoff_unix_seconds: approval.cutoff_unix_seconds,
+                observed_size_bytes: size_bytes,
+                reason: reason.trim().to_owned(),
+            };
+            append_retirement_event_tx(&tx, &candidate_event)?;
+        }
+        if previous_state != Some(ArtifactRetirementState::DeletionAuthorized) {
+            let authorized = ArtifactRetirementEvent {
+                event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+                digest: digest.clone(),
+                state: ArtifactRetirementState::DeletionAuthorized,
+                recorded_at_unix_seconds,
+                cutoff_unix_seconds: approval.cutoff_unix_seconds,
+                observed_size_bytes: size_bytes,
+                reason: reason.trim().to_owned(),
+            };
+            append_retirement_event_tx(&tx, &authorized)?;
+        }
+
+        // Re-read the complete ledger immediately before unlink, within the
+        // same write transaction that excludes concurrent revocation commits.
+        let final_history = load_gc_approval_events_tx(&tx, approval_id)?;
+        if final_history.len() != 1
+            || final_history[0].action != ArtifactGcApprovalAction::Approved
+            || final_history[0].digest != *digest
+            || final_history[0].plan_digest != approval.plan_digest
+            || final_history[0].candidate_digest != approval.candidate_digest
+            || final_history[0].expires_at_unix_seconds
+                .is_some_and(|expiry| now_unix_seconds >= expiry)
+        {
+            return Err(StoreError::InvalidInput(
+                "approval is no longer active at the deletion boundary",
+            ));
+        }
+        artifacts.verify_with_lock(&lifecycle, digest)?;
+        if artifacts.size_with_lock(&lifecycle, digest)? != size_bytes
+            || artifacts.modified_unix_seconds_with_lock(&lifecycle, digest)?
+                > approval.cutoff_unix_seconds
+        {
+            return Err(StoreError::InvalidInput(
+                "artifact changed after approval validation",
+            ));
+        }
+        let references: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM evidence_artifacts WHERE digest = ?1",
+            params![digest.as_str()],
+            |row| row.get(0),
+        )?;
+        if references != 0 {
+            return Err(StoreError::InvalidInput(
+                "artifact acquired evidence references before deletion",
+            ));
+        }
+
+        if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
+            // remove_with_lock may report a directory-sync failure after unlink.
+            // In that case commit the durable authorization for startup recovery.
+            if artifacts.size_if_present_with_lock(&lifecycle, digest)?.is_some() {
+                let failed = ArtifactRetirementEvent {
+                    event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+                    digest: digest.clone(),
+                    state: ArtifactRetirementState::DeletionFailed,
+                    recorded_at_unix_seconds,
+                    cutoff_unix_seconds: approval.cutoff_unix_seconds,
+                    observed_size_bytes: size_bytes,
+                    reason: format!("{}: {}", reason.trim(), removal_error),
+                };
+                append_retirement_event_tx(&tx, &failed)?;
+            }
+            tx.commit()?;
+            return Err(removal_error.into());
+        }
+
+        let completed = ArtifactRetirementEvent {
+            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+            digest: digest.clone(),
+            state: ArtifactRetirementState::DeletionCompleted,
+            recorded_at_unix_seconds,
+            cutoff_unix_seconds: approval.cutoff_unix_seconds,
+            observed_size_bytes: size_bytes,
+            reason: reason.trim().to_owned(),
+        };
+        append_retirement_event_tx(&tx, &completed)?;
+        tx.commit()?;
+        Ok(completed)
+    }
+
     /// Validate that an approval is active and still matches the current GC snapshot.
     ///
     /// This is a read-only preflight check. Destructive execution must repeat the
