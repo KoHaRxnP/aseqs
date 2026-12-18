@@ -2925,6 +2925,105 @@ mod tests {
     }
 
     #[test]
+    fn ledger_backed_gc_execution_atomically_deletes_approved_object() {
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-gc-ledger-execution-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"ledger-backed collection").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts.modified_unix_seconds_with_lock(&lifecycle, &digest).unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "approved exact maintenance snapshot",
+                1_800_000_000,
+                Some(1_800_000_100),
+            )
+            .unwrap();
+
+        let completed = store
+            .execute_artifact_gc_approval(
+                &artifacts,
+                &approval.approval_id,
+                1_800_000_050,
+                1_800_000_051,
+                "execute approved collection",
+            )
+            .unwrap();
+
+        assert_eq!(completed.state, ArtifactRetirementState::DeletionCompleted);
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+        let history = store.load_artifact_retirement_events(&digest).unwrap();
+        assert_eq!(
+            history.iter().map(|event| event.state).collect::<Vec<_>>(),
+            vec![
+                ArtifactRetirementState::CandidateRecorded,
+                ArtifactRetirementState::DeletionAuthorized,
+                ArtifactRetirementState::DeletionCompleted,
+            ]
+        );
+        assert_eq!(
+            store.load_artifact_gc_approval_events(&approval.approval_id).unwrap(),
+            vec![approval]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ledger_backed_gc_execution_rejects_revoked_and_expired_approvals() {
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-gc-ledger-rejections-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let revoked_digest = artifacts.put(b"revoked approval object").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &revoked_digest)
+            .unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let revoked = store
+            .approve_artifact_gc_candidate(
+                &artifacts, &plan, &revoked_digest, "operator", "test revocation",
+                1_800_000_000, None,
+            )
+            .unwrap();
+        store.revoke_artifact_gc_approval(
+            &revoked.approval_id, "operator", "revoke before execution", 1_800_000_001,
+        ).unwrap();
+        assert!(store.execute_artifact_gc_approval(
+            &artifacts, &revoked.approval_id, 1_800_000_002, 1_800_000_003, "must reject",
+        ).is_err());
+        assert!(artifacts.object_path(&revoked_digest).unwrap().exists());
+
+        let expired_digest = artifacts.put(b"expired approval object").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &expired_digest)
+            .unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let expired = store
+            .approve_artifact_gc_candidate(
+                &artifacts, &plan, &expired_digest, "operator", "test expiry",
+                1_800_000_010, Some(1_800_000_020),
+            )
+            .unwrap();
+        assert!(store.execute_artifact_gc_approval(
+            &artifacts, &expired.approval_id, 1_800_000_020, 1_800_000_021, "must reject",
+        ).is_err());
+        assert!(artifacts.object_path(&expired_digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn gc_approval_validation_rejects_changed_plan() {
         let root = std::env::temp_dir()
             .join(format!("aseqs-gc-approval-stale-{}", uuid::Uuid::now_v7()));
