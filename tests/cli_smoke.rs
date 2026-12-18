@@ -15,6 +15,26 @@ fn cli_initializes_revision_assesses_and_loads_report() {
     let directory = std::env::temp_dir().join(format!("aseqs-cli-{}", uuid::Uuid::now_v7()));
     fs::create_dir_all(&directory).expect("temporary project directory should be created");
 
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(&directory)
+            .output()
+            .expect("Git should be available in CI");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            arguments,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "ASEQS CLI Test"]);
+    git(&["config", "user.email", "aseqs-cli-test@example.invalid"]);
+    fs::write(directory.join("tracked.txt"), "initial\n").expect("tracked file should be written");
+    git(&["add", "tracked.txt"]);
+    git(&["commit", "-qm", "initial"]);
+
     let initialized = run_cli(&directory, &["init"]);
     assert!(
         initialized.status.success(),
@@ -38,8 +58,8 @@ fn cli_initializes_revision_assesses_and_loads_report() {
     );
     let revision: Value = serde_json::from_slice(&added_revision.stdout)
         .expect("revision add should emit revision JSON");
-    let revision_id = revision.as_str().expect("revision id should be a string");
-    assert_ne!(revision_id, initial_revision);
+    let opaque_revision_id = revision.as_str().expect("revision id should be a string");
+    assert_ne!(opaque_revision_id, initial_revision);
 
     let policy_id = format!("pol_{}", uuid::Uuid::now_v7());
     let gate_id = format!("gat_{}", uuid::Uuid::now_v7());
@@ -65,6 +85,35 @@ fn cli_initializes_revision_assesses_and_loads_report() {
     )
     .expect("policy file should be written");
     fs::write(&evidence_path, b"[]").expect("empty evidence list should be written");
+
+    let unbound_assessment = run_cli(
+        &directory,
+        &[
+            "assess",
+            "--revision",
+            opaque_revision_id,
+            "--policy",
+            policy_path.to_str().expect("policy path should be UTF-8"),
+            "--evidence",
+            evidence_path.to_str().expect("evidence path should be UTF-8"),
+        ],
+    );
+    assert!(
+        !unbound_assessment.status.success(),
+        "assessment must reject an opaque revision without captured source identity"
+    );
+
+    let captured = run_cli(&directory, &["revision", "capture"]);
+    assert!(
+        captured.status.success(),
+        "revision capture failed: {}",
+        String::from_utf8_lossy(&captured.stderr)
+    );
+    let captured_json: Value =
+        serde_json::from_slice(&captured.stdout).expect("capture should emit JSON");
+    let revision_id = captured_json["revision_id"]
+        .as_str()
+        .expect("captured revision ID should be emitted");
 
     let assessment = run_cli(
         &directory,
