@@ -2448,9 +2448,9 @@ impl SqliteStore {
                 assessment_id.to_owned(),
             ));
         }
-        if row.9 && row.8.is_none() {
+        if row.9 != row.8.is_some() {
             return Err(StoreError::InvalidInput(
-                "assessment requires a source binding but its binding record is missing",
+                "assessment source-binding requirement and binding record disagree",
             ));
         }
         if let Some(source_digest) = &row.8 {
