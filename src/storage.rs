@@ -15,7 +15,8 @@ use crate::{
         validate_prefixed_uuid,
     },
     evaluator::{
-        Assessment, EvaluationError, assessment_digest, assessment_input_digest, evaluate,
+        Assessment, EvaluationError, assessment_digest, assessment_input_digest,
+        assessment_input_digest_with_source, evaluate,
     },
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
@@ -2271,7 +2272,16 @@ impl SqliteStore {
         policy.validate()?;
         let assessment = evaluate(policy, project_id, revision_id, evidence)?;
         let policy_digest = canonical_digest(policy)?;
-        let input_digest = assessment_input_digest(policy, project_id, revision_id, evidence)?;
+        let input_digest = match &source_digest {
+            Some(digest) => assessment_input_digest_with_source(
+                policy,
+                project_id,
+                revision_id,
+                digest,
+                evidence,
+            )?,
+            None => assessment_input_digest(policy, project_id, revision_id, evidence)?,
+        };
         let output_digest = assessment_digest(&assessment)?;
         let policy_json = String::from_utf8(canonical_json(policy)?)
             .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
@@ -2437,12 +2447,25 @@ impl SqliteStore {
             evidence.push(decode_verified_evidence(&payload, &digest)?);
         }
         validate_evidence_set(&evidence)?;
-        let actual_input_digest = assessment_input_digest(
-            &policy,
-            &assessment.project_id,
-            &assessment.revision_id,
-            &evidence,
-        )?;
+        let actual_input_digest = match &row.8 {
+            Some(source_digest) => {
+                let source_digest = ContentDigest::parse(source_digest.clone())
+                    .map_err(|_| StoreError::InvalidInput("stored assessment source digest is invalid"))?;
+                assessment_input_digest_with_source(
+                    &policy,
+                    &assessment.project_id,
+                    &assessment.revision_id,
+                    &source_digest,
+                    &evidence,
+                )?
+            }
+            None => assessment_input_digest(
+                &policy,
+                &assessment.project_id,
+                &assessment.revision_id,
+                &evidence,
+            )?,
+        };
         if actual_input_digest.as_str() != row.2 {
             return Err(StoreError::InputDigestMismatch(assessment_id.to_owned()));
         }
