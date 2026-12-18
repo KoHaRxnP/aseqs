@@ -9,6 +9,9 @@ pub mod domain;
 pub mod evaluator;
 pub mod policy;
 pub mod storage;
+pub mod source;
+
+pub use source::{SourceCaptureError, SourceSnapshot, capture_source};
 
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
