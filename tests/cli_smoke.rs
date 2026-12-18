@@ -75,7 +75,9 @@ fn cli_initializes_revision_assesses_and_loads_report() {
             "--policy",
             policy_path.to_str().expect("policy path should be UTF-8"),
             "--evidence",
-            evidence_path.to_str().expect("evidence path should be UTF-8"),
+            evidence_path
+                .to_str()
+                .expect("evidence path should be UTF-8"),
         ],
     );
     assert!(
