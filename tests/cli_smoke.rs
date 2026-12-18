@@ -1,0 +1,112 @@
+use std::{fs, process::Command};
+
+use serde_json::{Value, json};
+
+fn run_cli(directory: &std::path::Path, arguments: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_aseqs"))
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .expect("ASEQS CLI process should start")
+}
+
+#[test]
+fn cli_initializes_revision_assesses_and_loads_report() {
+    let directory = std::env::temp_dir().join(format!("aseqs-cli-{}", uuid::Uuid::now_v7()));
+    fs::create_dir_all(&directory).expect("temporary project directory should be created");
+
+    let initialized = run_cli(&directory, &["init"]);
+    assert!(
+        initialized.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    let project: Value =
+        serde_json::from_slice(&initialized.stdout).expect("init should emit project JSON");
+    let project_id = project["project_id"]
+        .as_str()
+        .expect("project id should be emitted");
+    let initial_revision = project["initial_revision_id"]
+        .as_str()
+        .expect("initial revision should be emitted");
+
+    let added_revision = run_cli(&directory, &["revision", "add"]);
+    assert!(
+        added_revision.status.success(),
+        "revision add failed: {}",
+        String::from_utf8_lossy(&added_revision.stderr)
+    );
+    let revision: Value = serde_json::from_slice(&added_revision.stdout)
+        .expect("revision add should emit revision JSON");
+    let revision_id = revision.as_str().expect("revision id should be a string");
+    assert_ne!(revision_id, initial_revision);
+
+    let policy_id = format!("pol_{}", uuid::Uuid::now_v7());
+    let gate_id = format!("gat_{}", uuid::Uuid::now_v7());
+    let obligation_id = format!("req_{}", uuid::Uuid::now_v7());
+    let activity_id = format!("act_{}", uuid::Uuid::now_v7());
+    let policy_path = directory.join("policy.json");
+    let evidence_path = directory.join("evidence.json");
+    fs::write(
+        &policy_path,
+        serde_json::to_vec(&json!({
+            "id": policy_id,
+            "gates": [{
+                "id": gate_id,
+                "obligations": [{
+                    "id": obligation_id,
+                    "allowed_activity_ids": [activity_id],
+                    "minimum_independence": "self_check",
+                    "require_current_revision": true
+                }]
+            }]
+        }))
+        .expect("policy should serialize"),
+    )
+    .expect("policy file should be written");
+    fs::write(&evidence_path, b"[]").expect("empty evidence list should be written");
+
+    let assessment = run_cli(
+        &directory,
+        &[
+            "assess",
+            "--revision",
+            revision_id,
+            "--policy",
+            policy_path.to_str().expect("policy path should be UTF-8"),
+            "--evidence",
+            evidence_path.to_str().expect("evidence path should be UTF-8"),
+        ],
+    );
+    assert!(
+        assessment.status.success(),
+        "assess failed: {}",
+        String::from_utf8_lossy(&assessment.stderr)
+    );
+    let assessment_json: Value = serde_json::from_slice(&assessment.stdout)
+        .expect("assessment should emit JSON");
+    let assessment_id = assessment_json["id"]
+        .as_str()
+        .expect("assessment id should be emitted");
+    assert_eq!(assessment_json["assessment"]["project_id"], project_id);
+    assert_eq!(assessment_json["assessment"]["revision_id"], revision_id);
+
+    let loaded = run_cli(&directory, &["report", assessment_id]);
+    assert!(
+        loaded.status.success(),
+        "report failed: {}",
+        String::from_utf8_lossy(&loaded.stderr)
+    );
+    let loaded_json: Value =
+        serde_json::from_slice(&loaded.stdout).expect("report should emit JSON");
+    assert_eq!(loaded_json["id"], assessment_id);
+    assert_eq!(
+        loaded_json["output_digest"],
+        assessment_json["output_digest"]
+    );
+
+    let duplicate_init = run_cli(&directory, &["init"]);
+    assert!(!duplicate_init.status.success());
+
+    fs::remove_dir_all(directory).expect("temporary project directory should be removed");
+}
