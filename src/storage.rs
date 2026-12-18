@@ -2492,8 +2492,8 @@ mod tests {
             .revoke_artifact_gc_approval(
                 &approval.approval_id,
                 "operator@example.invalid",
-                "Maintenance window cancelled",
-                1_800_000_100,
+                "Maintenance window cancelled after the approval expired",
+                1_800_003_700,
             )
             .unwrap();
         assert_eq!(revoked.action, ArtifactGcApprovalAction::Revoked);
