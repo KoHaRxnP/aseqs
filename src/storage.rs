@@ -3081,7 +3081,9 @@ mod tests {
         ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
-        let digest = artifacts.put(b"journal collector non-regular entry").unwrap();
+        let digest = artifacts
+            .put(b"journal collector non-regular entry")
+            .unwrap();
         let lifecycle = artifacts.lock_shared().unwrap();
         let cutoff = artifacts
             .modified_unix_seconds_with_lock(&lifecycle, &digest)
