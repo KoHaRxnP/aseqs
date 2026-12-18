@@ -25,7 +25,7 @@ pub use storage::{
     ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactGcApprovalAction,
     ArtifactGcApprovalEvent, ArtifactGcBlockedEntry, ArtifactGcBlocker, ArtifactGcCandidate,
     ArtifactGcExecutionEntry, ArtifactGcExecutionReport, ArtifactGcExecutionStatus, ArtifactGcPlan,
-    ArtifactLink, ArtifactRetirementEvent,
-    ArtifactRetirementRecoveryFailure, ArtifactRetirementRecoveryReport, ArtifactRetirementState,
-    SqliteStore, StoreError, StoredAssessment,
+    ArtifactLink, ArtifactRetirementEvent, ArtifactRetirementRecoveryFailure,
+    ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
+    StoredAssessment,
 };
