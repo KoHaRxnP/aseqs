@@ -58,6 +58,33 @@ pub struct ArtifactInventory {
     pub staging_entries: Vec<String>,
 }
 
+/// Result of examining one staging entry during explicit recovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StagingRecoveryDisposition {
+    Removed,
+    RetainedRecent,
+    RetainedInvalidName,
+    RetainedNonRegular,
+    RetainedUnknownTimestamp,
+    Failed,
+}
+
+/// Per-entry outcome from conservative staging recovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagingRecoveryEntry {
+    pub name: String,
+    pub disposition: StagingRecoveryDisposition,
+    pub detail: Option<String>,
+}
+
+/// Report from an explicit staging cleanup under exclusive lifecycle access.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagingRecoveryReport {
+    pub cutoff_unix_seconds: u64,
+    pub entries: Vec<StagingRecoveryEntry>,
+}
+
 /// Immutable SHA-256-addressed filesystem storage.
 #[derive(Debug, Clone)]
 pub struct ArtifactStore {
@@ -292,6 +319,114 @@ impl ArtifactStore {
         Ok(ArtifactInventory {
             objects,
             staging_entries,
+        })
+    }
+
+    /// Remove only stale, canonical UUIDv7 staging files.
+    ///
+    /// The exclusive lifecycle lock ensures no active put operation can be
+    /// using a staging file while this scan runs. Unknown names, non-regular
+    /// entries, and entries without a trustworthy modification time are kept.
+    /// The cutoff is explicit; this method never reads the wall clock.
+    pub fn recover_staging_before(
+        &self,
+        cutoff_unix_seconds: u64,
+    ) -> Result<StagingRecoveryReport, ArtifactStoreError> {
+        let _lifecycle = self.lock_exclusive()?;
+        let staging_root = self.root.join(".staging");
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&staging_root)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    entries.push(StagingRecoveryEntry {
+                        name,
+                        disposition: StagingRecoveryDisposition::Failed,
+                        detail: Some(error.to_string()),
+                    });
+                    continue;
+                }
+            };
+            if !metadata.file_type().is_file() {
+                entries.push(StagingRecoveryEntry {
+                    name,
+                    disposition: StagingRecoveryDisposition::RetainedNonRegular,
+                    detail: None,
+                });
+                continue;
+            }
+
+            let Some(stem) = name.strip_suffix(".tmp") else {
+                entries.push(StagingRecoveryEntry {
+                    name,
+                    disposition: StagingRecoveryDisposition::RetainedInvalidName,
+                    detail: None,
+                });
+                continue;
+            };
+            let valid_uuid_v7 = uuid::Uuid::parse_str(stem)
+                .map(|id| id.get_version_num() == 7)
+                .unwrap_or(false);
+            if !valid_uuid_v7 {
+                entries.push(StagingRecoveryEntry {
+                    name,
+                    disposition: StagingRecoveryDisposition::RetainedInvalidName,
+                    detail: None,
+                });
+                continue;
+            }
+
+            let modified_unix_seconds = metadata
+                .modified()
+                .ok()
+                .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs());
+            let Some(modified_unix_seconds) = modified_unix_seconds else {
+                entries.push(StagingRecoveryEntry {
+                    name,
+                    disposition: StagingRecoveryDisposition::RetainedUnknownTimestamp,
+                    detail: None,
+                });
+                continue;
+            };
+            if modified_unix_seconds > cutoff_unix_seconds {
+                entries.push(StagingRecoveryEntry {
+                    name,
+                    disposition: StagingRecoveryDisposition::RetainedRecent,
+                    detail: None,
+                });
+                continue;
+            }
+
+            match fs::remove_file(&path) {
+                Ok(()) => match sync_parent_directory(&path) {
+                    Ok(()) => entries.push(StagingRecoveryEntry {
+                        name,
+                        disposition: StagingRecoveryDisposition::Removed,
+                        detail: None,
+                    }),
+                    Err(error) => entries.push(StagingRecoveryEntry {
+                        name,
+                        disposition: StagingRecoveryDisposition::Failed,
+                        detail: Some(format!(
+                            "entry was removed but staging directory sync failed: {error}"
+                        )),
+                    }),
+                },
+                Err(error) => entries.push(StagingRecoveryEntry {
+                    name,
+                    disposition: StagingRecoveryDisposition::Failed,
+                    detail: Some(error.to_string()),
+                }),
+            }
+        }
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(StagingRecoveryReport {
+            cutoff_unix_seconds,
+            entries,
         })
     }
 
