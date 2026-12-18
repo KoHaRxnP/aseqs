@@ -3134,6 +3134,74 @@ mod tests {
     }
 
     #[test]
+    fn ledger_backed_gc_does_not_unlink_when_authorization_commit_fails() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-gc-ledger-authorization-failure-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"authorization transaction failure").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "exercise authorization transaction failure",
+                1_800_000_000,
+                None,
+            )
+            .unwrap();
+
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_gc_authorization
+                 BEFORE INSERT ON artifact_retirement_events
+                 WHEN NEW.state = 'deletion_authorized'
+                 BEGIN SELECT RAISE(ABORT, 'injected authorization failure'); END;",
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .execute_artifact_gc_approval(
+                    &artifacts,
+                    &approval.approval_id,
+                    1_800_000_001,
+                    1_800_000_002,
+                    "execution must stop before unlink",
+                )
+                .is_err()
+        );
+        assert!(artifacts.object_path(&digest).unwrap().is_file());
+        assert!(
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .is_empty(),
+            "the failed authorization transaction must leave no retirement intent"
+        );
+        assert_eq!(
+            store
+                .load_artifact_gc_approval_events(&approval.approval_id)
+                .unwrap()
+                .len(),
+            1,
+            "the original approval remains intact"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn ledger_backed_gc_recovers_when_completion_transaction_fails() {
         let root = std::env::temp_dir().join(format!(
             "aseqs-gc-ledger-completion-failure-{}",
