@@ -112,13 +112,12 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
     )?;
     let top = String::from_utf8(top)
         .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
-    let root =
-        PathBuf::from(top.trim_end_matches(['\r', '\n']))
-            .canonicalize()
-            .map_err(|source| SourceCaptureError::Io {
-                path: requested_root.display().to_string(),
-                source,
-            })?;
+    let root = PathBuf::from(top.trim_end_matches(['\r', '\n']))
+        .canonicalize()
+        .map_err(|source| SourceCaptureError::Io {
+            path: requested_root.display().to_string(),
+            source,
+        })?;
     let git_root = root.to_string_lossy().into_owned();
 
     let head = git(&root, &["rev-parse", "--verify", "HEAD"], "resolve HEAD")?;
