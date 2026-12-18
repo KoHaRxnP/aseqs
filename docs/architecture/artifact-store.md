@@ -52,7 +52,13 @@ SQLite migration 4 adds the append-only `artifact_retirement_events` journal. A 
 
 `SqliteStore::collect_authorized_artifact` performs physical removal only after durable deletion authorization and a fresh exclusive-lock validation. It retains SQLite artifact metadata and evidence history. If the object is absent while authorization remains the latest event, it records completion, covering the unlink-before-SQLite-commit crash window. Repeated calls after completion return the same completion event. A failed unlink that leaves the object present is recorded as `deletion_failed`.
 
-On Unix, the parent directory is synced after unlink. Other targets currently rely on filesystem unlink durability semantics; power-loss durability is therefore platform-dependent. Startup scheduling, process-kill fault injection across every transition, and staging-file recovery remain open. This is a controlled collection API, not yet an automatic garbage collector. See ADR-0010.
+On Unix, the parent directory is synced after unlink. Other targets currently rely on filesystem unlink durability semantics; power-loss durability is therefore platform-dependent.
+
+`SqliteStore::recover_authorized_artifact_retirements` is the explicit startup reconciliation hook. It scans for digests whose latest event is `deletion_authorized`, reconciles each independently, and returns completed events plus per-digest failures. It does not run implicitly in `SqliteStore::open`, because opening SQLite alone does not identify the matching artifact-store root or the caller's timestamp/reason policy.
+
+`ArtifactStore::recover_staging_before(cutoff_unix_seconds)` takes exclusive lifecycle access and removes only regular files named with the canonical UUIDv7 `.tmp` convention emitted by `put`, and only when their filesystem modification time is at or before the explicit cutoff. Recent files, unknown names, non-regular entries, and entries without a trustworthy timestamp are retained and reported. It never follows symlinks or removes directories.
+
+A real child-process abort test now exercises the unlink-before-completion-event crash window and then invokes the startup recovery hook. Staging cleanup is implemented conservatively, but broad automatic GC orchestration and fault injection across every transition remain open. See ADR-0010.
 
 
 ### Physical collection API
@@ -60,3 +66,8 @@ On Unix, the parent directory is synced after unlink. Other targets currently re
 - `SqliteStore::collect_authorized_artifact(&artifact_store, digest, recorded_at_unix_seconds, reason)`
 
 This API requires the latest journal event to be `deletion_authorized`, rechecks object integrity, size, and reference count under exclusive lifecycle access, and records the terminal completion event. It is idempotent once completed. It never removes SQLite metadata or staging entries.
+
+- `SqliteStore::recover_authorized_artifact_retirements(&artifact_store, recorded_at_unix_seconds, reason)`
+- `ArtifactStore::recover_staging_before(cutoff_unix_seconds)`
+
+The recovery scan is explicit rather than an implicit side effect of opening the database. Staging cleanup only removes stale regular UUIDv7 temporary files created under the store's naming contract.
