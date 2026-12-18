@@ -44,6 +44,8 @@ pub enum SourceCaptureError {
     UnsupportedEntry(String),
     #[error("unsafe relative source path: {0}")]
     UnsafePath(String),
+    #[error("worktree changed while source capture was running")]
+    UnstableCapture,
     #[error("failed to read source entry {path}: {source}")]
     Io {
         path: String,
@@ -103,8 +105,8 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 /// from the workspace snapshot; staged/unstaged changes are reflected in file
 /// bytes and the dirty flag. Git submodules are rejected until recursive,
 /// pinned submodule capture is implemented.
-pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCaptureError> {
-    let requested_root = root.as_ref();
+fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError> {
+    let requested_root = root;
     let top = git(
         requested_root,
         &["rev-parse", "--show-toplevel"],
@@ -246,4 +248,19 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
         entry_count,
         workspace_digest,
     })
+}
+
+
+/// Capture a source snapshot twice and reject captures that observe different
+/// repository or worktree states. This detects many concurrent-write races,
+/// but is not an atomic filesystem snapshot: a writer that changes and restores
+/// content between observations can still evade detection.
+pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCaptureError> {
+    let root = root.as_ref();
+    let first = capture_source_once(root)?;
+    let second = capture_source_once(root)?;
+    if first != second {
+        return Err(SourceCaptureError::UnstableCapture);
+    }
+    Ok(second)
 }
