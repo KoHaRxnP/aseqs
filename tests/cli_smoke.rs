@@ -113,7 +113,6 @@ fn cli_initializes_revision_assesses_and_loads_report() {
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
 
-
 #[test]
 fn cli_captures_and_persists_git_worktree_revision() {
     let directory = std::env::temp_dir().join(format!("aseqs-cli-git-{}", uuid::Uuid::now_v7()));
@@ -135,8 +134,7 @@ fn cli_captures_and_persists_git_worktree_revision() {
     git(&["init", "-q"]);
     git(&["config", "user.name", "ASEQS CLI Test"]);
     git(&["config", "user.email", "aseqs-cli-test@example.invalid"]);
-    fs::write(directory.join("tracked.txt"), "initial\n")
-        .expect("tracked file should be written");
+    fs::write(directory.join("tracked.txt"), "initial\n").expect("tracked file should be written");
     git(&["add", "tracked.txt"]);
     git(&["commit", "-qm", "initial"]);
 
@@ -153,14 +151,15 @@ fn cli_captures_and_persists_git_worktree_revision() {
         "revision capture failed: {}",
         String::from_utf8_lossy(&captured.stderr)
     );
-    let record: Value =
-        serde_json::from_slice(&captured.stdout).expect("capture should emit JSON");
+    let record: Value = serde_json::from_slice(&captured.stdout).expect("capture should emit JSON");
     assert!(record["revision_id"].as_str().unwrap().starts_with("rev_"));
     assert!(record["source"]["head_commit"].as_str().is_some());
-    assert!(record["source"]["workspace_digest"]
-        .as_str()
-        .unwrap()
-        .starts_with("sha256:"));
+    assert!(
+        record["source"]["workspace_digest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
