@@ -2201,6 +2201,88 @@ mod tests {
     }
 
     #[test]
+    fn approved_gc_orchestrator_runs_candidate_authorization_and_collection() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-gc-orchestrator-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"approved GC orchestration").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+
+        let report = store
+            .execute_approved_artifact_gc(
+                &artifacts,
+                std::slice::from_ref(&digest),
+                cutoff,
+                1_800_000_000,
+                "Explicitly approved maintenance window",
+            )
+            .unwrap();
+        assert_eq!(report.approved_count, 1);
+        assert_eq!(report.fresh_candidate_count, 1);
+        assert!(report.blocked.is_empty());
+        assert_eq!(report.entries.len(), 1);
+        assert_eq!(
+            report.entries[0].status,
+            ArtifactGcExecutionStatus::Completed
+        );
+        assert_eq!(report.entries[0].events.len(), 3);
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            3
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn approved_gc_orchestrator_recomputes_plan_and_rejects_stale_candidate() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-gc-stale-plan-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        let digest = artifacts.put(b"candidate becomes referenced").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+
+        let stale_plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        assert_eq!(stale_plan.candidates.len(), 1);
+        assert_eq!(stale_plan.candidates[0].digest, digest);
+
+        store.append_evidence(&item).unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &digest, "verification-log")
+            .unwrap();
+        let report = store
+            .execute_approved_artifact_gc(
+                &artifacts,
+                std::slice::from_ref(&digest),
+                cutoff,
+                1_800_000_000,
+                "Approval was based on an earlier dry-run plan",
+            )
+            .unwrap();
+        assert_eq!(report.fresh_candidate_count, 0);
+        assert_eq!(report.entries[0].status, ArtifactGcExecutionStatus::NotEligible);
+        assert!(artifacts.object_path(&digest).unwrap().is_file());
+        assert!(store
+            .load_artifact_retirement_events(&digest)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn retirement_collection_crash_worker() {
         let Ok(root) = std::env::var("ASEQS_RETIREMENT_CRASH_ROOT") else {
             return;
