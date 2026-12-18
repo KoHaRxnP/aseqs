@@ -1205,16 +1205,22 @@ impl SqliteStore {
                 "revocation timestamp precedes approval timestamp",
             ));
         }
-        let retirement_started: bool = tx.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM artifact_retirement_events WHERE digest = ?1
-             )",
-            params![original.digest.as_str()],
-            |row| row.get(0),
-        )?;
-        if retirement_started {
+        let latest_retirement_state: Option<String> = tx
+            .query_row(
+                "SELECT state FROM artifact_retirement_events
+                 WHERE digest = ?1 ORDER BY inserted_sequence DESC LIMIT 1",
+                params![original.digest.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if latest_retirement_state.as_deref().is_some_and(|state| {
+            matches!(
+                state,
+                "candidate_recorded" | "deletion_authorized" | "deletion_completed"
+            )
+        }) {
             return Err(StoreError::InvalidInput(
-                "approval cannot be revoked after artifact retirement has started",
+                "approval cannot be revoked while artifact retirement is active or completed",
             ));
         }
         let event = ArtifactGcApprovalEvent {
