@@ -226,6 +226,21 @@ CREATE TABLE assessment_revision_sources (
     FOREIGN KEY(assessment_id) REFERENCES assessments(id),
     FOREIGN KEY(project_id, revision_id) REFERENCES revision_sources(project_id, revision_id)
 );
+CREATE TRIGGER assessment_revision_sources_validate_insert
+BEFORE INSERT ON assessment_revision_sources
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1
+        FROM assessments a
+        JOIN revision_sources rs
+          ON rs.project_id = NEW.project_id
+         AND rs.revision_id = NEW.revision_id
+        WHERE a.id = NEW.assessment_id
+          AND a.project_id = NEW.project_id
+          AND a.revision_id = NEW.revision_id
+          AND rs.payload_digest = NEW.source_digest
+    ) THEN RAISE(ABORT, 'assessment source binding mismatch') END;
+END;
 CREATE TRIGGER assessment_revision_sources_no_update
 BEFORE UPDATE ON assessment_revision_sources
 BEGIN SELECT RAISE(ABORT, 'append-only assessment source bindings'); END;
