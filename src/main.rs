@@ -200,7 +200,7 @@ fn report(assessment_id: &str) -> Result<(), Box<dyn Error>> {
 }
 
 fn load_project_config() -> Result<ProjectConfig, Box<dyn Error>> {
-    let config: ProjectConfig = read_json(&Path::new(STATE_DIR).join(PROJECT_FILE))?;
+    let config: ProjectConfig = read_json(Path::new(STATE_DIR).join(PROJECT_FILE))?;
     if config.schema_version != 1 {
         return Err(format!(
             "unsupported project config schema version {}",
