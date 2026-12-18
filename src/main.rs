@@ -151,7 +151,8 @@ fn capture_revision() -> Result<(), Box<dyn Error>> {
     let config = load_project_config()?;
     let working_directory = env::current_dir()?.canonicalize()?;
     let source = capture_source(&working_directory)?;
-    if source.git_root != working_directory.to_string_lossy() {
+    let working_directory_text = working_directory.to_string_lossy().into_owned();
+    if source.git_root != working_directory_text {
         return Err(format!(
             "run 'aseqs revision capture' from the Git repository root (detected {})",
             source.git_root
