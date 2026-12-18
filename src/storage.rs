@@ -1758,17 +1758,15 @@ impl SqliteStore {
             ));
         }
 
-        if let Some(current_size) = artifacts.size_if_present_with_lock(&lifecycle, digest)? {
-            if current_size != observed_size_bytes {
-                return Err(StoreError::InvalidInput(
-                    "artifact size changed after deletion authorization",
-                ));
-            }
-            if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
-                if artifacts
-                    .size_if_present_with_lock(&lifecycle, digest)?
-                    .is_some()
-                {
+        if artifacts.entry_exists_with_lock(&lifecycle, digest)? {
+            let current_size = match artifacts.size_if_present_with_lock(&lifecycle, digest) {
+                Ok(Some(size)) => Some(size),
+                Ok(None) => None,
+                Err(validation_error) => {
+                    // A namespace entry can remain after authorization while no
+                    // longer being a valid regular CAS object. Preserve that
+                    // failed state instead of losing it to an early validation
+                    // return (for example, when an object path is a directory).
                     let failed = ArtifactRetirementEvent {
                         event_id: format!("ret_{}", uuid::Uuid::now_v7()),
                         digest: digest.clone(),
@@ -1776,12 +1774,35 @@ impl SqliteStore {
                         recorded_at_unix_seconds,
                         cutoff_unix_seconds,
                         observed_size_bytes,
-                        reason: format!("{}: {}", reason, removal_error),
+                        reason: format!("{}: {}", reason, validation_error),
                     };
                     append_retirement_event_tx(&tx, &failed)?;
                     tx.commit()?;
+                    return Err(validation_error.into());
                 }
-                return Err(removal_error.into());
+            };
+            if let Some(current_size) = current_size {
+                if current_size != observed_size_bytes {
+                    return Err(StoreError::InvalidInput(
+                        "artifact size changed after deletion authorization",
+                    ));
+                }
+                if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
+                    if artifacts.entry_exists_with_lock(&lifecycle, digest)? {
+                        let failed = ArtifactRetirementEvent {
+                            event_id: format!("ret_{}", uuid::Uuid::now_v7()),
+                            digest: digest.clone(),
+                            state: ArtifactRetirementState::DeletionFailed,
+                            recorded_at_unix_seconds,
+                            cutoff_unix_seconds,
+                            observed_size_bytes,
+                            reason: format!("{}: {}", reason, removal_error),
+                        };
+                        append_retirement_event_tx(&tx, &failed)?;
+                        tx.commit()?;
+                    }
+                    return Err(removal_error.into());
+                }
             }
         }
 
@@ -3049,6 +3070,59 @@ mod tests {
                 .unwrap(),
             vec![approval]
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn journal_collector_records_failure_for_non_regular_cas_entry() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-journal-non-regular-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"journal collector non-regular entry").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                cutoff,
+                1_800_000_000,
+                "test candidate",
+            )
+            .unwrap();
+        store
+            .authorize_artifact_retirement(
+                &artifacts,
+                &digest,
+                cutoff,
+                1_800_000_001,
+                "test authorization",
+            )
+            .unwrap();
+        let object = artifacts.object_path(&digest).unwrap();
+        std::fs::remove_file(&object).unwrap();
+        std::fs::create_dir(&object).unwrap();
+
+        let result = store.collect_authorized_artifact(
+            &artifacts,
+            &digest,
+            1_800_000_002,
+            "test collection",
+        );
+        assert!(matches!(result, Err(StoreError::Artifact(_))));
+        assert!(object.is_dir());
+        let history = store.load_artifact_retirement_events(&digest).unwrap();
+        assert_eq!(
+            history.last().unwrap().state,
+            ArtifactRetirementState::DeletionFailed
+        );
+        assert!(history.last().unwrap().reason.contains("test collection"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
