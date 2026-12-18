@@ -7,7 +7,6 @@
 
 use std::{
     collections::BTreeSet,
-    error::Error,
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
@@ -190,7 +189,7 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
             {
                 use std::os::unix::fs::PermissionsExt;
                 let executable = metadata.permissions().mode() & 0o111 != 0;
-                append_field(&mut hash, 5, if executable { b"executable" } else { b"regular" });
+                append_field(&mut hash, 5, if executable { &b"executable"[..] } else { &b"regular"[..] });
             }
             #[cfg(not(unix))]
             append_field(&mut hash, 5, b"regular");
