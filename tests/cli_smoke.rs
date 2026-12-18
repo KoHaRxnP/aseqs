@@ -141,6 +141,10 @@ fn cli_initializes_revision_assesses_and_loads_report() {
         .expect("assessment id should be emitted");
     assert_eq!(assessment_json["assessment"]["project_id"], project_id);
     assert_eq!(assessment_json["assessment"]["revision_id"], revision_id);
+    assert_eq!(
+        assessment_json["source_digest"],
+        captured_json["payload_digest"]
+    );
 
     let loaded = run_cli(&directory, &["report", assessment_id]);
     assert!(
@@ -155,6 +159,7 @@ fn cli_initializes_revision_assesses_and_loads_report() {
         loaded_json["output_digest"],
         assessment_json["output_digest"]
     );
+    assert_eq!(loaded_json["source_digest"], assessment_json["source_digest"]);
 
     let duplicate_init = run_cli(&directory, &["init"]);
     assert!(!duplicate_init.status.success());
