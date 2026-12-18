@@ -2363,7 +2363,7 @@ impl SqliteStore {
             params![
                 assessment_id, project_id.as_str(), revision_id.as_str(), policy.id,
                 policy_digest.as_str(), input_digest.as_str(), output_digest.as_str(), assessment_json,
-                i64::from(source_digest.is_some()),
+                if source_digest.is_some() { 1_i64 } else { 0_i64 },
             ],
         )?;
         for item in evidence {
