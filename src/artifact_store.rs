@@ -486,6 +486,22 @@ impl ArtifactStore {
         Ok(Some(metadata.len()))
     }
 
+    /// Check whether a CAS namespace entry exists without requiring it to be a
+    /// valid regular file. This is used to distinguish a failed unlink (entry
+    /// remains) from an unlink that succeeded but whose directory sync failed.
+    pub(crate) fn entry_exists_with_lock(
+        &self,
+        _lifecycle: &ArtifactLifecycleGuard,
+        digest: &ContentDigest,
+    ) -> Result<bool, ArtifactStoreError> {
+        let path = self.object_path(digest)?;
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Remove a verified CAS object while the caller holds exclusive lifecycle access.
     ///
     /// Returns false when the object is already absent. On Unix, the parent
