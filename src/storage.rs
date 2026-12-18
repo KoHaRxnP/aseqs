@@ -2040,7 +2040,7 @@ fn load_gc_approval_events_tx(
         ))
     })?;
     let rows = rows.collect::<Result<Vec<_>, _>>()?;
-    let mut events = Vec::new();
+    let mut events: Vec<ArtifactGcApprovalEvent> = Vec::new();
     for (
         event_id,
         stored_approval_id,
