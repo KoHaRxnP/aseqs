@@ -2581,6 +2581,63 @@ mod tests {
     }
 
     #[test]
+    fn gc_approval_validation_rejects_expiry_and_revocation() {
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-gc-approval-validation-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"approval validation").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts.modified_unix_seconds_with_lock(&lifecycle, &digest).unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store.approve_artifact_gc_candidate(
+            &artifacts, &plan, &digest, "operator", "approved maintenance",
+            1_800_000_000, Some(1_800_000_100),
+        ).unwrap();
+
+        assert_eq!(
+            store.validate_artifact_gc_approval(&artifacts, &approval.approval_id, 1_800_000_050)
+                .unwrap(),
+            approval
+        );
+        assert!(store.validate_artifact_gc_approval(
+            &artifacts, &approval.approval_id, 1_800_000_100
+        ).is_err());
+        store.revoke_artifact_gc_approval(
+            &approval.approval_id, "operator", "maintenance cancelled", 1_800_000_060
+        ).unwrap();
+        assert!(store.validate_artifact_gc_approval(
+            &artifacts, &approval.approval_id, 1_800_000_070
+        ).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn gc_approval_validation_rejects_changed_plan() {
+        let root = std::env::temp_dir()
+            .join(format!("aseqs-gc-approval-stale-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"approval snapshot").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts.modified_unix_seconds_with_lock(&lifecycle, &digest).unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store.approve_artifact_gc_candidate(
+            &artifacts, &plan, &digest, "operator", "approved snapshot",
+            1_800_000_000, None,
+        ).unwrap();
+        artifacts.put(b"changes the plan inventory").unwrap();
+
+        assert!(store.validate_artifact_gc_approval(
+            &artifacts, &approval.approval_id, 1_800_000_001
+        ).is_err());
+        assert!(artifacts.object_path(&digest).unwrap().is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn gc_approval_rejects_stale_plan_and_invalid_expiry() {
         let root =
             std::env::temp_dir().join(format!("aseqs-gc-stale-approval-{}", uuid::Uuid::now_v7()));
