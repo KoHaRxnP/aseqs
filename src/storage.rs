@@ -249,6 +249,14 @@ BEFORE DELETE ON assessment_revision_sources
 BEGIN SELECT RAISE(ABORT, 'append-only assessment source bindings'); END;
 "#,
     ),
+    (
+        8,
+        r#"
+ALTER TABLE assessments
+ADD COLUMN source_binding_required INTEGER NOT NULL DEFAULT 0
+CHECK(source_binding_required IN (0, 1));
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -2350,11 +2358,12 @@ impl SqliteStore {
         }
         tx.execute(
             "INSERT INTO assessments
-             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, source_binding_required)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 assessment_id, project_id.as_str(), revision_id.as_str(), policy.id,
                 policy_digest.as_str(), input_digest.as_str(), output_digest.as_str(), assessment_json,
+                i64::from(source_digest.is_some()),
             ],
         )?;
         for item in evidence {
@@ -2405,7 +2414,7 @@ impl SqliteStore {
             .query_row(
                 "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
                     a.payload_json, p.payload_json, a.project_id, a.revision_id,
-                    ars.source_digest
+                    ars.source_digest, a.source_binding_required
              FROM assessments a
              JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
              LEFT JOIN assessment_revision_sources ars ON ars.assessment_id = a.id
@@ -2422,6 +2431,7 @@ impl SqliteStore {
                         row.get::<_, String>(6)?,
                         row.get::<_, String>(7)?,
                         row.get::<_, Option<String>>(8)?,
+                        row.get::<_, bool>(9)?,
                     ))
                 },
             )
@@ -2436,6 +2446,11 @@ impl SqliteStore {
         if assessment.project_id.as_str() != row.6 || assessment.revision_id.as_str() != row.7 {
             return Err(StoreError::AssessmentIdentityMismatch(
                 assessment_id.to_owned(),
+            ));
+        }
+        if row.9 && row.8.is_none() {
+            return Err(StoreError::InvalidInput(
+                "assessment requires a source binding but its binding record is missing",
             ));
         }
         if let Some(source_digest) = &row.8 {
