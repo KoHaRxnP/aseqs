@@ -19,7 +19,7 @@ For each source-bound assessment:
 - enforce that the binding's project/revision match the assessment and that its digest matches the corresponding revision_sources row;
 - revalidate the source payload digest and assessment-source association when loading a report.
 
-Migration 7 introduces the append-only relation and insert-validation trigger.
+Migration 7 introduces the append-only relation and insert-validation trigger. Migration 8 adds a required-binding marker to each assessment row, so a missing source-link record cannot be mistaken for a legacy unbound assessment during report loading.
 
 The lower-level legacy assess_and_store API and previously persisted unbound assessments remain available for compatibility and are verified using the v1 input digest. New CLI assessments use assess_and_store_bound; no new unbound assessments are created through the CLI.
 
