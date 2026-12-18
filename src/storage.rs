@@ -3028,6 +3028,89 @@ mod tests {
     }
 
     #[test]
+    fn ledger_backed_gc_recovers_when_completion_transaction_fails() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-gc-ledger-completion-failure-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"completion transaction failure").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "exercise completion transaction failure",
+                1_800_000_000,
+                None,
+            )
+            .unwrap();
+
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_gc_completion
+                 BEFORE INSERT ON artifact_retirement_events
+                 WHEN NEW.state = 'deletion_completed'
+                 BEGIN SELECT RAISE(ABORT, 'injected completion failure'); END;",
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .execute_artifact_gc_approval(
+                    &artifacts,
+                    &approval.approval_id,
+                    1_800_000_001,
+                    1_800_000_002,
+                    "execute with injected completion failure",
+                )
+                .is_err()
+        );
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+        assert_eq!(
+            store
+                .load_artifact_retirement_events(&digest)
+                .unwrap()
+                .iter()
+                .map(|event| event.state)
+                .collect::<Vec<_>>(),
+            vec![
+                ArtifactRetirementState::CandidateRecorded,
+                ArtifactRetirementState::DeletionAuthorized,
+            ]
+        );
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_gc_completion;")
+            .unwrap();
+        let recovery = store
+            .recover_authorized_artifact_retirements(
+                &artifacts,
+                1_800_000_003,
+                "recover after completion transaction failure",
+            )
+            .unwrap();
+        assert_eq!(recovery.attempted, 1);
+        assert_eq!(recovery.failures.len(), 0);
+        assert_eq!(recovery.completed.len(), 1);
+        assert_eq!(
+            recovery.completed[0].state,
+            ArtifactRetirementState::DeletionCompleted
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn ledger_backed_gc_execution_rejects_revoked_and_expired_approvals() {
         let root = std::env::temp_dir().join(format!(
             "aseqs-gc-ledger-rejections-{}",
