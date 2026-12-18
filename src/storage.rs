@@ -289,6 +289,38 @@ pub struct ArtifactGcPlan {
     pub staging_entries: Vec<String>,
 }
 
+/// Outcome for one explicitly approved digest in a GC execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactGcExecutionStatus {
+    Completed,
+    NotEligible,
+    CandidateRecordingFailed,
+    AuthorizationFailed,
+    CollectionFailed,
+    TerminalHistoryConflict,
+}
+
+/// Auditable result for one digest requested by the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactGcExecutionEntry {
+    pub digest: ContentDigest,
+    pub status: ArtifactGcExecutionStatus,
+    pub events: Vec<ArtifactRetirementEvent>,
+    pub detail: Option<String>,
+}
+
+/// Result of executing a caller-approved set against a freshly recomputed GC plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactGcExecutionReport {
+    pub cutoff_unix_seconds: u64,
+    pub approved_count: usize,
+    pub fresh_candidate_count: usize,
+    pub blocked: Vec<ArtifactGcBlockedEntry>,
+    pub staging_entries: Vec<String>,
+    pub entries: Vec<ArtifactGcExecutionEntry>,
+}
+
 /// Durable states in the append-only artifact retirement journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -691,6 +723,145 @@ impl SqliteStore {
             blocked,
             staging_entries: inventory.staging_entries,
         })
+    }
+
+    /// Execute an explicitly approved digest set against a fresh GC plan.
+    ///
+    /// The caller must provide the digests that have received its required
+    /// human or policy approval. This method never treats a dry-run plan as
+    /// authorization: it recomputes eligibility, then each journal transition
+    /// independently reacquires exclusive lifecycle access and rechecks the
+    /// relevant invariants. Existing candidate/authorized states are resumed;
+    /// failed attempts start a new candidate cycle; completed history is
+    /// terminal and unexpected object reappearance is not silently collected.
+    pub fn execute_approved_artifact_gc(
+        &mut self,
+        artifacts: &ArtifactStore,
+        approved_digests: &[ContentDigest],
+        cutoff_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+    ) -> Result<ArtifactGcExecutionReport, StoreError> {
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput(
+                "garbage collection reason must not be empty",
+            ));
+        }
+        let mut requested = std::collections::BTreeSet::new();
+        for digest in approved_digests {
+            if !requested.insert(digest.as_str().to_owned()) {
+                return Err(StoreError::InvalidInput(
+                    "approved garbage collection digests must be unique",
+                ));
+            }
+        }
+
+        let plan = self.plan_artifact_gc(artifacts, cutoff_unix_seconds)?;
+        let eligible: std::collections::BTreeSet<String> = plan
+            .candidates
+            .iter()
+            .map(|candidate| candidate.digest.as_str().to_owned())
+            .collect();
+        let mut report = ArtifactGcExecutionReport {
+            cutoff_unix_seconds,
+            approved_count: approved_digests.len(),
+            fresh_candidate_count: plan.candidates.len(),
+            blocked: plan.blocked,
+            staging_entries: plan.staging_entries,
+            entries: Vec::new(),
+        };
+
+        for digest in approved_digests {
+            let key = digest.as_str().to_owned();
+            let mut entry = ArtifactGcExecutionEntry {
+                digest: digest.clone(),
+                status: ArtifactGcExecutionStatus::NotEligible,
+                events: Vec::new(),
+                detail: None,
+            };
+            if !eligible.contains(&key) {
+                entry.detail = Some(
+                    "digest is not a candidate in the freshly recomputed GC plan".to_owned(),
+                );
+                report.entries.push(entry);
+                continue;
+            }
+
+            let history = self.load_artifact_retirement_events(digest)?;
+            let mut latest = history.last().map(|event| event.state);
+            if latest == Some(ArtifactRetirementState::DeletionCompleted) {
+                entry.status = ArtifactGcExecutionStatus::TerminalHistoryConflict;
+                entry.detail = Some(
+                    "completed retirement history is terminal; unexpected object reappearance requires manual reconciliation"
+                        .to_owned(),
+                );
+                report.entries.push(entry);
+                continue;
+            }
+
+            if latest != Some(ArtifactRetirementState::CandidateRecorded)
+                && latest != Some(ArtifactRetirementState::DeletionAuthorized)
+            {
+                match self.record_artifact_retirement_candidate(
+                    artifacts,
+                    digest,
+                    cutoff_unix_seconds,
+                    recorded_at_unix_seconds,
+                    reason,
+                ) {
+                    Ok(event) => {
+                        latest = Some(event.state);
+                        entry.events.push(event);
+                    }
+                    Err(error) => {
+                        entry.status = ArtifactGcExecutionStatus::CandidateRecordingFailed;
+                        entry.detail = Some(error.to_string());
+                        report.entries.push(entry);
+                        continue;
+                    }
+                }
+            }
+
+            if latest != Some(ArtifactRetirementState::DeletionAuthorized) {
+                match self.authorize_artifact_retirement(
+                    artifacts,
+                    digest,
+                    cutoff_unix_seconds,
+                    recorded_at_unix_seconds,
+                    reason,
+                ) {
+                    Ok(event) => entry.events.push(event),
+                    Err(error) => {
+                        entry.status = ArtifactGcExecutionStatus::AuthorizationFailed;
+                        entry.detail = Some(error.to_string());
+                        report.entries.push(entry);
+                        continue;
+                    }
+                }
+            }
+
+            match self.collect_authorized_artifact(
+                artifacts,
+                digest,
+                recorded_at_unix_seconds,
+                reason,
+            ) {
+                Ok(event) => {
+                    entry.status = ArtifactGcExecutionStatus::Completed;
+                    if entry.events.last().map(|event| event.event_id.as_str())
+                        != Some(event.event_id.as_str())
+                    {
+                        entry.events.push(event);
+                    }
+                }
+                Err(error) => {
+                    entry.status = ArtifactGcExecutionStatus::CollectionFailed;
+                    entry.detail = Some(error.to_string());
+                }
+            }
+            report.entries.push(entry);
+        }
+        Ok(report)
     }
 
     /// Record a verified, aged, unreferenced object as a retirement candidate.
