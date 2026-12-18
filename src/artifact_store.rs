@@ -649,17 +649,15 @@ mod tests {
         let old_file = OpenOptions::new().write(true).open(&old_path).unwrap();
         old_file
             .set_times(
-                std::fs::FileTimes::new().set_modified(
-                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(100),
-                ),
+                std::fs::FileTimes::new()
+                    .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(100)),
             )
             .unwrap();
         let recent_file = OpenOptions::new().write(true).open(&recent_path).unwrap();
         recent_file
             .set_times(
-                std::fs::FileTimes::new().set_modified(
-                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(200),
-                ),
+                std::fs::FileTimes::new()
+                    .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(200)),
             )
             .unwrap();
 
@@ -673,10 +671,7 @@ mod tests {
                 .disposition
                 .clone()
         };
-        assert_eq!(
-            disposition(&old_name),
-            StagingRecoveryDisposition::Removed
-        );
+        assert_eq!(disposition(&old_name), StagingRecoveryDisposition::Removed);
         assert_eq!(
             disposition(&recent_name),
             StagingRecoveryDisposition::RetainedRecent
