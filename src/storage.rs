@@ -1025,8 +1025,7 @@ impl SqliteStore {
             return Err(StoreError::InvalidInput("approval does not exist"));
         };
         if original.action != ArtifactGcApprovalAction::Approved
-            || history.last().map(|event| event.action)
-                != Some(ArtifactGcApprovalAction::Approved)
+            || history.last().map(|event| event.action) != Some(ArtifactGcApprovalAction::Approved)
         {
             return Err(StoreError::InvalidInput(
                 "approval is already revoked or has invalid history",
@@ -1949,7 +1948,15 @@ fn append_gc_approval_event_tx(
                      FROM artifact_gc_approval_events
                      WHERE approval_id = ?1 AND action = 'approved'",
                     params![event.approval_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
                 )
                 .optional()?;
             let Some((digest, plan_digest, candidate_digest, cutoff, approved_at)) = original
@@ -2433,8 +2440,7 @@ mod tests {
 
     #[test]
     fn gc_approval_is_snapshot_bound_append_only_and_revocable() {
-        let root =
-            std::env::temp_dir().join(format!("aseqs-gc-approval-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("aseqs-gc-approval-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"approval ledger candidate").unwrap();
