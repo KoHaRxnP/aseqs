@@ -514,6 +514,21 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Check whether a logical revision is registered for the given project.
+    pub fn has_revision(
+        &self,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+    ) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM revisions WHERE project_id = ?1 AND id = ?2
+             )",
+            params![project_id.as_str(), revision_id.as_str()],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Register a verified immutable artifact and link it to persisted evidence.
     ///
     /// The object must already exist in the filesystem store. If the SQLite
