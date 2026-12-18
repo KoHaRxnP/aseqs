@@ -1056,12 +1056,13 @@ impl SqliteStore {
         Ok(event)
     }
 
-    /// Execute one durable GC approval while holding the CAS lifecycle lock and a
-    /// SQLite IMMEDIATE transaction through the physical unlink boundary.
+    /// Execute one durable GC approval while holding the CAS lifecycle lock.
     ///
-    /// The explicit timestamp keeps expiry evaluation deterministic. Approval
-    /// revocation serializes on SQLite's write transaction and cannot commit
-    /// between the final approval check and unlink.
+    /// The deletion-authorization event is committed before unlink, so recovery
+    /// intent survives process termination and completion-transaction failure.
+    /// That durable event is the execution linearization point: a revocation
+    /// committed afterward does not cancel an already-authorized retirement.
+    /// The explicit timestamp keeps expiry evaluation deterministic.
     pub fn execute_artifact_gc_approval(
         &mut self,
         artifacts: &ArtifactStore,
@@ -1336,9 +1337,24 @@ impl SqliteStore {
             ));
         }
 
+        // The durable DeletionAuthorized event is the linearization point for
+        // destructive execution. Commit it before unlink so a process crash or
+        // a later SQLite commit failure can never erase the recovery intent.
+        // A revocation committed after this point does not cancel this already
+        // authorized in-flight retirement.
+        tx.commit()?;
+
+        // Keep the exclusive CAS lifecycle lock for the entire operation. A
+        // separate transaction records the outcome; the authorization above
+        // remains durable if this transaction cannot commit.
+        let completion_tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
         if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
             // remove_with_lock may report a directory-sync failure after unlink.
-            // In that case commit the durable authorization for startup recovery.
+            // If the object remains, record failure. If it is absent, leave the
+            // durable authorization as the recovery marker.
             if artifacts
                 .size_if_present_with_lock(&lifecycle, digest)?
                 .is_some()
@@ -1352,9 +1368,11 @@ impl SqliteStore {
                     observed_size_bytes: size_bytes,
                     reason: format!("{}: {}", reason.trim(), removal_error),
                 };
-                append_retirement_event_tx(&tx, &failed)?;
+                append_retirement_event_tx(&completion_tx, &failed)?;
+                completion_tx.commit()?;
+            } else {
+                completion_tx.commit()?;
             }
-            tx.commit()?;
             return Err(removal_error.into());
         }
 
@@ -1367,8 +1385,8 @@ impl SqliteStore {
             observed_size_bytes: size_bytes,
             reason: reason.trim().to_owned(),
         };
-        append_retirement_event_tx(&tx, &completed)?;
-        tx.commit()?;
+        append_retirement_event_tx(&completion_tx, &completed)?;
+        completion_tx.commit()?;
         Ok(completed)
     }
 
