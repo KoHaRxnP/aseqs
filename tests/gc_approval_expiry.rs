@@ -8,13 +8,7 @@ fn ledger_gc_execution_rejects_approval_at_exact_expiry_boundary() {
     let mut store = SqliteStore::open_in_memory().unwrap();
 
     let digest = artifacts.put(b"expiry boundary candidate").unwrap();
-    let lifecycle = artifacts.lock_shared().unwrap();
-    let cutoff = artifacts
-        .modified_unix_seconds_with_lock(&lifecycle, &digest)
-        .unwrap();
-    drop(lifecycle);
-
-    let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+    let plan = store.plan_artifact_gc(&artifacts, 2_000_000_000).unwrap();
     let approval = store
         .approve_artifact_gc_candidate(
             &artifacts,
