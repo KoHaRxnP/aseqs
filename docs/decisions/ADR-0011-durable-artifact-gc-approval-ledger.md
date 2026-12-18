@@ -31,7 +31,7 @@ A revocation is a new event with the same approval identifier and immutable snap
 
 `revoke_artifact_gc_approval` appends a revocation event. `load_artifact_gc_approval_events` validates the complete ordered history, including identifiers, action ordering, immutable fields, timestamps, and expiry semantics.
 
-The approval ledger is a persistence and audit primitive only. The current physical GC execution API does not yet consume these approval records. A subsequent implementation must integrate the ledger into GC execution, reject unknown/revoked/expired/stale approvals, and recheck the active approval at the unlink boundary before claiming ledger-backed authorization.
+`SqliteStore::execute_artifact_gc_approval` consumes one approval ID and performs the destructive operation under one CAS exclusive lifecycle lock and one SQLite IMMEDIATE transaction. It rejects unknown, revoked, expired, stale-plan, and stale-candidate approvals. It recomputes the plan while holding both locks, verifies zero evidence references and the retirement journal transition, records candidate/deletion intent, then reloads the approval history immediately before unlink. The SQLite write transaction serializes concurrent revocation commits through the unlink boundary.
 
 ## Consequences
 
@@ -47,11 +47,11 @@ The approval ledger is a persistence and audit primitive only. The current physi
 
 - Actor labels are supplied by the caller and are not authenticated.
 - The ledger is not a digital signature or non-repudiation system.
-- The ledger is not yet wired into physical GC execution.
+- Actor labels remain caller-supplied and unauthenticated; the ledger is not a digital signature or non-repudiation system.
 - Role-based authorization, external identity integration, and operator-facing approval UI remain future work.
 - The full plan digest intentionally makes approval conservative: unrelated inventory changes can invalidate an approval and require a fresh review.
 - SQLite triggers protect against ordinary application writes, not privileged direct modification of the database file.
 
 ## Validation
 
-Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, and approval-history loading.
+Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals.
