@@ -2456,8 +2456,9 @@ impl SqliteStore {
         validate_evidence_set(&evidence)?;
         let actual_input_digest = match &row.8 {
             Some(source_digest) => {
-                let source_digest = ContentDigest::parse(source_digest.clone())
-                    .map_err(|_| StoreError::InvalidInput("stored assessment source digest is invalid"))?;
+                let source_digest = ContentDigest::parse(source_digest.clone()).map_err(|_| {
+                    StoreError::InvalidInput("stored assessment source digest is invalid")
+                })?;
                 assessment_input_digest_with_source(
                     &policy,
                     &assessment.project_id,
