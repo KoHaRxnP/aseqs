@@ -25,10 +25,8 @@ fn initialized_repository() -> std::path::PathBuf {
         &directory,
         &["config", "user.email", "aseqs-test@example.invalid"],
     );
-    fs::write(directory.join(".gitignore"), "ignored.txt\n")
-        .expect("gitignore should be written");
-    fs::write(directory.join("tracked.txt"), "initial\n")
-        .expect("tracked file should be written");
+    fs::write(directory.join(".gitignore"), "ignored.txt\n").expect("gitignore should be written");
+    fs::write(directory.join("tracked.txt"), "initial\n").expect("tracked file should be written");
     git(&directory, &["add", ".gitignore", "tracked.txt"]);
     git(&directory, &["commit", "-qm", "initial"]);
     directory
