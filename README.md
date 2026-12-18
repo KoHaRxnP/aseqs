@@ -8,7 +8,7 @@ ASEQS is a quality and governance foundation for autonomous software engineering
 
 ## Project status
 
-ASEQS is under active development. The deterministic assurance core, append-only SQLite persistence, and immutable content-addressed artifact storage are implemented. The current executable is still a bootstrap entry point: end-user project initialization, evidence import, assessment, reporting, and adapter workflows are not yet available as complete CLI commands.
+ASEQS is under active development. The deterministic assurance core, append-only SQLite persistence, immutable content-addressed artifact storage, and a first local CLI workflow are implemented.
 
 Implemented capabilities include:
 
@@ -21,9 +21,64 @@ Implemented capabilities include:
 - Read-only SQLite/CAS integrity audits and deterministic dry-run garbage-collection plans.
 - Append-only artifact-retirement and GC approval/revocation ledgers.
 - Durable deletion authorization committed before filesystem unlink, plus recovery for interrupted retirement.
-- CI checks for formatting, Clippy, and tests.
+- CLI commands for project initialization, revision registration, assessment, and report retrieval.
+- CI checks for formatting, Clippy, unit tests, and CLI integration tests.
 
-These capabilities are library-level foundations, not yet a complete operator-facing product. Adapter execution, project/revision capture, import/export, user-facing CLI orchestration, authenticated approval authority, and automatic maintenance scheduling remain future work.
+The CLI is an initial local vertical slice, not yet a complete operator-facing product. Revision identifiers are currently generated opaque IDs rather than captured VCS/workspace snapshots. Evidence and policy inputs use the current Rust domain JSON representation; the external versioned interchange envelopes and adapter protocol are not yet wired into CLI import. Adapter execution, authenticated approval authority, automatic maintenance scheduling, and controlled merge/release integrations remain future work.
+
+## Quick start
+
+Build and initialize a project:
+
+```sh
+cargo build --release
+./target/release/aseqs init
+```
+
+Initialization creates `.aseqs/project.json`, `.aseqs/state.sqlite`, and `.aseqs/artifacts/`, and prints the generated project and initial revision identifiers. Keep the printed revision ID for the first assessment. Register another logical revision with:
+
+```sh
+./target/release/aseqs revision add
+```
+
+Prepare a policy JSON document using the current Rust `Policy` representation:
+
+```json
+{
+  "id": "pol_<uuid-v7>",
+  "gates": [
+    {
+      "id": "gat_<uuid-v7>",
+      "obligations": [
+        {
+          "id": "req_<uuid-v7>",
+          "allowed_activity_ids": ["act_<uuid-v7>"],
+          "minimum_independence": "self_check",
+          "require_current_revision": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+Prepare an evidence JSON file as an array of current `Evidence` records. An empty array is valid but leaves required obligations without evidence, so the result will not be a pass. Then run:
+
+```sh
+./target/release/aseqs assess \
+  --revision <revision-id> \
+  --policy policy.json \
+  --evidence evidence.json \
+  --out assessment.json
+```
+
+The command validates the complete incoming evidence batch against the project's existing evidence history before appending it, then evaluates and stores an immutable assessment snapshot. Retrieve and re-verify a stored report with:
+
+```sh
+./target/release/aseqs report <assessment-id>
+```
+
+Run `aseqs help` for the command summary. Do not treat the opaque revision ID as proof of a source revision: source capture and binding remain planned work.
 
 ## Design principles
 
