@@ -45,13 +45,11 @@ A revocation is a new event with the same approval identifier and immutable snap
 
 ### Limitations
 
-- Actor labels are supplied by the caller and are not authenticated.
-- The ledger is not a digital signature or non-repudiation system.
-- Actor labels remain caller-supplied and unauthenticated; the ledger is not a digital signature or non-repudiation system.
+- Actor labels are supplied by the caller and are not authenticated; the ledger is not a digital signature or non-repudiation system.
 - Role-based authorization, external identity integration, and operator-facing approval UI remain future work.
 - The full plan digest intentionally makes approval conservative: unrelated inventory changes can invalidate an approval and require a fresh review.
 - SQLite triggers protect against ordinary application writes, not privileged direct modification of the database file.
 
 ## Validation
 
-Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals. The unlink protocol is deliberately ordered so the durable authorization commit precedes the filesystem mutation. Tests now inject a completion-transaction failure and run a child process that aborts after unlink; both verify that the durable authorization survives and startup recovery appends completion. A separate authorization-transaction failure test verifies that an uncommitted deletion intent leaves the CAS object untouched and creates no retirement events. The unlink-error path checks namespace presence independently of file validity, so a remaining non-regular entry is journaled as `deletion_failed` instead of aborting the outcome transaction during size verification.
+Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals. The unlink protocol is deliberately ordered so the durable authorization commit precedes the filesystem mutation. Tests now inject a completion-transaction failure and run a child process that aborts after unlink; both verify that the durable authorization survives and startup recovery appends completion. A separate authorization-transaction failure test verifies that an uncommitted deletion intent leaves the CAS object untouched and creates no retirement events. A private removal-injection seam exercises the unlink-error outcome path: when an unlink is rejected and the namespace entry remains, the executor appends `deletion_failed`; namespace presence is checked independently of file validity.
