@@ -8,8 +8,8 @@ pub mod canonical;
 pub mod domain;
 pub mod evaluator;
 pub mod policy;
-pub mod storage;
 pub mod source;
+pub mod storage;
 
 pub use source::{SourceCaptureError, SourceSnapshot, capture_source};
 
