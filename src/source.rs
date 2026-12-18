@@ -38,8 +38,6 @@ pub enum SourceCaptureError {
         command: &'static str,
         stderr: String,
     },
-    #[error("path is not inside a Git worktree: {0}")]
-    NotWorktree(String),
     #[error("source path is not valid UTF-8: {0}")]
     NonUtf8Path(String),
     #[error("unsupported source entry type: {0}")]
@@ -115,7 +113,7 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
     let top = String::from_utf8(top)
         .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
     let root =
-        PathBuf::from(top.trim())
+        PathBuf::from(top.trim_end_matches(['\r', '\n']))
             .canonicalize()
             .map_err(|source| SourceCaptureError::Io {
                 path: requested_root.display().to_string(),
