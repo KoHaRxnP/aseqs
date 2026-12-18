@@ -1393,7 +1393,8 @@ impl SqliteStore {
         {
             return Err(StoreError::InvalidInput("approval is revoked or invalid"));
         }
-        if approval.expires_at_unix_seconds
+        if approval
+            .expires_at_unix_seconds
             .is_some_and(|expiry| now_unix_seconds >= expiry)
         {
             return Err(StoreError::InvalidInput("approval has expired"));
@@ -2926,21 +2927,13 @@ mod tests {
 
         assert_eq!(
             store
-                .validate_artifact_gc_approval(
-                    &artifacts,
-                    &approval.approval_id,
-                    1_800_000_050
-                )
+                .validate_artifact_gc_approval(&artifacts, &approval.approval_id, 1_800_000_050)
                 .unwrap(),
             approval
         );
         assert!(
             store
-                .validate_artifact_gc_approval(
-                    &artifacts,
-                    &approval.approval_id,
-                    1_800_000_100
-                )
+                .validate_artifact_gc_approval(&artifacts, &approval.approval_id, 1_800_000_100)
                 .is_err()
         );
         store
@@ -2953,11 +2946,7 @@ mod tests {
             .unwrap();
         assert!(
             store
-                .validate_artifact_gc_approval(
-                    &artifacts,
-                    &approval.approval_id,
-                    1_800_000_070
-                )
+                .validate_artifact_gc_approval(&artifacts, &approval.approval_id, 1_800_000_070)
                 .is_err()
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -3129,11 +3118,7 @@ mod tests {
 
         assert!(
             store
-                .validate_artifact_gc_approval(
-                    &artifacts,
-                    &approval.approval_id,
-                    1_800_000_001
-                )
+                .validate_artifact_gc_approval(&artifacts, &approval.approval_id, 1_800_000_001)
                 .is_err()
         );
         assert!(artifacts.object_path(&digest).unwrap().is_file());
