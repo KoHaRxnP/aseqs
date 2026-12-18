@@ -632,6 +632,71 @@ mod tests {
     }
 
     #[test]
+    fn staging_recovery_removes_only_old_canonical_uuid_v7_files() {
+        let (path, store) = temporary_store();
+        let staging = path.join(".staging");
+        let old_name = format!("{}.tmp", uuid::Uuid::now_v7());
+        let recent_name = format!("{}.tmp", uuid::Uuid::now_v7());
+        let old_path = staging.join(&old_name);
+        let recent_path = staging.join(&recent_name);
+        let invalid_path = staging.join("unknown.tmp");
+        let directory_path = staging.join(format!("{}.tmp", uuid::Uuid::now_v7()));
+
+        fs::write(&old_path, b"orphaned staging bytes").unwrap();
+        fs::write(&recent_path, b"recent staging bytes").unwrap();
+        fs::write(&invalid_path, b"unrecognized staging bytes").unwrap();
+        fs::create_dir(&directory_path).unwrap();
+        let old_file = OpenOptions::new().write(true).open(&old_path).unwrap();
+        old_file
+            .set_times(
+                std::fs::FileTimes::new().set_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(100),
+                ),
+            )
+            .unwrap();
+        let recent_file = OpenOptions::new().write(true).open(&recent_path).unwrap();
+        recent_file
+            .set_times(
+                std::fs::FileTimes::new().set_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(200),
+                ),
+            )
+            .unwrap();
+
+        let report = store.recover_staging_before(150).unwrap();
+        let disposition = |name: &str| {
+            report
+                .entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap()
+                .disposition
+                .clone()
+        };
+        assert_eq!(
+            disposition(&old_name),
+            StagingRecoveryDisposition::Removed
+        );
+        assert_eq!(
+            disposition(&recent_name),
+            StagingRecoveryDisposition::RetainedRecent
+        );
+        assert_eq!(
+            disposition("unknown.tmp"),
+            StagingRecoveryDisposition::RetainedInvalidName
+        );
+        assert_eq!(
+            disposition(directory_path.file_name().unwrap().to_str().unwrap()),
+            StagingRecoveryDisposition::RetainedNonRegular
+        );
+        assert!(!old_path.exists());
+        assert!(recent_path.exists());
+        assert!(invalid_path.exists());
+        assert!(directory_path.is_dir());
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
     fn writes_deduplicates_reads_and_verifies() {
         let (path, store) = temporary_store();
         let bytes = b"reproducible verification report";
