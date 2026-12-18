@@ -54,4 +54,4 @@ A revocation is a new event with the same approval identifier and immutable snap
 
 ## Validation
 
-Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals. The unlink protocol is deliberately ordered so the durable authorization commit precedes the filesystem mutation; process-crash and injected commit-failure coverage remain follow-up work.
+Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals. The unlink protocol is deliberately ordered so the durable authorization commit precedes the filesystem mutation. Tests now inject a completion-transaction failure and run a child process that aborts after unlink; both verify that the durable authorization survives and startup recovery appends completion.
