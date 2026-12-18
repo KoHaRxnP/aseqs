@@ -60,10 +60,12 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Specify the coordinated artifact lifecycle, advisory-lock protocol, conservative staging recovery rules, and staged GC implementation sequence (ADR-0009).
 - [x] Specify the append-only retirement journal and crash-recovery state machine (ADR-0010).
 - [x] Implement local project initialization and logical revision registration.
-- [x] Implement Git HEAD and deterministic worktree source capture, append-only SQLite binding, and `revision capture` CLI command.\n- [ ] Add capture stability checks and recursive submodule identity.
+- [x] Implement Git HEAD and deterministic worktree source capture, append-only SQLite binding, and `revision capture` CLI command.
+- [ ] Add capture stability checks and recursive submodule identity.
 - [x] Import normalized domain-JSON evidence batches after validating them against the complete stored evidence history.
 - [ ] Support versioned external evidence interchange-envelope import and export.
-- [x] Implement initial assess and report CLI commands with persisted, integrity-checked report retrieval.\n- [x] Require a captured source identity for CLI assessments and bind its digest into the versioned assessment input digest and append-only assessment-source link.
+- [x] Implement initial assess and report CLI commands with persisted, integrity-checked report retrieval.
+- [x] Require a captured source identity for CLI assessments and bind its digest into the versioned assessment input digest and append-only assessment-source link.
 - [ ] Define stable machine-readable CLI exit codes and structured diagnostics.
 - [x] Add file-backed SQLite reopen, append-only, migration-integrity, and assessment round-trip tests.
 - [x] Add a CLI integration test covering initialization, revision registration, Git-backed source capture, assessment, report retrieval, and duplicate initialization rejection.
