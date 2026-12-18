@@ -945,12 +945,27 @@ impl SqliteStore {
                 }
             }
 
-            match self.collect_authorized_artifact(
-                artifacts,
-                digest,
-                recorded_at_unix_seconds,
-                reason,
-            ) {
+            let collection = if let Some((approval_id, plan_digest, candidate_digest)) =
+                approval_context
+            {
+                self.collect_authorized_artifact_with_approval(
+                    artifacts,
+                    digest,
+                    recorded_at_unix_seconds,
+                    reason,
+                    approval_id,
+                    plan_digest,
+                    candidate_digest,
+                )
+            } else {
+                self.collect_authorized_artifact(
+                    artifacts,
+                    digest,
+                    recorded_at_unix_seconds,
+                    reason,
+                )
+            };
+            match collection {
                 Ok(event) => {
                     entry.status = ArtifactGcExecutionStatus::Completed;
                     if entry.events.last().map(|event| event.event_id.as_str())
@@ -1038,6 +1053,11 @@ impl SqliteStore {
                 reason,
                 Some(&approval.plan_digest),
                 Some(&approval.candidate_digest),
+                Some((
+                    approval_id.as_str(),
+                    &approval.plan_digest,
+                    &approval.candidate_digest,
+                )),
             )?;
             let execution = execution_report.entries.into_iter().next();
             let status = match execution.as_ref().map(|entry| entry.status) {
@@ -1393,6 +1413,42 @@ impl SqliteStore {
         digest: &ContentDigest,
         recorded_at_unix_seconds: u64,
         reason: &str,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        self.collect_authorized_artifact_inner(
+            artifacts,
+            digest,
+            recorded_at_unix_seconds,
+            reason,
+            None,
+        )
+    }
+
+    fn collect_authorized_artifact_with_approval(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+        approval_id: &str,
+        plan_digest: &ContentDigest,
+        candidate_digest: &ContentDigest,
+    ) -> Result<ArtifactRetirementEvent, StoreError> {
+        self.collect_authorized_artifact_inner(
+            artifacts,
+            digest,
+            recorded_at_unix_seconds,
+            reason,
+            Some((approval_id, plan_digest, candidate_digest)),
+        )
+    }
+
+    fn collect_authorized_artifact_inner(
+        &mut self,
+        artifacts: &ArtifactStore,
+        digest: &ContentDigest,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+        approval_context: Option<(&str, &ContentDigest, &ContentDigest)>,
     ) -> Result<ArtifactRetirementEvent, StoreError> {
         if reason.trim().is_empty() {
             return Err(StoreError::InvalidInput(
@@ -3487,6 +3543,7 @@ mod tests {
             reason,
             None,
             None,
+            None,
         )
     }
 
@@ -3499,6 +3556,7 @@ mod tests {
         reason: &str,
         expected_plan_digest: Option<&ContentDigest>,
         expected_candidate_digest: Option<&ContentDigest>,
+        approval_context: Option<(&str, &ContentDigest, &ContentDigest)>,
     ) -> Result<ArtifactGcExecutionReport, StoreError> {
         if reason.trim().is_empty() {
             return Err(StoreError::InvalidInput(
