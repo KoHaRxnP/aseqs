@@ -35,7 +35,10 @@ fn ledger_gc_execution_rejects_approval_at_exact_expiry_boundary() {
         "expired approval must not remove the CAS object"
     );
     assert!(
-        store.load_artifact_retirement_events(&digest).unwrap().is_empty(),
+        store
+            .load_artifact_retirement_events(&digest)
+            .unwrap()
+            .is_empty(),
         "rejected execution must not persist retirement intent"
     );
     assert_eq!(
