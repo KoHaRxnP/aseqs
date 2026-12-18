@@ -1355,10 +1355,7 @@ impl SqliteStore {
             // remove_with_lock may report a directory-sync failure after unlink.
             // If the object remains, record failure. If it is absent, leave the
             // durable authorization as the recovery marker.
-            if artifacts
-                .size_if_present_with_lock(&lifecycle, digest)?
-                .is_some()
-            {
+            if artifacts.entry_exists_with_lock(&lifecycle, digest)? {
                 let failed = ArtifactRetirementEvent {
                     event_id: format!("ret_{}", uuid::Uuid::now_v7()),
                     digest: digest.clone(),
