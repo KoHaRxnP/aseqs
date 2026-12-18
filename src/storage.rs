@@ -175,7 +175,9 @@ CREATE TABLE artifact_gc_approval_events (
     rationale TEXT NOT NULL CHECK(length(trim(rationale)) > 0),
     recorded_at_unix_seconds INTEGER NOT NULL CHECK(recorded_at_unix_seconds >= 0),
     expires_at_unix_seconds INTEGER CHECK(
-        expires_at_unix_seconds IS NULL OR expires_at_unix_seconds >= recorded_at_unix_seconds
+        expires_at_unix_seconds IS NULL
+        OR action = 'revoked'
+        OR expires_at_unix_seconds >= recorded_at_unix_seconds
     ),
     inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     UNIQUE(approval_id, action)
@@ -1920,7 +1922,9 @@ fn append_gc_approval_event_tx(
         .map(i64::try_from)
         .transpose()
         .map_err(|_| StoreError::InvalidInput("approval expiry exceeds SQLite range"))?;
-    if expires_at.is_some_and(|expiry| expiry < recorded_at) {
+    if event.action == ArtifactGcApprovalAction::Approved
+        && expires_at.is_some_and(|expiry| expiry < recorded_at)
+    {
         return Err(StoreError::InvalidInput(
             "approval expiry must not precede its recorded timestamp",
         ));
@@ -2302,7 +2306,7 @@ mod tests {
 
         {
             let store = SqliteStore::open(&path).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 4);
+            assert_eq!(store.schema_version().unwrap(), 5);
             assert_eq!(
                 store.load_evidence(&project_id).unwrap(),
                 vec![expected_evidence]
