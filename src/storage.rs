@@ -1051,10 +1051,10 @@ impl SqliteStore {
         let mut pending = Vec::new();
         for row in rows {
             let value = row?;
-            pending.push(
-                ContentDigest::parse(value)
-                    .map_err(|_| StoreError::InvalidInput("stored retirement digest is invalid"))?,
-            );
+            pending
+                .push(ContentDigest::parse(value).map_err(|_| {
+                    StoreError::InvalidInput("stored retirement digest is invalid")
+                })?);
         }
         drop(statement);
 
@@ -2035,10 +2035,8 @@ mod tests {
             return;
         };
         let artifacts = ArtifactStore::open(&root).unwrap();
-        let digest = ContentDigest::parse(
-            std::env::var("ASEQS_RETIREMENT_CRASH_DIGEST").unwrap(),
-        )
-        .unwrap();
+        let digest =
+            ContentDigest::parse(std::env::var("ASEQS_RETIREMENT_CRASH_DIGEST").unwrap()).unwrap();
         let lifecycle = artifacts.lock_exclusive().unwrap();
         assert!(artifacts.remove_with_lock(&lifecycle, &digest).unwrap());
         // Simulate abrupt process death after unlink and before the completion
@@ -2089,7 +2087,10 @@ mod tests {
             .env("ASEQS_RETIREMENT_CRASH_DIGEST", digest.as_str())
             .status()
             .unwrap();
-        assert!(!status.success(), "crash worker should abort the child process");
+        assert!(
+            !status.success(),
+            "crash worker should abort the child process"
+        );
         assert!(!artifacts.object_path(&digest).unwrap().exists());
 
         let mut store = SqliteStore::open(&database_path).unwrap();
