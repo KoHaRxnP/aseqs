@@ -400,6 +400,7 @@ pub struct ArtifactGcApprovalEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactGcApprovalExecutionStatus {
+    UnknownApproval,
     Completed,
     Revoked,
     Expired,
@@ -413,7 +414,7 @@ pub enum ArtifactGcApprovalExecutionStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactGcApprovalExecutionEntry {
     pub approval_id: String,
-    pub digest: ContentDigest,
+    pub digest: Option<ContentDigest>,
     pub status: ArtifactGcApprovalExecutionStatus,
     pub detail: Option<String>,
     pub execution: Option<ArtifactGcExecutionEntry>,
@@ -1001,9 +1002,8 @@ impl SqliteStore {
             let Some(approval) = history.first() else {
                 report.entries.push(ArtifactGcApprovalExecutionEntry {
                     approval_id: approval_id.clone(),
-                    digest: ContentDigest::parse(format!("sha256:{}", "0".repeat(64)))
-                        .expect("constant digest is valid"),
-                    status: ArtifactGcApprovalExecutionStatus::NotEligible,
+                    digest: None,
+                    status: ArtifactGcApprovalExecutionStatus::UnknownApproval,
                     detail: Some("approval does not exist".to_owned()),
                     execution: None,
                 });
@@ -1022,7 +1022,7 @@ impl SqliteStore {
             if let Some(status) = status {
                 report.entries.push(ArtifactGcApprovalExecutionEntry {
                     approval_id: approval_id.clone(),
-                    digest: approval.digest.clone(),
+                    digest: Some(approval.digest.clone()),
                     status,
                     detail: None,
                     execution: None,
@@ -1058,7 +1058,7 @@ impl SqliteStore {
             let detail = execution.as_ref().and_then(|entry| entry.detail.clone());
             report.entries.push(ArtifactGcApprovalExecutionEntry {
                 approval_id: approval_id.clone(),
-                digest: approval.digest.clone(),
+                digest: Some(approval.digest.clone()),
                 status,
                 detail,
                 execution,
