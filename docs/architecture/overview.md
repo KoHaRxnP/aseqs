@@ -73,7 +73,7 @@ The initial codebase should begin with cohesive modules, not premature package p
 
 The exact package and language layout remains an explicit architecture decision to be made after a short technology evaluation.
 
-## 5. Assessment lifecycle
+Source revision capture and its inclusion/exclusion rules are defined in [Source Revision Identity](source-revision-identity.md). The first implementation binds a Git HEAD plus worktree digest to an immutable revision record; it does not claim an atomic filesystem snapshot or complete build-input provenance.\n\n## 5. Assessment lifecycle
 
 1. Identify the project and source revision.
 2. Load the applicable requirements, constraints, decisions, and policy version.
