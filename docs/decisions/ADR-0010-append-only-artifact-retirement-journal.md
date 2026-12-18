@@ -127,11 +127,14 @@ Implemented:
 - explicit startup scan for every digest whose latest event remains deletion-authorized, with independent per-digest outcomes;
 - conservative staging recovery that removes only old regular UUIDv7 temporary files under exclusive lifecycle access;
 - child-process abort test for the unlink-before-completion-event crash window;
+- caller-approved GC execution that recomputes eligibility, resumes valid journal states, and revalidates every destructive transition;
+- stale-plan rejection test where an object becomes referenced after the original dry-run plan;
 - tests for immutability, authorization, reattachment prevention, rejection of recent or referenced objects, and the unlink/SQLite-commit crash window.
 
 Not implemented:
 
 - automatic startup scheduling/invocation of the explicit recovery hook;
+- durable approval-decision records and operator-facing GC workflow/reporting;
 - process-kill fault-injection tests across every state transition and failure mode;
 - power-loss durability guarantees on non-Unix platforms.
 
