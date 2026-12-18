@@ -615,7 +615,9 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         if !revision_exists {
-            return Err(StoreError::InvalidInput("source capture references an unknown revision"));
+            return Err(StoreError::InvalidInput(
+                "source capture references an unknown revision",
+            ));
         }
         let existing: Option<(String, String)> = tx
             .query_row(
@@ -627,7 +629,9 @@ impl SqliteStore {
             .optional()?;
         if let Some((stored_json, stored_digest)) = existing {
             if stored_json != payload_json || stored_digest != payload_digest.as_str() {
-                return Err(StoreError::RevisionSourceConflict(revision_id.as_str().to_owned()));
+                return Err(StoreError::RevisionSourceConflict(
+                    revision_id.as_str().to_owned(),
+                ));
             }
         } else {
             tx.execute(
@@ -671,7 +675,9 @@ impl SqliteStore {
         let source: SourceSnapshot = serde_json::from_str(&payload_json)?;
         let actual_digest = canonical_digest(&source)?;
         if actual_digest.as_str() != stored_digest {
-            return Err(StoreError::InvalidInput("revision source payload digest mismatch"));
+            return Err(StoreError::InvalidInput(
+                "revision source payload digest mismatch",
+            ));
         }
         Ok(Some(StoredRevisionSource {
             project_id: project_id.clone(),
