@@ -34,7 +34,10 @@ pub struct SourceSnapshot {
 #[derive(Debug, thiserror::Error)]
 pub enum SourceCaptureError {
     #[error("Git command failed ({command}): {stderr}")]
-    Git { command: &'static str, stderr: String },
+    Git {
+        command: &'static str,
+        stderr: String,
+    },
     #[error("path is not inside a Git worktree: {0}")]
     NotWorktree(String),
     #[error("source path is not valid UTF-8: {0}")]
@@ -78,7 +81,10 @@ fn append_field(hash: &mut Sha256, tag: u8, bytes: &[u8]) {
 fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
     if path.is_absolute()
         || path.components().any(|component| {
-            matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_))
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
         })
     {
         return Err(SourceCaptureError::UnsafePath(path.display().to_string()));
@@ -101,15 +107,20 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 /// pinned submodule capture is implemented.
 pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCaptureError> {
     let requested_root = root.as_ref();
-    let top = git(requested_root, &["rev-parse", "--show-toplevel"], "rev-parse")?;
+    let top = git(
+        requested_root,
+        &["rev-parse", "--show-toplevel"],
+        "rev-parse",
+    )?;
     let top = String::from_utf8(top)
         .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
-    let root = PathBuf::from(top.trim())
-        .canonicalize()
-        .map_err(|source| SourceCaptureError::Io {
-            path: requested_root.display().to_string(),
-            source,
-        })?;
+    let root =
+        PathBuf::from(top.trim())
+            .canonicalize()
+            .map_err(|source| SourceCaptureError::Io {
+                path: requested_root.display().to_string(),
+                source,
+            })?;
     let git_root = root.to_string_lossy().into_owned();
 
     let head = git(&root, &["rev-parse", "--verify", "HEAD"], "resolve HEAD")?;
@@ -131,18 +142,35 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
 
     let status = git(
         &root,
-        &["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none", "--", ".", ":(exclude).aseqs/**"],
+        &[
+            "status",
+            "--porcelain=v2",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+            "--",
+            ".",
+            ":(exclude).aseqs/**",
+        ],
         "inspect worktree status",
     )?;
     let dirty = !status.is_empty();
 
     let listing = git(
         &root,
-        &["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
         "list source files",
     )?;
     let mut paths = BTreeSet::new();
-    for raw in listing.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+    for raw in listing
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+    {
         let raw_path = std::str::from_utf8(raw)
             .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
         if raw_path == ".aseqs" || raw_path.starts_with(".aseqs/") {
@@ -192,7 +220,15 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
             {
                 use std::os::unix::fs::PermissionsExt;
                 let executable = metadata.permissions().mode() & 0o111 != 0;
-                append_field(&mut hash, 5, if executable { &b"executable"[..] } else { &b"regular"[..] });
+                append_field(
+                    &mut hash,
+                    5,
+                    if executable {
+                        &b"executable"[..]
+                    } else {
+                        &b"regular"[..]
+                    },
+                );
             }
             #[cfg(not(unix))]
             append_field(&mut hash, 5, b"regular");
@@ -204,8 +240,8 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
     }
 
     let digest = format!("sha256:{:x}", hash.finalize());
-    let workspace_digest = ContentDigest::parse(digest)
-        .expect("SHA-256 output always has the canonical digest form");
+    let workspace_digest =
+        ContentDigest::parse(digest).expect("SHA-256 output always has the canonical digest form");
     Ok(SourceSnapshot {
         git_root,
         head_commit,
