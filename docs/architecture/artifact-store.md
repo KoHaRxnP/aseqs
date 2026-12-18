@@ -61,6 +61,14 @@ On Unix, the parent directory is synced after unlink. Other targets currently re
 A real child-process abort test now exercises the unlink-before-completion-event crash window and then invokes the startup recovery hook. Staging cleanup is implemented conservatively, but broad automatic GC orchestration and fault injection across every transition remain open. See ADR-0010.
 
 
+### Explicitly approved GC execution
+
+`SqliteStore::execute_approved_artifact_gc` accepts a caller-supplied unique digest list representing items that have received the caller's required approval. It does not accept or trust a previously generated plan. It recomputes the GC plan immediately, rejects approved digests that are no longer candidates, and then runs candidate recording, deletion authorization, and collection with each stage's own exclusive-lock revalidation.
+
+The orchestrator can resume an existing `candidate_recorded` or `deletion_authorized` state, starts a fresh candidate cycle after `deletion_failed`, and refuses to silently collect a digest whose latest state is `deletion_completed` but whose object has unexpectedly reappeared. Per-digest outcomes and newly appended journal events are returned in `ArtifactGcExecutionReport`.
+
+This is an execution primitive, not a policy engine or approval system. The caller remains responsible for obtaining and preserving the approval decision. Audit reports and dry-run plans are advisory evidence, never deletion authorization.
+
 ### Physical collection API
 
 - `SqliteStore::collect_authorized_artifact(&artifact_store, digest, recorded_at_unix_seconds, reason)`
