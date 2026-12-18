@@ -151,9 +151,17 @@ fn assess(
     let config = load_project_config()?;
     let revision_id = RevisionId::parse(revision_value.to_owned())?;
     let policy: Policy = read_json(policy_path)?;
+    policy.validate()?;
     let evidence: Vec<Evidence> = read_json(evidence_path)?;
 
     let mut store = open_store()?;
+    if !store.has_revision(&config.project_id, &revision_id)? {
+        return Err(format!(
+            "revision {} is not registered for this project",
+            revision_id.as_str()
+        )
+        .into());
+    }
     let mut combined_evidence = store.load_evidence(&config.project_id)?;
     for item in &evidence {
         if item.project_id != config.project_id {
