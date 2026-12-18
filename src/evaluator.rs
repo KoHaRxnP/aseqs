@@ -96,6 +96,40 @@ pub fn assessment_input_digest(
     .map_err(EvaluationError::from)
 }
 
+#[derive(Serialize)]
+struct BoundAssessmentInputDocument<'a> {
+    contract: &'static str,
+    project_id: &'a ProjectId,
+    revision_id: &'a RevisionId,
+    source_digest: &'a ContentDigest,
+    policy: &'a Policy,
+    evidence: Vec<&'a Evidence>,
+}
+
+/// Digest normalized inputs together with the immutable source identity bound to the revision.
+pub fn assessment_input_digest_with_source(
+    policy: &Policy,
+    project_id: &ProjectId,
+    revision_id: &RevisionId,
+    source_digest: &ContentDigest,
+    evidence: &[Evidence],
+) -> Result<ContentDigest, EvaluationError> {
+    policy.validate()?;
+    validate_evidence_set(evidence)?;
+    let mut ordered_evidence: Vec<_> = evidence.iter().collect();
+    ordered_evidence.sort_by(|left, right| left.id.cmp(&right.id));
+
+    canonical_digest(&BoundAssessmentInputDocument {
+        contract: "aseqs-assessment-input/v2",
+        project_id,
+        revision_id,
+        source_digest,
+        policy,
+        evidence: ordered_evidence,
+    })
+    .map_err(EvaluationError::from)
+}
+
 #[derive(Debug, Error)]
 pub enum EvaluationError {
     #[error(transparent)]
