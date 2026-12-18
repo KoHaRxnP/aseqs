@@ -2570,6 +2570,136 @@ mod tests {
     }
 
     #[test]
+    fn ledger_approved_gc_executes_only_active_snapshot_bound_approval() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-ledger-gc-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"ledger-authorized collection").unwrap();
+        let plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "Reviewed candidate and approved removal",
+                1_800_000_000,
+                Some(1_800_003_600),
+            )
+            .unwrap();
+
+        let report = store
+            .execute_ledger_approved_artifact_gc(
+                &artifacts,
+                std::slice::from_ref(&approval.approval_id),
+                1_800_000_100,
+                "Approved retention cleanup",
+            )
+            .unwrap();
+        assert_eq!(report.requested_approvals, 1);
+        assert_eq!(
+            report.entries[0].status,
+            ArtifactGcApprovalExecutionStatus::Completed
+        );
+        assert_eq!(report.entries[0].digest, Some(digest.clone()));
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+        assert_eq!(
+            store.load_artifact_retirement_events(&digest).unwrap().len(),
+            3
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ledger_gc_rejects_revoked_expired_and_stale_approvals() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-ledger-gc-reject-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+
+        let revoked_digest = artifacts.put(b"revoked candidate").unwrap();
+        let revoked_plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        let revoked = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &revoked_plan,
+                &revoked_digest,
+                "operator",
+                "Approve then revoke",
+                100,
+                None,
+            )
+            .unwrap();
+        store
+            .revoke_artifact_gc_approval(
+                &revoked.approval_id,
+                "operator",
+                "Cancel deletion",
+                101,
+            )
+            .unwrap();
+
+        let expired_digest = artifacts.put(b"expired candidate").unwrap();
+        let expired_plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        let expired = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &expired_plan,
+                &expired_digest,
+                "operator",
+                "Short-lived approval",
+                100,
+                Some(110),
+            )
+            .unwrap();
+
+        let stale_digest = artifacts.put(b"stale candidate").unwrap();
+        let stale_plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        let stale = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &stale_plan,
+                &stale_digest,
+                "operator",
+                "Approval becomes stale when inventory changes",
+                100,
+                None,
+            )
+            .unwrap();
+        let _new_object = artifacts.put(b"inventory changed after approval").unwrap();
+
+        let report = store
+            .execute_ledger_approved_artifact_gc(
+                &artifacts,
+                &[
+                    revoked.approval_id.clone(),
+                    expired.approval_id.clone(),
+                    stale.approval_id.clone(),
+                ],
+                120,
+                "Attempt to execute old approvals",
+            )
+            .unwrap();
+        assert_eq!(
+            report.entries[0].status,
+            ArtifactGcApprovalExecutionStatus::Revoked
+        );
+        assert_eq!(
+            report.entries[1].status,
+            ArtifactGcApprovalExecutionStatus::Expired
+        );
+        assert_eq!(
+            report.entries[2].status,
+            ArtifactGcApprovalExecutionStatus::NotEligible
+        );
+        assert!(artifacts.object_path(&revoked_digest).unwrap().exists());
+        assert!(artifacts.object_path(&expired_digest).unwrap().exists());
+        assert!(artifacts.object_path(&stale_digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn gc_approval_is_snapshot_bound_append_only_and_revocable() {
         let root =
             std::env::temp_dir().join(format!("aseqs-gc-approval-{}", uuid::Uuid::now_v7()));
