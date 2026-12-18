@@ -42,7 +42,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Implement content-addressed artifact writes, reads, deduplication, and digest verification.
 - [x] Add caller-approved GC execution with fresh-plan recomputation, per-stage revalidation, and per-digest outcomes.
 - [x] Persist append-only GC approval and revocation events bound to exact plan/candidate snapshots.
-- [x] Consume approval-ledger records in GC execution and revalidate approval status at the unlink boundary.
+- [x] Consume approval-ledger records in GC execution and establish a durable deletion-authorization commit before unlink.
 - [ ] Integrate audit evidence, operator reporting, and automatic maintenance scheduling into a complete GC workflow.
 - [x] Implement read-only CAS/SQLite integrity audit with explicit orphan, missing, corrupt, invalid-path, and staging findings.
 - [x] Persist immutable artifact metadata and evidence-to-artifact references in SQLite.
@@ -53,7 +53,8 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Add authorized physical CAS collection, append-only failure/completion events, and idempotent recovery for the unlink-before-journal-commit crash window.
 - [x] Add explicit startup reconciliation for authorized-but-unfinished artifact retirements.
 - [x] Add conservative staging recovery for old canonical UUIDv7 temporary files.
-- [x] Add child-process abort coverage for the unlink-before-completion-event crash window.
+- [x] Add child-process abort coverage for the unlink-before-completion-event crash window in both the journal collector and approval-ledger executor.
+- [x] Inject completion-transaction failure and verify ledger-backed startup recovery from the durable deletion-authorization event.
 - [x] Add approved GC orchestration and stale-plan rejection tests.
 - [ ] Add process-kill fault injection across every retirement transition and failure mode, plus automatic startup scheduling.
 - [x] Specify the coordinated artifact lifecycle, advisory-lock protocol, conservative staging recovery rules, and staged GC implementation sequence (ADR-0009).
