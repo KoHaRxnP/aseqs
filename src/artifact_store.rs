@@ -708,6 +708,24 @@ mod tests {
     }
 
     #[test]
+    fn namespace_presence_check_recognizes_non_regular_entries() {
+        let (path, store) = temporary_store();
+        let digest = store.put(b"entry replaced after authorization").unwrap();
+        let object = store.object_path(&digest).unwrap();
+        let lifecycle = store.lock_exclusive().unwrap();
+
+        assert!(store.entry_exists_with_lock(&lifecycle, &digest).unwrap());
+        fs::remove_file(&object).unwrap();
+        fs::create_dir(&object).unwrap();
+        assert!(store.entry_exists_with_lock(&lifecycle, &digest).unwrap());
+        fs::remove_dir(&object).unwrap();
+        assert!(!store.entry_exists_with_lock(&lifecycle, &digest).unwrap());
+
+        drop(lifecycle);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
     fn writes_deduplicates_reads_and_verifies() {
         let (path, store) = temporary_store();
         let bytes = b"reproducible verification report";
