@@ -175,9 +175,7 @@ CREATE TABLE artifact_gc_approval_events (
     rationale TEXT NOT NULL CHECK(length(trim(rationale)) > 0),
     recorded_at_unix_seconds INTEGER NOT NULL CHECK(recorded_at_unix_seconds >= 0),
     expires_at_unix_seconds INTEGER CHECK(
-        expires_at_unix_seconds IS NULL
-        OR action = 'revoked'
-        OR expires_at_unix_seconds >= recorded_at_unix_seconds
+        expires_at_unix_seconds IS NULL OR expires_at_unix_seconds >= recorded_at_unix_seconds
     ),
     inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     UNIQUE(approval_id, action)
@@ -1050,7 +1048,9 @@ impl SqliteStore {
             actor: actor.trim().to_owned(),
             rationale: rationale.trim().to_owned(),
             recorded_at_unix_seconds,
-            expires_at_unix_seconds: original.expires_at_unix_seconds,
+            // The original expiry remains in the approval event. A revocation
+            // event has no expiry of its own and may be recorded after expiry.
+            expires_at_unix_seconds: None,
         };
         append_gc_approval_event_tx(&tx, &event)?;
         tx.commit()?;
@@ -1946,6 +1946,11 @@ fn append_gc_approval_event_tx(
             }
         }
         ArtifactGcApprovalAction::Revoked => {
+            if event.expires_at_unix_seconds.is_some() {
+                return Err(StoreError::InvalidInput(
+                    "revocation events must not define a new expiry",
+                ));
+            }
             let original: Option<(String, String, String, i64, i64)> = tx
                 .query_row(
                     "SELECT digest, plan_digest, candidate_digest, cutoff_unix_seconds,
@@ -2086,7 +2091,7 @@ fn load_gc_approval_events_tx(
                 || previous.plan_digest != event.plan_digest
                 || previous.candidate_digest != event.candidate_digest
                 || previous.cutoff_unix_seconds != event.cutoff_unix_seconds
-                || previous.expires_at_unix_seconds != event.expires_at_unix_seconds
+                || event.expires_at_unix_seconds.is_some()
                 || event.recorded_at_unix_seconds < previous.recorded_at_unix_seconds
             {
                 return Err(StoreError::InvalidInput(
