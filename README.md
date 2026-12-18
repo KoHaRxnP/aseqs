@@ -21,10 +21,10 @@ Implemented capabilities include:
 - Read-only SQLite/CAS integrity audits and deterministic dry-run garbage-collection plans.
 - Append-only artifact-retirement and GC approval/revocation ledgers.
 - Durable deletion authorization committed before filesystem unlink, plus recovery for interrupted retirement.
-- CLI commands for project initialization, revision registration, assessment, and report retrieval.
+- CLI commands for project initialization, opaque revision registration, Git-backed source revision capture, assessment, and report retrieval.
 - CI checks for formatting, Clippy, unit tests, and CLI integration tests.
 
-The CLI is an initial local vertical slice, not yet a complete operator-facing product. Revision identifiers are currently generated opaque IDs rather than captured VCS/workspace snapshots. Evidence and policy inputs use the current Rust domain JSON representation; the external versioned interchange envelopes and adapter protocol are not yet wired into CLI import. Adapter execution, authenticated approval authority, automatic maintenance scheduling, and controlled merge/release integrations remain future work.
+The CLI is an initial local vertical slice, not yet a complete operator-facing product. The initial `init` revision and `revision add` are opaque logical IDs; `revision capture` now binds a new revision to a Git HEAD and deterministic worktree digest. The capture contract's limitations (including submodules, ignored inputs, LFS objects, and non-atomic filesystem observation) are documented. Evidence and policy inputs use the current Rust domain JSON representation; the external versioned interchange envelopes and adapter protocol are not yet wired into CLI import. Adapter execution, authenticated approval authority, automatic maintenance scheduling, and controlled merge/release integrations remain future work.
 
 ## Quick start
 
@@ -78,7 +78,7 @@ The command validates the complete incoming evidence batch against the project's
 ./target/release/aseqs report <assessment-id>
 ```
 
-Run `aseqs help` for the command summary. Do not treat the opaque revision ID as proof of a source revision: source capture and binding remain planned work.
+Run `aseqs help` for the command summary. Use a source-captured revision when the assessment needs a recorded Git/worktree identity; opaque revisions remain supported for workflows that have not adopted capture.
 
 ## Design principles
 
