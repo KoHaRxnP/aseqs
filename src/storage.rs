@@ -2030,6 +2030,87 @@ mod tests {
     }
 
     #[test]
+    fn retirement_collection_crash_worker() {
+        let Ok(root) = std::env::var("ASEQS_RETIREMENT_CRASH_ROOT") else {
+            return;
+        };
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let digest = ContentDigest::parse(
+            std::env::var("ASEQS_RETIREMENT_CRASH_DIGEST").unwrap(),
+        )
+        .unwrap();
+        let lifecycle = artifacts.lock_exclusive().unwrap();
+        assert!(artifacts.remove_with_lock(&lifecycle, &digest).unwrap());
+        // Simulate abrupt process death after unlink and before the completion
+        // event can be committed by the parent operation.
+        std::process::abort();
+    }
+
+    #[test]
+    fn startup_recovery_handles_real_child_process_abort_after_unlink() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-retirement-process-crash-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let database_path = root.join("metadata.sqlite");
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open(&database_path).unwrap();
+        let digest = artifacts.put(b"real process abort recovery").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let modified = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        store
+            .record_artifact_retirement_candidate(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_000,
+                "Verified old orphan",
+            )
+            .unwrap();
+        store
+            .authorize_artifact_retirement(
+                &artifacts,
+                &digest,
+                modified,
+                1_800_000_001,
+                "Startup recovery test authorization",
+            )
+            .unwrap();
+        drop(store);
+
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("storage::tests::retirement_collection_crash_worker")
+            .arg("--nocapture")
+            .env("ASEQS_RETIREMENT_CRASH_ROOT", &root)
+            .env("ASEQS_RETIREMENT_CRASH_DIGEST", digest.as_str())
+            .status()
+            .unwrap();
+        assert!(!status.success(), "crash worker should abort the child process");
+        assert!(!artifacts.object_path(&digest).unwrap().exists());
+
+        let mut store = SqliteStore::open(&database_path).unwrap();
+        let report = store
+            .recover_authorized_artifact_retirements(
+                &artifacts,
+                1_800_000_002,
+                "Startup reconciliation after child process abort",
+            )
+            .unwrap();
+        assert_eq!(report.attempted, 1);
+        assert_eq!(report.completed.len(), 1);
+        assert!(report.failures.is_empty());
+        assert_eq!(
+            report.completed[0].state,
+            ArtifactRetirementState::DeletionCompleted
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn collection_recovers_crash_after_unlink_before_completion_event() {
         let root = std::env::temp_dir().join(format!(
             "aseqs-retirement-recovery-{}",
