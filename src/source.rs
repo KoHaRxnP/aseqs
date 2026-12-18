@@ -250,7 +250,6 @@ fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError
     })
 }
 
-
 /// Capture a source snapshot twice and reject captures that observe different
 /// repository or worktree states. This detects many concurrent-write races,
 /// but is not an atomic filesystem snapshot: a writer that changes and restores
