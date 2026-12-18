@@ -595,6 +595,54 @@ impl SqliteStore {
             "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
             params![digest.as_str(), size_i64],
         )?;
+        if let Some((approval_id, expected_plan_digest, expected_candidate_digest)) =
+            approval_context
+        {
+            validate_prefixed_uuid(approval_id, "apr")?;
+            let latest: Option<(String, String, String, String, i64, Option<i64>)> = tx
+                .query_row(
+                    "SELECT action, digest, plan_digest, candidate_digest, cutoff_unix_seconds,
+                            expires_at_unix_seconds
+                     FROM artifact_gc_approval_events
+                     WHERE approval_id = ?1
+                     ORDER BY inserted_sequence DESC LIMIT 1",
+                    params![approval_id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((action, approved_digest, plan_value, candidate_value, approved_cutoff, expiry)) =
+                latest
+            else {
+                return Err(StoreError::InvalidInput(
+                    "approval disappeared before physical collection",
+                ));
+            };
+            let expiry = expiry
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| StoreError::InvalidInput("negative approval expiry"))?;
+            if action != "approved"
+                || approved_digest != digest.as_str()
+                || plan_value != expected_plan_digest.as_str()
+                || candidate_value != expected_candidate_digest.as_str()
+                || u64::try_from(approved_cutoff).ok() != Some(cutoff_unix_seconds)
+                || expiry.is_some_and(|value| recorded_at_unix_seconds > value)
+            {
+                return Err(StoreError::InvalidInput(
+                    "approval is revoked, expired, or does not match the authorized artifact",
+                ));
+            }
+        }
+
         let stored_size: i64 = tx.query_row(
             "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
             params![digest.as_str()],
