@@ -1056,6 +1056,53 @@ impl SqliteStore {
         Ok(event)
     }
 
+    /// Validate that an approval is active and still matches the current GC snapshot.
+    ///
+    /// This is a read-only preflight check. Destructive execution must repeat the
+    /// same checks while holding the exclusive artifact lifecycle lock and the
+    /// SQLite IMMEDIATE transaction through the unlink boundary.
+    pub fn validate_artifact_gc_approval(
+        &self,
+        artifacts: &ArtifactStore,
+        approval_id: &str,
+        now_unix_seconds: u64,
+    ) -> Result<ArtifactGcApprovalEvent, StoreError> {
+        validate_prefixed_uuid(approval_id, "apr")?;
+        let history = load_gc_approval_events(&self.connection, approval_id)?;
+        let Some(approval) = history.first() else {
+            return Err(StoreError::InvalidInput("approval does not exist"));
+        };
+        if approval.action != ArtifactGcApprovalAction::Approved
+            || history.last().map(|event| event.action)
+                != Some(ArtifactGcApprovalAction::Approved)
+        {
+            return Err(StoreError::InvalidInput("approval is revoked or invalid"));
+        }
+        if approval.expires_at_unix_seconds
+            .is_some_and(|expiry| now_unix_seconds >= expiry)
+        {
+            return Err(StoreError::InvalidInput("approval has expired"));
+        }
+
+        let fresh_plan = self.plan_artifact_gc(artifacts, approval.cutoff_unix_seconds)?;
+        if canonical_digest(&fresh_plan)? != approval.plan_digest {
+            return Err(StoreError::InvalidInput(
+                "approval is stale because the GC plan has changed",
+            ));
+        }
+        let candidate = fresh_plan.candidates.iter()
+            .find(|candidate| candidate.digest == approval.digest)
+            .ok_or(StoreError::InvalidInput(
+                "approved artifact is no longer a GC candidate",
+            ))?;
+        if canonical_digest(candidate)? != approval.candidate_digest {
+            return Err(StoreError::InvalidInput(
+                "approval is stale because the GC candidate has changed",
+            ));
+        }
+        Ok(approval.clone())
+    }
+
     /// Load and validate the complete append-only history for one approval.
     pub fn load_artifact_gc_approval_events(
         &self,
