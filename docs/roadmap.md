@@ -42,7 +42,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Implement content-addressed artifact writes, reads, deduplication, and digest verification.
 - [x] Add caller-approved GC execution with fresh-plan recomputation, per-stage revalidation, and per-digest outcomes.
 - [x] Persist append-only GC approval and revocation events bound to exact plan/candidate snapshots.
-- [ ] Consume approval-ledger records in GC execution and revalidate approval status at the unlink boundary.
+- [x] Consume approval-ledger records in GC execution and revalidate approval status at the unlink boundary.
 - [ ] Integrate audit evidence, operator reporting, and automatic maintenance scheduling into a complete GC workflow.
 - [x] Implement read-only CAS/SQLite integrity audit with explicit orphan, missing, corrupt, invalid-path, and staging findings.
 - [x] Persist immutable artifact metadata and evidence-to-artifact references in SQLite.
@@ -104,7 +104,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [ ] Define agent-neutral submission protocol.
 - [ ] Add CI provider integrations.
 - [x] Add append-only artifact GC approval and revocation records bound to exact plan/candidate snapshots.
-- [ ] Add ledger-backed GC execution with expiry, revocation, stale-snapshot, and unlink-boundary checks.
+- [x] Add ledger-backed GC execution with expiry, revocation, stale-snapshot, and unlink-boundary checks.
 - [ ] Implement authenticated approval actors, role/authority policies, and durable approval workflow integration.
 - [ ] Add controlled merge/release action adapters.
 
