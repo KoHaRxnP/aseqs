@@ -2079,6 +2079,22 @@ fn load_gc_approval_events_tx(
                 .transpose()
                 .map_err(|_| StoreError::InvalidInput("negative approval expiry"))?,
         };
+        if event.action == ArtifactGcApprovalAction::Approved
+            && event
+                .expires_at_unix_seconds
+                .is_some_and(|expiry| expiry < event.recorded_at_unix_seconds)
+        {
+            return Err(StoreError::InvalidInput(
+                "stored approval expiry precedes its recorded timestamp",
+            ));
+        }
+        if event.action == ArtifactGcApprovalAction::Revoked
+            && event.expires_at_unix_seconds.is_some()
+        {
+            return Err(StoreError::InvalidInput(
+                "stored revocation event defines an expiry",
+            ));
+        }
         if events.is_empty() && event.action != ArtifactGcApprovalAction::Approved {
             return Err(StoreError::InvalidInput(
                 "approval history must begin with approval",
