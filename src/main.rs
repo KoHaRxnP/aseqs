@@ -258,15 +258,17 @@ fn print_json(value: &impl Serialize) -> Result<(), Box<dyn Error>> {
 
 fn print_help() {
     println!(
-        "ASEQS — evidence-backed software quality assessment
+        r#"ASEQS — evidence-backed software quality assessment
 
 USAGE:
   aseqs init
   aseqs revision add
+  aseqs revision capture
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs help
 
-The project database and artifact store are created under .aseqs/.\nrevision capture requires a Git repository root and records a workspace snapshot."
+The project database and artifact store are created under .aseqs/.
+revision capture requires a Git repository root and records a workspace snapshot."#
     );
 }
