@@ -23,8 +23,7 @@ pub use evaluator::{
 pub use policy::*;
 pub use storage::{
     ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactGcApprovalAction,
-    ArtifactGcApprovalEvent, ArtifactGcApprovalExecutionEntry, ArtifactGcApprovalExecutionReport,
-    ArtifactGcApprovalExecutionStatus, ArtifactGcBlockedEntry, ArtifactGcBlocker, ArtifactGcCandidate,
+    ArtifactGcApprovalEvent, ArtifactGcBlockedEntry, ArtifactGcBlocker, ArtifactGcCandidate,
     ArtifactGcExecutionEntry, ArtifactGcExecutionReport, ArtifactGcExecutionStatus, ArtifactGcPlan,
     ArtifactLink, ArtifactRetirementEvent,
     ArtifactRetirementRecoveryFailure, ArtifactRetirementRecoveryReport, ArtifactRetirementState,
