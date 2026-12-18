@@ -28,18 +28,15 @@ The CLI is an initial local vertical slice, not yet a complete operator-facing p
 
 ## Quick start
 
-Build and initialize a project:
+Build and initialize a project from the root of a Git repository:
 
 ```sh
 cargo build --release
 ./target/release/aseqs init
+./target/release/aseqs revision capture
 ```
 
-Initialization creates `.aseqs/project.json`, `.aseqs/state.sqlite`, and `.aseqs/artifacts/`, and prints the generated project and initial revision identifiers. Keep the printed revision ID for the first assessment. Register another logical revision with:
-
-```sh
-./target/release/aseqs revision add
-```
+Initialization creates `.aseqs/project.json`, `.aseqs/state.sqlite`, and `.aseqs/artifacts/`. The capture command creates a new source-bound revision containing the Git HEAD and a deterministic worktree digest. **Use this captured revision for assessment.** The initial revision created by `init` and revisions created by `revision add` are intentionally opaque and cannot be assessed by the CLI because they do not identify source content.
 
 Prepare a policy JSON document using the current Rust `Policy` representation:
 
@@ -72,13 +69,13 @@ Prepare an evidence JSON file as an array of current `Evidence` records. An empt
   --out assessment.json
 ```
 
-The command validates the complete incoming evidence batch against the project's existing evidence history before appending it, then evaluates and stores an immutable assessment snapshot. Retrieve and re-verify a stored report with:
+The command requires an integrity-checked source identity for the selected revision. It validates the complete incoming evidence batch against the project's existing evidence history before appending it, then evaluates and stores an immutable assessment snapshot. The assessment input digest includes the captured source digest, and an append-only database link records the exact source identity used. Retrieve and re-verify a stored report with:
 
 ```sh
 ./target/release/aseqs report <assessment-id>
 ```
 
-Run `aseqs help` for the command summary. Use a source-captured revision when the assessment needs a recorded Git/worktree identity; opaque revisions remain supported for workflows that have not adopted capture.
+Run `aseqs help` for the command summary. Opaque revisions remain available for registration and bookkeeping, but the CLI refuses to assess them until a source identity has been captured and bound.
 
 ## Design principles
 
