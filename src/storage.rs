@@ -18,6 +18,7 @@ use crate::{
         Assessment, EvaluationError, assessment_digest, assessment_input_digest, evaluate,
     },
     policy::{Policy, PolicyError},
+    source::SourceSnapshot,
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -194,6 +195,24 @@ BEFORE DELETE ON artifact_gc_approval_events
 BEGIN SELECT RAISE(ABORT, 'append-only artifact GC approval ledger'); END;
 "#,
     ),
+    (
+        6,
+        r#"
+CREATE TABLE revision_sources (
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(project_id, revision_id),
+    FOREIGN KEY(project_id, revision_id) REFERENCES revisions(project_id, id)
+);
+CREATE TRIGGER revision_sources_no_update BEFORE UPDATE ON revision_sources
+BEGIN SELECT RAISE(ABORT, 'append-only revision source identity'); END;
+CREATE TRIGGER revision_sources_no_delete BEFORE DELETE ON revision_sources
+BEGIN SELECT RAISE(ABORT, 'append-only revision source identity'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -236,6 +255,8 @@ pub enum StoreError {
     InputDigestMismatch(String),
     #[error("invalid storage input: {0}")]
     InvalidInput(&'static str),
+    #[error("revision already has a different captured source identity: {0}")]
+    RevisionSourceConflict(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -459,6 +480,14 @@ pub struct ArtifactRetirementRecoveryReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRevisionSource {
+    pub project_id: ProjectId,
+    pub revision_id: RevisionId,
+    pub source: SourceSnapshot,
+    pub payload_digest: ContentDigest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAssessment {
     pub id: String,
     pub policy_digest: ContentDigest,
@@ -527,6 +556,94 @@ impl SqliteStore {
             params![project_id.as_str(), revision_id.as_str()],
             |row| row.get(0),
         )?)
+    }
+
+    /// Bind an immutable Git/worktree snapshot to a registered revision.
+    /// Repeating the exact same capture is idempotent; a different capture
+    /// requires a new revision identity.
+    pub fn register_revision_source(
+        &mut self,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        source: &SourceSnapshot,
+    ) -> Result<StoredRevisionSource, StoreError> {
+        let payload_json = String::from_utf8(canonical_json(source)?)
+            .map_err(|_| StoreError::InvalidInput("canonical source JSON is not UTF-8"))?;
+        let payload_digest = canonical_digest(source)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM revisions WHERE project_id = ?1 AND id = ?2)",
+            params![project_id.as_str(), revision_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !revision_exists {
+            return Err(StoreError::InvalidInput("source capture references an unknown revision"));
+        }
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT payload_json, payload_digest FROM revision_sources
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((stored_json, stored_digest)) = existing {
+            if stored_json != payload_json || stored_digest != payload_digest.as_str() {
+                return Err(StoreError::RevisionSourceConflict(revision_id.as_str().to_owned()));
+            }
+        } else {
+            tx.execute(
+                "INSERT INTO revision_sources(project_id, revision_id, payload_json, payload_digest)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    project_id.as_str(),
+                    revision_id.as_str(),
+                    payload_json,
+                    payload_digest.as_str()
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(StoredRevisionSource {
+            project_id: project_id.clone(),
+            revision_id: revision_id.clone(),
+            source: source.clone(),
+            payload_digest,
+        })
+    }
+
+    /// Load and integrity-check the immutable source identity for a revision.
+    pub fn load_revision_source(
+        &self,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+    ) -> Result<Option<StoredRevisionSource>, StoreError> {
+        let row: Option<(String, String)> = self
+            .connection
+            .query_row(
+                "SELECT payload_json, payload_digest FROM revision_sources
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((payload_json, stored_digest)) = row else {
+            return Ok(None);
+        };
+        let source: SourceSnapshot = serde_json::from_str(&payload_json)?;
+        let actual_digest = canonical_digest(&source)?;
+        if actual_digest.as_str() != stored_digest {
+            return Err(StoreError::InvalidInput("revision source payload digest mismatch"));
+        }
+        Ok(Some(StoredRevisionSource {
+            project_id: project_id.clone(),
+            revision_id: revision_id.clone(),
+            source,
+            payload_digest: ContentDigest::parse(stored_digest)
+                .map_err(|_| StoreError::InvalidInput("invalid stored revision source digest"))?,
+        }))
     }
 
     /// Register a verified immutable artifact and link it to persisted evidence.
