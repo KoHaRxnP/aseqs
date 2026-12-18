@@ -52,7 +52,6 @@ fn ledger_gc_execution_rejects_approval_at_exact_expiry_boundary() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-
 #[test]
 fn ledger_gc_execution_rejects_revoked_approval_without_retirement_intent() {
     let root = std::env::temp_dir().join(format!("aseqs-revoked-approval-{}", Uuid::now_v7()));
@@ -89,7 +88,10 @@ fn ledger_gc_execution_rejects_revoked_approval_without_retirement_intent() {
         "must not execute revoked approval",
     );
 
-    assert!(result.is_err(), "revoked approval must not authorize deletion");
+    assert!(
+        result.is_err(),
+        "revoked approval must not authorize deletion"
+    );
     assert!(
         artifacts.object_path(&digest).unwrap().is_file(),
         "revocation must leave the CAS object intact"
