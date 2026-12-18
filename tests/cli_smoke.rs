@@ -95,7 +95,9 @@ fn cli_initializes_revision_assesses_and_loads_report() {
             "--policy",
             policy_path.to_str().expect("policy path should be UTF-8"),
             "--evidence",
-            evidence_path.to_str().expect("evidence path should be UTF-8"),
+            evidence_path
+                .to_str()
+                .expect("evidence path should be UTF-8"),
         ],
     );
     assert!(
@@ -159,7 +161,10 @@ fn cli_initializes_revision_assesses_and_loads_report() {
         loaded_json["output_digest"],
         assessment_json["output_digest"]
     );
-    assert_eq!(loaded_json["source_digest"], assessment_json["source_digest"]);
+    assert_eq!(
+        loaded_json["source_digest"],
+        assessment_json["source_digest"]
+    );
 
     let duplicate_init = run_cli(&directory, &["init"]);
     assert!(!duplicate_init.status.success());
