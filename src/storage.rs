@@ -2464,7 +2464,7 @@ mod tests {
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"approval ledger candidate").unwrap();
-        let plan = store.plan_artifact_gc(&artifacts, i64::MAX as u64).unwrap();
+        let plan = store.plan_artifact_gc(&artifacts, 2_000_000_000).unwrap();
         let approval = store
             .approve_artifact_gc_candidate(
                 &artifacts,
@@ -2540,7 +2540,7 @@ mod tests {
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let digest = artifacts.put(b"first candidate").unwrap();
-        let stale_plan = store.plan_artifact_gc(&artifacts, i64::MAX as u64).unwrap();
+        let stale_plan = store.plan_artifact_gc(&artifacts, 2_000_000_000).unwrap();
         let _new_object = artifacts.put(b"changes inventory after plan").unwrap();
 
         assert!(
@@ -2556,7 +2556,7 @@ mod tests {
                 )
                 .is_err()
         );
-        let fresh_plan = store.plan_artifact_gc(&artifacts, i64::MAX as u64).unwrap();
+        let fresh_plan = store.plan_artifact_gc(&artifacts, 2_000_000_000).unwrap();
         assert!(
             store
                 .approve_artifact_gc_candidate(
@@ -2597,7 +2597,7 @@ mod tests {
             entry.identifier == orphan.as_str() && entry.blocker == ArtifactGcBlocker::TooRecent
         }));
 
-        let eligible_plan = store.plan_artifact_gc(&artifacts, i64::MAX as u64).unwrap();
+        let eligible_plan = store.plan_artifact_gc(&artifacts, 2_000_000_000).unwrap();
         assert_eq!(eligible_plan.candidates.len(), 1);
         assert_eq!(eligible_plan.candidates[0].digest, orphan);
         assert!(!eligible_plan.candidates[0].database_metadata_present);
