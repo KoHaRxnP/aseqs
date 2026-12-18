@@ -6,7 +6,9 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    artifact_store::{ArtifactInventoryIntegrity, ArtifactLifecycleGuard, ArtifactStore, ArtifactStoreError},
+    artifact_store::{
+        ArtifactInventoryIntegrity, ArtifactLifecycleGuard, ArtifactStore, ArtifactStoreError,
+    },
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
         Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
