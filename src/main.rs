@@ -2,11 +2,13 @@ use std::{
     env,
     error::Error,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process,
 };
 
-use aseqs::{ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore};
+use aseqs::{
+    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, validate_evidence_set,
+};
 use serde::{Deserialize, Serialize};
 
 const STATE_DIR: &str = ".aseqs";
@@ -153,10 +155,16 @@ fn assess(
     let evidence: Vec<Evidence> = read_json(evidence_path)?;
 
     let mut store = open_store()?;
+    let mut combined_evidence = store.load_evidence(&config.project_id)?;
     for item in &evidence {
         if item.project_id != config.project_id {
             return Err(format!("evidence {} belongs to a different project", item.id).into());
         }
+        combined_evidence.push(item.clone());
+    }
+    validate_evidence_set(&combined_evidence)?;
+
+    for item in &evidence {
         store.append_evidence(item)?;
     }
 
