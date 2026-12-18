@@ -1,10 +1,4 @@
-use std::{
-    env,
-    error::Error,
-    fs,
-    path::Path,
-    process,
-};
+use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, validate_evidence_set,
@@ -56,7 +50,12 @@ fn run() -> Result<(), Box<dyn Error>> {
             if args.next().is_some() {
                 return Err("unexpected argument; run 'aseqs help' for usage".into());
             }
-            assess(&revision, &policy_path, &evidence_path, output_path.as_deref())
+            assess(
+                &revision,
+                &policy_path,
+                &evidence_path,
+                output_path.as_deref(),
+            )
         }
         "report" => {
             let Some(assessment_id) = args.next() else {
@@ -205,9 +204,7 @@ fn load_project_config() -> Result<ProjectConfig, Box<dyn Error>> {
 }
 
 fn open_store() -> Result<SqliteStore, Box<dyn Error>> {
-    Ok(SqliteStore::open(
-        Path::new(STATE_DIR).join(DATABASE_FILE),
-    )?)
+    Ok(SqliteStore::open(Path::new(STATE_DIR).join(DATABASE_FILE))?)
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: impl AsRef<Path>) -> Result<T, Box<dyn Error>> {
