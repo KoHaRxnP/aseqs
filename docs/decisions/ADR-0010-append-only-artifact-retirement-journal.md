@@ -88,7 +88,7 @@ If the process crashes after authorization but before unlinking, recovery sees a
 
 If the object exists, it is unlinked and the containing directory is synced on Unix before a completion event is appended and committed. If the object is already absent while the latest event is `deletion_authorized`, the method treats this as the crash window after unlink and before journal completion, and appends `deletion_completed` without attempting another unlink.
 
-If unlink fails while the object remains present, a `deletion_failed` event is appended and committed. If unlink succeeded but directory syncing reports an error, the authorization remains the latest durable journal state; a subsequent recovery call observes the absent object and records completion.
+If unlink fails while the object remains present, a `deletion_failed` event is appended and committed. If the namespace entry remains but is no longer a valid regular CAS object (for example, it was replaced with a directory), the validation failure is also recorded as `deletion_failed` rather than escaping before the journal can capture the failed state. If unlink succeeded but directory syncing reports an error, the authorization remains the latest durable journal state; a subsequent recovery call observes the absent object and records completion.
 
 The operation retains `artifact_objects` and all evidence history. A completed digest is terminal and cannot be retired again or reattached. The method is idempotent after completion.
 
@@ -129,7 +129,8 @@ Implemented:
 - child-process abort test for the unlink-before-completion-event crash window;
 - caller-approved GC execution that recomputes eligibility, resumes valid journal states, and revalidates every destructive transition;
 - stale-plan rejection test where an object becomes referenced after the original dry-run plan;
-- tests for immutability, authorization, reattachment prevention, rejection of recent or referenced objects, and the unlink/SQLite-commit crash window.
+- tests for immutability, authorization, reattachment prevention, rejection of recent or referenced objects, and the unlink/SQLite-commit crash window;
+- non-regular namespace-entry failure coverage for both the journal collector and approval-ledger executor.
 
 Not implemented:
 
