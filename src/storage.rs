@@ -334,6 +334,21 @@ pub struct ArtifactRetirementEvent {
     pub reason: String,
 }
 
+/// One artifact that startup recovery could not safely complete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactRetirementRecoveryFailure {
+    pub digest: ContentDigest,
+    pub error: String,
+}
+
+/// Summary of an explicit startup scan for authorized but unfinished retirements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactRetirementRecoveryReport {
+    pub attempted: usize,
+    pub completed: Vec<ArtifactRetirementEvent>,
+    pub failures: Vec<ArtifactRetirementRecoveryFailure>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAssessment {
     pub id: String,
@@ -1002,6 +1017,68 @@ impl SqliteStore {
         append_retirement_event_tx(&tx, &completed)?;
         tx.commit()?;
         Ok(completed)
+    }
+
+    /// Recover every digest whose latest journal event is deletion_authorized.
+    ///
+    /// Call this explicitly during application startup after opening both the
+    /// SQLite store and the corresponding ArtifactStore. Each digest is
+    /// reconciled independently; an integrity or filesystem failure for one
+    /// object is reported without preventing recovery of the others.
+    pub fn recover_authorized_artifact_retirements(
+        &mut self,
+        artifacts: &ArtifactStore,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+    ) -> Result<ArtifactRetirementRecoveryReport, StoreError> {
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput(
+                "retirement recovery reason must not be empty",
+            ));
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT event.digest
+             FROM artifact_retirement_events AS event
+             WHERE event.state = 'deletion_authorized'
+               AND event.inserted_sequence = (
+                   SELECT MAX(latest.inserted_sequence)
+                   FROM artifact_retirement_events AS latest
+                   WHERE latest.digest = event.digest
+               )
+             ORDER BY event.digest",
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut pending = Vec::new();
+        for row in rows {
+            let value = row?;
+            pending.push(
+                ContentDigest::parse(value)
+                    .map_err(|_| StoreError::InvalidInput("stored retirement digest is invalid"))?,
+            );
+        }
+        drop(statement);
+
+        let attempted = pending.len();
+        let mut report = ArtifactRetirementRecoveryReport {
+            attempted,
+            completed: Vec::new(),
+            failures: Vec::new(),
+        };
+        for digest in pending {
+            match self.collect_authorized_artifact(
+                artifacts,
+                &digest,
+                recorded_at_unix_seconds,
+                reason,
+            ) {
+                Ok(event) => report.completed.push(event),
+                Err(error) => report.failures.push(ArtifactRetirementRecoveryFailure {
+                    digest,
+                    error: error.to_string(),
+                }),
+            }
+        }
+        Ok(report)
     }
 
     /// Load the append-only retirement history for one digest.
