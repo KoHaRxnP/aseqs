@@ -558,6 +558,42 @@ impl SqliteStore {
         )?)
     }
 
+    /// Atomically register a new revision and bind its first source snapshot.
+    pub fn register_captured_revision(
+        &mut self,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        source: &SourceSnapshot,
+    ) -> Result<StoredRevisionSource, StoreError> {
+        let payload_json = String::from_utf8(canonical_json(source)?)
+            .map_err(|_| StoreError::InvalidInput("canonical source JSON is not UTF-8"))?;
+        let payload_digest = canonical_digest(source)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO revisions(id, project_id) VALUES (?1, ?2)",
+            params![revision_id.as_str(), project_id.as_str()],
+        )?;
+        tx.execute(
+            "INSERT INTO revision_sources(project_id, revision_id, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                project_id.as_str(),
+                revision_id.as_str(),
+                payload_json,
+                payload_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(StoredRevisionSource {
+            project_id: project_id.clone(),
+            revision_id: revision_id.clone(),
+            source: source.clone(),
+            payload_digest,
+        })
+    }
+
     /// Bind an immutable Git/worktree snapshot to a registered revision.
     /// Repeating the exact same capture is idempotent; a different capture
     /// requires a new revision identity.
