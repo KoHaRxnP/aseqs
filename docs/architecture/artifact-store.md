@@ -69,6 +69,18 @@ The orchestrator can resume an existing `candidate_recorded` or `deletion_author
 
 This is an execution primitive, not a policy engine or approval system. The caller remains responsible for obtaining and preserving the approval decision. Audit reports and dry-run plans are advisory evidence, never deletion authorization.
 
+### Approval ledger
+
+Migration 5 adds the append-only `artifact_gc_approval_events` ledger. An approval is a durable event with an `apr_` identifier and an `aev_` event identifier. It records the digest, actor label, rationale, explicit recorded timestamp, optional expiry, cutoff, the canonical digest of the complete GC plan, and the canonical digest of the individual candidate.
+
+`SqliteStore::approve_artifact_gc_candidate` accepts a dry-run plan and refuses to record approval unless a freshly recomputed plan has the same canonical digest and still contains the requested candidate. This makes approval specific to the reviewed inventory snapshot rather than a generic permission to delete a digest later.
+
+`SqliteStore::revoke_artifact_gc_approval` appends a revocation event. It never edits or deletes the original approval. Approval history is loaded in insertion order and validated for identifier format, action ordering, immutable snapshot fields, and timestamp consistency.
+
+`SqliteStore::execute_ledger_approved_artifact_gc` is the ledger-backed execution entry point. It rejects unknown, revoked, expired, and stale approvals. It rechecks both the complete plan digest and candidate digest before beginning retirement. At the physical unlink boundary, while holding the exclusive artifact lifecycle lock and an IMMEDIATE SQLite transaction, it rechecks that the approval is still active and unexpired, that its snapshot matches, that the artifact content still hashes to the requested digest, and that there are still no evidence references.
+
+The actor field is caller-supplied audit metadata, not authenticated identity. This ledger does not provide cryptographic signatures, user authentication, role-based access control, or a durable external approval workflow. A trusted application boundary must authenticate the actor and control who may call approval and revocation APIs. The legacy digest-list execution API remains a lower-level caller-authorized primitive; applications that require durable approval evidence should use the ledger-backed API.
+
 ### Physical collection API
 
 - `SqliteStore::collect_authorized_artifact(&artifact_store, digest, recorded_at_unix_seconds, reason)`
