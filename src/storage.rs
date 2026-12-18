@@ -1047,7 +1047,9 @@ impl SqliteStore {
             actor: actor.trim().to_owned(),
             rationale: rationale.trim().to_owned(),
             recorded_at_unix_seconds,
-            expires_at_unix_seconds: original.expires_at_unix_seconds,
+            // The original expiry remains in the approval event. A revocation
+            // event has no expiry of its own and may be recorded after expiry.
+            expires_at_unix_seconds: None,
         };
         append_gc_approval_event_tx(&tx, &event)?;
         tx.commit()?;
@@ -1919,7 +1921,9 @@ fn append_gc_approval_event_tx(
         .map(i64::try_from)
         .transpose()
         .map_err(|_| StoreError::InvalidInput("approval expiry exceeds SQLite range"))?;
-    if expires_at.is_some_and(|expiry| expiry < recorded_at) {
+    if event.action == ArtifactGcApprovalAction::Approved
+        && expires_at.is_some_and(|expiry| expiry < recorded_at)
+    {
         return Err(StoreError::InvalidInput(
             "approval expiry must not precede its recorded timestamp",
         ));
@@ -2089,7 +2093,7 @@ fn load_gc_approval_events_tx(
                 || previous.plan_digest != event.plan_digest
                 || previous.candidate_digest != event.candidate_digest
                 || previous.cutoff_unix_seconds != event.cutoff_unix_seconds
-                || previous.expires_at_unix_seconds != event.expires_at_unix_seconds
+                || event.expires_at_unix_seconds.is_some()
                 || event.recorded_at_unix_seconds < previous.recorded_at_unix_seconds
             {
                 return Err(StoreError::InvalidInput(
