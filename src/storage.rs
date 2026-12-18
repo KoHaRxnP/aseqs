@@ -2239,6 +2239,8 @@ impl SqliteStore {
     }
 
     /// Persist an assessment only when every input evidence record already exists unchanged.
+    /// Legacy compatibility path for assessments without a captured source identity.
+    /// New CLI and integration workflows should use assess_and_store_bound.
     pub fn assess_and_store(
         &mut self,
         assessment_id: &str,
