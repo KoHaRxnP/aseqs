@@ -31,7 +31,7 @@ A revocation is a new event with the same approval identifier and immutable snap
 
 `revoke_artifact_gc_approval` appends a revocation event. `load_artifact_gc_approval_events` validates the complete ordered history, including identifiers, action ordering, immutable fields, timestamps, and expiry semantics.
 
-`SqliteStore::execute_artifact_gc_approval` consumes one approval ID and performs the destructive operation under one CAS exclusive lifecycle lock and one SQLite IMMEDIATE transaction. It rejects unknown, revoked, expired, stale-plan, and stale-candidate approvals. It recomputes the plan while holding both locks, verifies zero evidence references and the retirement journal transition, records candidate/deletion intent, then reloads the approval history immediately before unlink. The SQLite write transaction serializes concurrent revocation commits through the unlink boundary.
+`SqliteStore::execute_artifact_gc_approval` consumes one approval ID under one CAS exclusive lifecycle lock. Its first SQLite IMMEDIATE transaction rejects unknown, revoked, expired, stale-plan, and stale-candidate approvals; recomputes the plan; verifies zero evidence references and the retirement journal transition; and records candidate/deletion intent. It commits `deletion_authorized` before unlink. The durable authorization event is the execution linearization point: a revocation committed before that event prevents execution, while a revocation committed afterward does not cancel an already-authorized in-flight retirement. A second SQLite IMMEDIATE transaction records completion or failure. If the process exits or the completion transaction fails after unlink, the already-committed authorization remains available to startup recovery.
 
 ## Consequences
 
@@ -54,4 +54,4 @@ A revocation is a new event with the same approval identifier and immutable snap
 
 ## Validation
 
-Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals.
+Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, approval-history loading, successful ledger-backed deletion, and rejection of revoked and expired approvals. The unlink protocol is deliberately ordered so the durable authorization commit precedes the filesystem mutation; process-crash and injected commit-failure coverage remain follow-up work.
