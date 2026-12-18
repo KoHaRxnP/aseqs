@@ -56,3 +56,8 @@ Loading a source identity recomputes its canonical payload digest. The digest de
 ## Trust interpretation
 
 A source snapshot proves only which inputs ASEQS captured under this contract. It does not prove that those inputs are safe, complete for a particular build, or sufficient to reproduce the build. Build environments, toolchains, environment variables, external dependencies, generated inputs, and submodule contents need separate provenance records.
+
+
+## Assessment-to-source binding
+
+The CLI does not assess an opaque logical revision. It requires a previously captured and integrity-checked source identity. Migration 7 adds the append-only `assessment_revision_sources` relation, binding each source-aware assessment to the exact `revision_sources.payload_digest` used. The source digest is included in the `aseqs-assessment-input/v2` digest contract. Loading a report verifies the association and revalidates the source payload digest. Older library-level assessments created without a source binding remain readable under the v1 input-digest contract for compatibility; the CLI does not create new unbound assessments.
