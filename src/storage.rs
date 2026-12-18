@@ -1969,7 +1969,8 @@ fn append_gc_approval_event_tx(
                 || plan_digest != event.plan_digest.as_str()
                 || candidate_digest != event.candidate_digest.as_str()
                 || u64::try_from(cutoff).ok() != Some(event.cutoff_unix_seconds)
-                || u64::try_from(approved_at).is_ok_and(|value| recorded_at_unix_seconds_before(value, event.recorded_at_unix_seconds))
+                || u64::try_from(approved_at)
+                    .map_or(true, |value| event.recorded_at_unix_seconds < value)
             {
                 return Err(StoreError::InvalidInput(
                     "revocation does not match the active approval",
@@ -1999,115 +2000,6 @@ fn append_gc_approval_event_tx(
         ],
     )?;
     Ok(())
-}
-
-fn recorded_at_unix_seconds_before(approved_at: u64, revoked_at: u64) -> bool {
-    revoked_at < approved_at
-}
-
-fn load_gc_approval_events(
-    connection: &Connection,
-    approval_id: &str,
-) -> Result<Vec<ArtifactGcApprovalEvent>, StoreError> {
-    let mut statement = connection.prepare(
-        "SELECT event_id, approval_id, digest, action, plan_digest, candidate_digest,
-                cutoff_unix_seconds, actor, rationale, recorded_at_unix_seconds,
-                expires_at_unix_seconds
-         FROM artifact_gc_approval_events
-         WHERE approval_id = ?1 ORDER BY inserted_sequence",
-    )?;
-    let rows = statement.query_map(params![approval_id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, String>(4)?,
-            row.get::<_, String>(5)?,
-            row.get::<_, i64>(6)?,
-            row.get::<_, String>(7)?,
-            row.get::<_, String>(8)?,
-            row.get::<_, i64>(9)?,
-            row.get::<_, Option<i64>>(10)?,
-        ))
-    })?;
-    let mut events = Vec::new();
-    for row in rows {
-        let (
-            event_id,
-            stored_approval_id,
-            digest,
-            action,
-            plan_digest,
-            candidate_digest,
-            cutoff,
-            actor,
-            rationale,
-            recorded_at,
-            expires_at,
-        ) = row?;
-        validate_prefixed_uuid(&event_id, "aev")?;
-        validate_prefixed_uuid(&stored_approval_id, "apr")?;
-        if stored_approval_id != approval_id || actor.trim().is_empty() || rationale.trim().is_empty()
-        {
-            return Err(StoreError::InvalidInput(
-                "stored artifact GC approval event is invalid",
-            ));
-        }
-        let cutoff_unix_seconds = u64::try_from(cutoff)
-            .map_err(|_| StoreError::InvalidInput("negative approval cutoff"))?;
-        let recorded_at_unix_seconds = u64::try_from(recorded_at)
-            .map_err(|_| StoreError::InvalidInput("negative approval timestamp"))?;
-        let expires_at_unix_seconds = expires_at
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| StoreError::InvalidInput("negative approval expiry"))?;
-        if expires_at_unix_seconds
-            .is_some_and(|expiry| expiry < recorded_at_unix_seconds)
-        {
-            return Err(StoreError::InvalidInput("stored approval expiry is invalid"));
-        }
-        let event = ArtifactGcApprovalEvent {
-            event_id,
-            approval_id: stored_approval_id,
-            digest: ContentDigest::parse(digest)
-                .map_err(|_| StoreError::InvalidInput("stored approval digest is invalid"))?,
-            action: ArtifactGcApprovalAction::parse(&action)?,
-            plan_digest: ContentDigest::parse(plan_digest)
-                .map_err(|_| StoreError::InvalidInput("stored approval plan digest is invalid"))?,
-            candidate_digest: ContentDigest::parse(candidate_digest).map_err(|_| {
-                StoreError::InvalidInput("stored approval candidate digest is invalid")
-            })?,
-            cutoff_unix_seconds,
-            actor,
-            rationale,
-            recorded_at_unix_seconds,
-            expires_at_unix_seconds,
-        };
-        if events.is_empty() && event.action != ArtifactGcApprovalAction::Approved {
-            return Err(StoreError::InvalidInput(
-                "approval history must begin with approval",
-            ));
-        }
-        if !events.is_empty() {
-            let previous = events.last().expect("nonempty approval history");
-            if previous.action != ArtifactGcApprovalAction::Approved
-                || event.action != ArtifactGcApprovalAction::Revoked
-                || previous.digest != event.digest
-                || previous.plan_digest != event.plan_digest
-                || previous.candidate_digest != event.candidate_digest
-                || previous.cutoff_unix_seconds != event.cutoff_unix_seconds
-                || previous.expires_at_unix_seconds != event.expires_at_unix_seconds
-                || event.recorded_at_unix_seconds < previous.recorded_at_unix_seconds
-            {
-                return Err(StoreError::InvalidInput(
-                    "stored artifact GC approval history is inconsistent",
-                ));
-            }
-        }
-        events.push(event);
-    }
-    Ok(events)
 }
 
 fn load_gc_approval_events_tx(
