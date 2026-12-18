@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    artifact_store::{ArtifactInventoryIntegrity, ArtifactStore, ArtifactStoreError},
+    artifact_store::{ArtifactInventoryIntegrity, ArtifactLifecycleGuard, ArtifactStore, ArtifactStoreError},
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
         Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
@@ -1071,6 +1071,32 @@ impl SqliteStore {
         recorded_at_unix_seconds: u64,
         reason: &str,
     ) -> Result<ArtifactRetirementEvent, StoreError> {
+        self.execute_artifact_gc_approval_with_removal(
+            artifacts,
+            approval_id,
+            now_unix_seconds,
+            recorded_at_unix_seconds,
+            reason,
+            |store, lifecycle, digest| store.remove_with_lock(lifecycle, digest),
+        )
+    }
+
+    fn execute_artifact_gc_approval_with_removal<F>(
+        &mut self,
+        artifacts: &ArtifactStore,
+        approval_id: &str,
+        now_unix_seconds: u64,
+        recorded_at_unix_seconds: u64,
+        reason: &str,
+        remove: F,
+    ) -> Result<ArtifactRetirementEvent, StoreError>
+    where
+        F: FnOnce(
+            &ArtifactStore,
+            &ArtifactLifecycleGuard,
+            &ContentDigest,
+        ) -> Result<bool, ArtifactStoreError>,
+    {
         validate_prefixed_uuid(approval_id, "apr")?;
         if reason.trim().is_empty() {
             return Err(StoreError::InvalidInput(
@@ -1351,7 +1377,7 @@ impl SqliteStore {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        if let Err(removal_error) = artifacts.remove_with_lock(&lifecycle, digest) {
+        if let Err(removal_error) = remove(artifacts, &lifecycle, digest) {
             // remove_with_lock may report a directory-sync failure after unlink.
             // If the object remains, record failure. If it is absent, leave the
             // durable authorization as the recovery marker.
@@ -3021,6 +3047,66 @@ mod tests {
                 .unwrap(),
             vec![approval]
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ledger_backed_gc_records_failure_when_unlink_is_rejected() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-gc-ledger-unlink-failure-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"ledger-backed unlink failure").unwrap();
+        let lifecycle = artifacts.lock_shared().unwrap();
+        let cutoff = artifacts
+            .modified_unix_seconds_with_lock(&lifecycle, &digest)
+            .unwrap();
+        drop(lifecycle);
+        let plan = store.plan_artifact_gc(&artifacts, cutoff).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator",
+                "approve unlink failure test",
+                1_800_000_000,
+                None,
+            )
+            .unwrap();
+
+        let result = store.execute_artifact_gc_approval_with_removal(
+            &artifacts,
+            &approval.approval_id,
+            1_800_000_001,
+            1_800_000_002,
+            "injected unlink rejection",
+            |_store, _lifecycle, _digest| {
+                Err(ArtifactStoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "injected unlink rejection",
+                )))
+            },
+        );
+
+        assert!(matches!(
+            result,
+            Err(StoreError::Artifact(ArtifactStoreError::Io(ref error)))
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+        assert!(artifacts.object_path(&digest).unwrap().is_file());
+        let history = store.load_artifact_retirement_events(&digest).unwrap();
+        assert_eq!(
+            history.iter().map(|event| event.state).collect::<Vec<_>>(),
+            vec![
+                ArtifactRetirementState::CandidateRecorded,
+                ArtifactRetirementState::DeletionAuthorized,
+                ArtifactRetirementState::DeletionFailed,
+            ]
+        );
+        assert!(history[2].reason.contains("injected unlink rejection"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
