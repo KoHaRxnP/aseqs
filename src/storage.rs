@@ -2232,7 +2232,14 @@ impl SqliteStore {
         revision_id: &RevisionId,
         evidence: &[Evidence],
     ) -> Result<StoredAssessment, StoreError> {
-        self.assess_and_store_inner(assessment_id, policy, project_id, revision_id, evidence, None)
+        self.assess_and_store_inner(
+            assessment_id,
+            policy,
+            project_id,
+            revision_id,
+            evidence,
+            None,
+        )
     }
 
     /// Persist an assessment only when its revision has an integrity-checked source identity.
@@ -2244,11 +2251,11 @@ impl SqliteStore {
         revision_id: &RevisionId,
         evidence: &[Evidence],
     ) -> Result<StoredAssessment, StoreError> {
-        let source = self
-            .load_revision_source(project_id, revision_id)?
-            .ok_or(StoreError::InvalidInput(
-                "assessment revision has no captured source identity",
-            ))?;
+        let source =
+            self.load_revision_source(project_id, revision_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "assessment revision has no captured source identity",
+                ))?;
         self.assess_and_store_inner(
             assessment_id,
             policy,
@@ -2478,9 +2485,9 @@ impl SqliteStore {
         }
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
-            source_digest: row.8.map(ContentDigest::parse)
-                .transpose()
-                .map_err(|_| StoreError::InvalidInput("stored assessment source digest is invalid"))?,
+            source_digest: row.8.map(ContentDigest::parse).transpose().map_err(|_| {
+                StoreError::InvalidInput("stored assessment source digest is invalid")
+            })?,
             policy_digest: ContentDigest::parse(row.1)
                 .map_err(|_| StoreError::InvalidInput("stored policy digest is invalid"))?,
             input_digest: ContentDigest::parse(row.2)
