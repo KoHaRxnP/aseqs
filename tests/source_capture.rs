@@ -129,16 +129,19 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
     };
     let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
     let mut store = SqliteStore::open_in_memory().expect("store should open");
-    store
-        .create_project(&project_id)
-        .expect("project should be created");
+    store.create_project(&project_id).expect("project should be created");
     store
         .register_captured_revision(&project_id, &revision_id, &source)
         .expect("captured revision should be registered");
 
-    let stored = store
-        .assess_and_store_bound(&assessment_id, &policy, &project_id, &revision_id, &[])
-        .expect("assessment should persist with source binding");
+    let stored = store.assess_and_store_bound(
+        &assessment_id,
+        &policy,
+        &project_id,
+        &revision_id,
+        &[],
+    )
+    .expect("assessment should persist with source binding");
     let source_digest = store
         .load_revision_source(&project_id, &revision_id)
         .unwrap()
