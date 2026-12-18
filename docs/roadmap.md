@@ -41,7 +41,9 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Persist evidence append-only in SQLite with transactional uniqueness and supersession constraints.
 - [x] Implement content-addressed artifact writes, reads, deduplication, and digest verification.
 - [x] Add caller-approved GC execution with fresh-plan recomputation, per-stage revalidation, and per-digest outcomes.
-- [ ] Integrate audit evidence, durable approval records, operator reporting, and automatic maintenance scheduling into a complete GC workflow.
+- [x] Persist append-only GC approval and revocation events bound to exact plan/candidate snapshots.
+- [ ] Consume approval-ledger records in GC execution and revalidate approval status at the unlink boundary.
+- [ ] Integrate audit evidence, operator reporting, and automatic maintenance scheduling into a complete GC workflow.
 - [x] Implement read-only CAS/SQLite integrity audit with explicit orphan, missing, corrupt, invalid-path, and staging findings.
 - [x] Persist immutable artifact metadata and evidence-to-artifact references in SQLite.
 - [x] Add store-scoped advisory shared locking for CAS publication, reads, inventory/audit snapshots, and artifact attachment through SQLite commit.
