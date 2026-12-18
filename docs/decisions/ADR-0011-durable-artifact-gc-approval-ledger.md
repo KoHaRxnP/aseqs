@@ -6,9 +6,9 @@
 
 ## Context
 
-The artifact retirement journal records candidate, authorization, completion, and failure transitions. The caller-approved GC executor previously accepted a list of digests, but the approval itself lived outside ASEQS. Consequently, the database could prove that deletion was authorized by the API call sequence, but could not preserve who approved the operation, why it was approved, or which exact dry-run inventory had been reviewed.
+The artifact retirement journal records candidate, authorization, completion, and failure transitions. The caller-approved GC executor accepts a list of digests, but the approval itself previously lived outside ASEQS. Consequently, ASEQS could not preserve who approved an operation, why it was approved, or which exact dry-run inventory had been reviewed.
 
-A durable approval record must not become a reusable blanket permission. It must be bound to the exact plan and candidate snapshot, expire when requested, be revocable without rewriting history, and be checked again at the destructive boundary.
+A durable approval record must not become a reusable blanket permission. It should be bound to the exact plan and candidate snapshot, support an explicit expiry, and be revocable without rewriting history.
 
 ## Decision
 
@@ -29,9 +29,9 @@ A revocation is a new event with the same approval identifier and immutable snap
 
 `approve_artifact_gc_candidate` recomputes the plan and requires its canonical digest to match the supplied plan before recording approval. It also verifies that the requested digest remains a candidate.
 
-`execute_ledger_approved_artifact_gc` accepts approval identifiers, not raw digests. It rejects unknown, revoked, expired, and stale approvals. It checks the plan and candidate digests again before retirement. At the physical unlink boundary, the collector holds the exclusive artifact lifecycle lock and an IMMEDIATE SQLite transaction, then rechecks the latest approval event, expiry, digest binding, object content digest, size, and reference count. A concurrent revocation writer cannot commit between this final check and the unlink/retirement completion transaction.
+`revoke_artifact_gc_approval` appends a revocation event. `load_artifact_gc_approval_events` validates the complete ordered history, including identifiers, action ordering, immutable fields, timestamps, and expiry semantics.
 
-The older digest-list executor remains available as a lower-level primitive for callers that manage authorization externally. Applications that require durable approval provenance must use the ledger-backed API.
+The approval ledger is a persistence and audit primitive only. The current physical GC execution API does not yet consume these approval records. A subsequent implementation must integrate the ledger into GC execution, reject unknown/revoked/expired/stale approvals, and recheck the active approval at the unlink boundary before claiming ledger-backed authorization.
 
 ## Consequences
 
@@ -40,17 +40,18 @@ The older digest-list executor remains available as a lower-level primitive for 
 - Approval rationale and actor labels are preserved in append-only history.
 - Revocation does not erase the original approval.
 - Approval is tied to a canonical plan and candidate snapshot.
-- Expired, revoked, or stale approvals cannot pass the ledger-backed execution path.
-- The active approval is rechecked while the destructive SQLite transaction is held.
+- Expiry is explicit and does not depend on hidden wall-clock reads.
+- Tests can verify immutable records and revocation history.
 
 ### Limitations
 
 - Actor labels are supplied by the caller and are not authenticated.
 - The ledger is not a digital signature or non-repudiation system.
+- The ledger is not yet wired into physical GC execution.
 - Role-based authorization, external identity integration, and operator-facing approval UI remain future work.
 - The full plan digest intentionally makes approval conservative: unrelated inventory changes can invalidate an approval and require a fresh review.
 - SQLite triggers protect against ordinary application writes, not privileged direct modification of the database file.
 
 ## Validation
 
-Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, successful ledger-backed collection, and refusal of revoked, expired, and stale approvals.
+Tests cover approval creation, plan snapshot binding, invalid expiry, append-only update/delete rejection, revocation, duplicate revocation rejection, and approval-history loading.
