@@ -213,6 +213,26 @@ CREATE TRIGGER revision_sources_no_delete BEFORE DELETE ON revision_sources
 BEGIN SELECT RAISE(ABORT, 'append-only revision source identity'); END;
 "#,
     ),
+    (
+        7,
+        r#"
+CREATE TABLE assessment_revision_sources (
+    assessment_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    source_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(assessment_id) REFERENCES assessments(id),
+    FOREIGN KEY(project_id, revision_id) REFERENCES revision_sources(project_id, revision_id)
+);
+CREATE TRIGGER assessment_revision_sources_no_update
+BEFORE UPDATE ON assessment_revision_sources
+BEGIN SELECT RAISE(ABORT, 'append-only assessment source bindings'); END;
+CREATE TRIGGER assessment_revision_sources_no_delete
+BEFORE DELETE ON assessment_revision_sources
+BEGIN SELECT RAISE(ABORT, 'append-only assessment source bindings'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -490,6 +510,7 @@ pub struct StoredRevisionSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredAssessment {
     pub id: String,
+    pub source_digest: Option<ContentDigest>,
     pub policy_digest: ContentDigest,
     pub input_digest: ContentDigest,
     pub output_digest: ContentDigest,
@@ -2210,6 +2231,42 @@ impl SqliteStore {
         revision_id: &RevisionId,
         evidence: &[Evidence],
     ) -> Result<StoredAssessment, StoreError> {
+        self.assess_and_store_inner(assessment_id, policy, project_id, revision_id, evidence, None)
+    }
+
+    /// Persist an assessment only when its revision has an integrity-checked source identity.
+    pub fn assess_and_store_bound(
+        &mut self,
+        assessment_id: &str,
+        policy: &Policy,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        evidence: &[Evidence],
+    ) -> Result<StoredAssessment, StoreError> {
+        let source = self
+            .load_revision_source(project_id, revision_id)?
+            .ok_or(StoreError::InvalidInput(
+                "assessment revision has no captured source identity",
+            ))?;
+        self.assess_and_store_inner(
+            assessment_id,
+            policy,
+            project_id,
+            revision_id,
+            evidence,
+            Some(source.payload_digest),
+        )
+    }
+
+    fn assess_and_store_inner(
+        &mut self,
+        assessment_id: &str,
+        policy: &Policy,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        evidence: &[Evidence],
+        source_digest: Option<ContentDigest>,
+    ) -> Result<StoredAssessment, StoreError> {
         validate_prefixed_uuid(assessment_id, "ast")?;
         policy.validate()?;
         let assessment = evaluate(policy, project_id, revision_id, evidence)?;
@@ -2272,10 +2329,35 @@ impl SqliteStore {
                 params![assessment_id, item.id],
             )?;
         }
+        if let Some(source_digest) = &source_digest {
+            let persisted_source_digest: String = tx.query_row(
+                "SELECT payload_digest FROM revision_sources
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| row.get(0),
+            )?;
+            if persisted_source_digest != source_digest.as_str() {
+                return Err(StoreError::InvalidInput(
+                    "revision source identity changed during assessment",
+                ));
+            }
+            tx.execute(
+                "INSERT INTO assessment_revision_sources
+                 (assessment_id, project_id, revision_id, source_digest)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    assessment_id,
+                    project_id.as_str(),
+                    revision_id.as_str(),
+                    source_digest.as_str()
+                ],
+            )?;
+        }
         tx.commit()?;
 
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
+            source_digest,
             policy_digest,
             input_digest,
             output_digest,
@@ -2288,9 +2370,11 @@ impl SqliteStore {
             .connection
             .query_row(
                 "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
-                    a.payload_json, p.payload_json, a.project_id, a.revision_id
+                    a.payload_json, p.payload_json, a.project_id, a.revision_id,
+                    ars.source_digest
              FROM assessments a
              JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
+             LEFT JOIN assessment_revision_sources ars ON ars.assessment_id = a.id
              WHERE a.id = ?1",
                 params![assessment_id],
                 |row| {
@@ -2303,6 +2387,7 @@ impl SqliteStore {
                         row.get::<_, String>(5)?,
                         row.get::<_, String>(6)?,
                         row.get::<_, String>(7)?,
+                        row.get::<_, Option<String>>(8)?,
                     ))
                 },
             )
@@ -2318,6 +2403,18 @@ impl SqliteStore {
             return Err(StoreError::AssessmentIdentityMismatch(
                 assessment_id.to_owned(),
             ));
+        }
+        if let Some(source_digest) = &row.8 {
+            let stored_source = self
+                .load_revision_source(&assessment.project_id, &assessment.revision_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "assessment source binding references a missing source identity",
+                ))?;
+            if stored_source.payload_digest.as_str() != source_digest {
+                return Err(StoreError::InvalidInput(
+                    "assessment source binding digest mismatch",
+                ));
+            }
         }
         let actual_policy_digest = canonical_digest(&policy)?;
         if actual_policy_digest.as_str() != row.1 {
@@ -2358,6 +2455,9 @@ impl SqliteStore {
         }
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
+            source_digest: row.8.map(ContentDigest::parse)
+                .transpose()
+                .map_err(|_| StoreError::InvalidInput("stored assessment source digest is invalid"))?,
             policy_digest: ContentDigest::parse(row.1)
                 .map_err(|_| StoreError::InvalidInput("stored policy digest is invalid"))?,
             input_digest: ContentDigest::parse(row.2)
