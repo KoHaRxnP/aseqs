@@ -2432,6 +2432,122 @@ mod tests {
     }
 
     #[test]
+    fn gc_approval_is_snapshot_bound_append_only_and_revocable() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-gc-approval-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"approval ledger candidate").unwrap();
+        let plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        let approval = store
+            .approve_artifact_gc_candidate(
+                &artifacts,
+                &plan,
+                &digest,
+                "operator@example.invalid",
+                "Approved after reviewing the orphan inventory",
+                1_800_000_000,
+                Some(1_800_003_600),
+            )
+            .unwrap();
+
+        assert_eq!(approval.action, ArtifactGcApprovalAction::Approved);
+        assert_eq!(approval.digest, digest);
+        assert_eq!(
+            store
+                .load_artifact_gc_approval_events(&approval.approval_id)
+                .unwrap(),
+            vec![approval.clone()]
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE artifact_gc_approval_events SET rationale = 'rewritten' WHERE event_id = ?1",
+                    params![approval.event_id],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM artifact_gc_approval_events WHERE event_id = ?1",
+                    params![approval.event_id],
+                )
+                .is_err()
+        );
+
+        let revoked = store
+            .revoke_artifact_gc_approval(
+                &approval.approval_id,
+                "operator@example.invalid",
+                "Maintenance window cancelled",
+                1_800_000_100,
+            )
+            .unwrap();
+        assert_eq!(revoked.action, ArtifactGcApprovalAction::Revoked);
+        assert_eq!(
+            store
+                .load_artifact_gc_approval_events(&approval.approval_id)
+                .unwrap(),
+            vec![approval.clone(), revoked]
+        );
+        assert!(
+            store
+                .revoke_artifact_gc_approval(
+                    &approval.approval_id,
+                    "operator@example.invalid",
+                    "Duplicate revocation",
+                    1_800_000_200,
+                )
+                .is_err()
+        );
+        assert!(artifacts.object_path(&digest).unwrap().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn gc_approval_rejects_stale_plan_and_invalid_expiry() {
+        let root =
+            std::env::temp_dir().join(format!("aseqs-gc-stale-approval-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let digest = artifacts.put(b"first candidate").unwrap();
+        let stale_plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        let _new_object = artifacts.put(b"changes inventory after plan").unwrap();
+
+        assert!(
+            store
+                .approve_artifact_gc_candidate(
+                    &artifacts,
+                    &stale_plan,
+                    &digest,
+                    "operator",
+                    "Stale plan should be rejected",
+                    100,
+                    None,
+                )
+                .is_err()
+        );
+        let fresh_plan = store.plan_artifact_gc(&artifacts, u64::MAX).unwrap();
+        assert!(
+            store
+                .approve_artifact_gc_candidate(
+                    &artifacts,
+                    &fresh_plan,
+                    &digest,
+                    "operator",
+                    "Expiry before record time should be rejected",
+                    100,
+                    Some(99),
+                )
+                .is_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn artifact_gc_plan_is_explicit_cutoff_dry_run_and_never_deletes() {
         let root = std::env::temp_dir().join(format!("aseqs-gc-plan-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
