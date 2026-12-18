@@ -3083,7 +3083,12 @@ mod tests {
             1_800_000_001,
             1_800_000_002,
             "injected unlink rejection",
-            |_store, _lifecycle, _digest| {
+            |store, _lifecycle, digest| {
+                // Simulate an unexpected namespace replacement after durable
+                // authorization: unlink rejects the non-regular entry.
+                let object = store.object_path(digest).unwrap();
+                std::fs::remove_file(&object).unwrap();
+                std::fs::create_dir(&object).unwrap();
                 Err(ArtifactStoreError::Io(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
                     "injected unlink rejection",
@@ -3096,7 +3101,7 @@ mod tests {
             Err(StoreError::Artifact(ArtifactStoreError::Io(ref error)))
                 if error.kind() == std::io::ErrorKind::PermissionDenied
         ));
-        assert!(artifacts.object_path(&digest).unwrap().is_file());
+        assert!(artifacts.object_path(&digest).unwrap().is_dir());
         let history = store.load_artifact_retirement_events(&digest).unwrap();
         assert_eq!(
             history.iter().map(|event| event.state).collect::<Vec<_>>(),
