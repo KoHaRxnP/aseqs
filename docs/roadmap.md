@@ -104,7 +104,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [ ] Define agent-neutral submission protocol.
 - [ ] Add CI provider integrations.
 - [x] Add append-only artifact GC approval and revocation records bound to exact plan/candidate snapshots.
-- [x] Add ledger-backed GC execution with expiry, revocation, stale-snapshot, and unlink-boundary checks.
+- [ ] Add ledger-backed GC execution with expiry, revocation, stale-snapshot, and unlink-boundary checks.
 - [ ] Implement authenticated approval actors, role/authority policies, and durable approval workflow integration.
 - [ ] Add controlled merge/release action adapters.
 
