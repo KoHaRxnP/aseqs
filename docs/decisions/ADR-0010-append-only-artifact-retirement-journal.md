@@ -124,13 +124,15 @@ Implemented:
 - journal loading with identifier, state-transition, and size-consistency validation;
 - locked physical removal with immutable metadata retention;
 - idempotent completion and recovery when the object is absent but authorization remains;
+- explicit startup scan for every digest whose latest event remains deletion-authorized, with independent per-digest outcomes;
+- conservative staging recovery that removes only old regular UUIDv7 temporary files under exclusive lifecycle access;
+- child-process abort test for the unlink-before-completion-event crash window;
 - tests for immutability, authorization, reattachment prevention, rejection of recent or referenced objects, and the unlink/SQLite-commit crash window.
 
 Not implemented:
 
-- automatic startup scanning and recovery scheduling;
-- process-kill fault-injection tests across every transition;
-- conservative staging-file recovery;
+- automatic startup scheduling/invocation of the explicit recovery hook;
+- process-kill fault-injection tests across every state transition and failure mode;
 - power-loss durability guarantees on non-Unix platforms.
 
-Only explicitly authorized CAS objects can be deleted through `collect_authorized_artifact`; staging entries are never deleted by this lifecycle.
+Only explicitly authorized CAS objects can be deleted through `collect_authorized_artifact`. Staging recovery is a separate explicit operation: it removes only old regular files matching the store's canonical UUIDv7 temporary-file naming convention, under exclusive lifecycle access. Unknown or ambiguous entries are retained.
