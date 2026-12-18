@@ -131,7 +131,7 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
 
     let status = git(
         &root,
-        &["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"],
+        &["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none", "--", ".", ":(exclude).aseqs/**"],
         "inspect worktree status",
     )?;
     let dirty = !status.is_empty();
@@ -145,6 +145,9 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
     for raw in listing.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
         let raw_path = std::str::from_utf8(raw)
             .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
+        if raw_path == ".aseqs" || raw_path.starts_with(".aseqs/") {
+            continue;
+        }
         let path = PathBuf::from(raw_path);
         let normalized = validate_relative_path(&path)?;
         paths.insert((normalized, path));
