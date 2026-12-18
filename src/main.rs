@@ -1,4 +1,234 @@
+use std::{
+    env,
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+    process,
+};
+
+use aseqs::{ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore};
+use serde::{Deserialize, Serialize};
+
+const STATE_DIR: &str = ".aseqs";
+const DATABASE_FILE: &str = "state.sqlite";
+const ARTIFACT_DIR: &str = "artifacts";
+const PROJECT_FILE: &str = "project.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ProjectConfig {
+    schema_version: u32,
+    project_id: ProjectId,
+    initial_revision_id: RevisionId,
+}
+
 fn main() {
-    println!("ASEQS deterministic assurance core");
-    println!("Use the library API to construct evidence and evaluate a policy.");
+    if let Err(error) = run() {
+        eprintln!("aseqs: {error}");
+        process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args().skip(1);
+    let Some(command) = args.next() else {
+        print_help();
+        return Ok(());
+    };
+
+    match command.as_str() {
+        "init" => initialize_project(),
+        "revision" => {
+            let Some(action) = args.next() else {
+                return Err("usage: aseqs revision add".into());
+            };
+            if action != "add" || args.next().is_some() {
+                return Err("usage: aseqs revision add".into());
+            }
+            add_revision()
+        }
+        "assess" => {
+            let revision = required_option(&mut args, "--revision")?;
+            let policy_path = required_option(&mut args, "--policy")?;
+            let evidence_path = required_option(&mut args, "--evidence")?;
+            let output_path = optional_option(&mut args, "--out")?;
+            if args.next().is_some() {
+                return Err("unexpected argument; run 'aseqs help' for usage".into());
+            }
+            assess(&revision, &policy_path, &evidence_path, output_path.as_deref())
+        }
+        "report" => {
+            let Some(assessment_id) = args.next() else {
+                return Err("usage: aseqs report <assessment-id>".into());
+            };
+            if args.next().is_some() {
+                return Err("usage: aseqs report <assessment-id>".into());
+            }
+            report(&assessment_id)
+        }
+        "help" | "--help" | "-h" => {
+            print_help();
+            Ok(())
+        }
+        other => Err(format!("unknown command '{other}'; run 'aseqs help'").into()),
+    }
+}
+
+fn required_option(
+    args: &mut impl Iterator<Item = String>,
+    expected: &str,
+) -> Result<String, Box<dyn Error>> {
+    let Some(option) = args.next() else {
+        return Err(format!("missing {expected}").into());
+    };
+    if option != expected {
+        return Err(format!("expected {expected}, received {option}").into());
+    }
+    args.next()
+        .ok_or_else(|| format!("missing value for {expected}").into())
+}
+
+fn optional_option(
+    args: &mut impl Iterator<Item = String>,
+    expected: &str,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let Some(option) = args.next() else {
+        return Ok(None);
+    };
+    if option != expected {
+        return Err(format!("expected {expected}, received {option}").into());
+    }
+    args.next()
+        .map(Some)
+        .ok_or_else(|| format!("missing value for {expected}").into())
+}
+
+fn initialize_project() -> Result<(), Box<dyn Error>> {
+    let state_dir = Path::new(STATE_DIR);
+    let config_path = state_dir.join(PROJECT_FILE);
+    if config_path.exists() {
+        return Err(format!(
+            "project already initialized ({} exists)",
+            config_path.display()
+        )
+        .into());
+    }
+
+    fs::create_dir_all(state_dir)?;
+    let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7()))?;
+    let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7()))?;
+
+    let mut store = SqliteStore::open(state_dir.join(DATABASE_FILE))?;
+    store.create_project(&project_id)?;
+    store.register_revision(&project_id, &revision_id)?;
+    ArtifactStore::open(state_dir.join(ARTIFACT_DIR))?;
+
+    let config = ProjectConfig {
+        schema_version: 1,
+        project_id,
+        initial_revision_id: revision_id,
+    };
+    write_json(&config_path, &config)?;
+    print_json(&config)?;
+    Ok(())
+}
+
+fn add_revision() -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7()))?;
+    let mut store = open_store()?;
+    store.register_revision(&config.project_id, &revision_id)?;
+    print_json(&revision_id)?;
+    Ok(())
+}
+
+fn assess(
+    revision_value: &str,
+    policy_path: &str,
+    evidence_path: &str,
+    output_path: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let revision_id = RevisionId::parse(revision_value.to_owned())?;
+    let policy: Policy = read_json(policy_path)?;
+    let evidence: Vec<Evidence> = read_json(evidence_path)?;
+
+    let mut store = open_store()?;
+    for item in &evidence {
+        if item.project_id != config.project_id {
+            return Err(format!("evidence {} belongs to a different project", item.id).into());
+        }
+        store.append_evidence(item)?;
+    }
+
+    let project_evidence = store.load_evidence(&config.project_id)?;
+    let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
+    let stored = store.assess_and_store(
+        &assessment_id,
+        &policy,
+        &config.project_id,
+        &revision_id,
+        &project_evidence,
+    )?;
+
+    if let Some(path) = output_path {
+        write_json(Path::new(path), &stored)?;
+    } else {
+        print_json(&stored)?;
+    }
+    Ok(())
+}
+
+fn report(assessment_id: &str) -> Result<(), Box<dyn Error>> {
+    let stored = open_store()?.load_assessment(assessment_id)?;
+    print_json(&stored)?;
+    Ok(())
+}
+
+fn load_project_config() -> Result<ProjectConfig, Box<dyn Error>> {
+    let config: ProjectConfig = read_json(&Path::new(STATE_DIR).join(PROJECT_FILE))?;
+    if config.schema_version != 1 {
+        return Err(format!(
+            "unsupported project config schema version {}",
+            config.schema_version
+        )
+        .into());
+    }
+    Ok(config)
+}
+
+fn open_store() -> Result<SqliteStore, Box<dyn Error>> {
+    Ok(SqliteStore::open(
+        Path::new(STATE_DIR).join(DATABASE_FILE),
+    )?)
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: impl AsRef<Path>) -> Result<T, Box<dyn Error>> {
+    let bytes = fs::read(path)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), Box<dyn Error>> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+fn print_json(value: &impl Serialize) -> Result<(), Box<dyn Error>> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+fn print_help() {
+    println!(
+        "ASEQS — evidence-backed software quality assessment
+
+USAGE:
+  aseqs init
+  aseqs revision add
+  aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
+  aseqs report <assessment-id>
+  aseqs help
+
+The project database and artifact store are created under .aseqs/."
+    );
 }
