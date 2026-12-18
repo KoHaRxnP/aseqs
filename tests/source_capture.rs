@@ -134,16 +134,20 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
         .register_captured_revision(&project_id, &revision_id, &source)
         .expect("captured revision should be registered");
 
-    let stored = store
-        .assess_and_store_bound(
-            &assessment_id,
-            &policy,
-            &project_id,
-            &revision_id,
-            &[],
-        )
+    let stored = store.assess_and_store_bound(
+        &assessment_id,
+        &policy,
+        &project_id,
+        &revision_id,
+        &[],
+    )
         .expect("assessment should persist with source binding");
-    assert_eq!(stored.source_digest.as_ref(), Some(&store.load_revision_source(&project_id, &revision_id).unwrap().unwrap().payload_digest));
+    let source_digest = store
+        .load_revision_source(&project_id, &revision_id)
+        .unwrap()
+        .unwrap()
+        .payload_digest;
+    assert_eq!(stored.source_digest.as_ref(), Some(&source_digest));
 
     let loaded = store
         .load_assessment(&assessment_id)
