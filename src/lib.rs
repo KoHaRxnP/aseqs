@@ -30,5 +30,5 @@ pub use storage::{
     ArtifactGcExecutionEntry, ArtifactGcExecutionReport, ArtifactGcExecutionStatus, ArtifactGcPlan,
     ArtifactLink, ArtifactRetirementEvent, ArtifactRetirementRecoveryFailure,
     ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
-    StoredAssessment,
+    StoredAssessment, StoredRevisionSource,
 };
