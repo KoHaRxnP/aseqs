@@ -9,6 +9,7 @@ pub mod domain;
 pub mod evaluator;
 pub mod policy;
 pub mod source;
+pub mod source_materialization;
 pub mod storage;
 
 pub use source::{SourceCaptureError, SourceSnapshot, capture_source};
@@ -33,3 +34,5 @@ pub use storage::{
     ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
     StoredAssessment, StoredRevisionSource,
 };
+
+pub use source_materialization::{\n    MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,\n    SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,\n};\n
