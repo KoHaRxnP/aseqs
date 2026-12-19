@@ -724,7 +724,6 @@ impl SqliteStore {
         })
     }
 
-
     /// Bind a fully verified CAS materialization to a registered revision.
     /// A revision may be bound once; repeating the same digest is idempotent.
     pub fn bind_revision_materialization(
@@ -736,8 +735,11 @@ impl SqliteStore {
     ) -> Result<SourceMaterializationManifest, StoreError> {
         let manifest = load_verified_materialization(artifacts, manifest_digest)
             .map_err(|error| StoreError::InvalidInputOwned(error.to_string()))?;
-        let source = self.load_revision_source(project_id, revision_id)?
-            .ok_or(StoreError::InvalidInput("materialization requires a captured revision source"))?;
+        let source =
+            self.load_revision_source(project_id, revision_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "materialization requires a captured revision source",
+                ))?;
         if source.source.head_commit != manifest.head_commit
             || source.source.workspace_digest != manifest.workspace_digest
         {
@@ -745,22 +747,32 @@ impl SqliteStore {
                 "materialization identity does not match the captured revision source",
             ));
         }
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<String> = tx.query_row(
-            "SELECT manifest_digest FROM revision_materializations
-             WHERE project_id = ?1 AND revision_id = ?2",
-            params![project_id.as_str(), revision_id.as_str()],
-            |row| row.get(0),
-        ).optional()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT manifest_digest FROM revision_materializations
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
         if let Some(existing) = existing {
             if existing != manifest_digest.as_str() {
-                return Err(StoreError::RevisionMaterializationConflict(revision_id.as_str().to_owned()));
+                return Err(StoreError::RevisionMaterializationConflict(
+                    revision_id.as_str().to_owned(),
+                ));
             }
         } else {
             tx.execute(
                 "INSERT INTO revision_materializations(project_id, revision_id, manifest_digest)
                  VALUES (?1, ?2, ?3)",
-                params![project_id.as_str(), revision_id.as_str(), manifest_digest.as_str()],
+                params![
+                    project_id.as_str(),
+                    revision_id.as_str(),
+                    manifest_digest.as_str()
+                ],
             )?;
         }
         tx.commit()?;
@@ -773,13 +785,18 @@ impl SqliteStore {
         project_id: &ProjectId,
         revision_id: &RevisionId,
     ) -> Result<Option<ContentDigest>, StoreError> {
-        let value: Option<String> = self.connection.query_row(
-            "SELECT manifest_digest FROM revision_materializations
-             WHERE project_id = ?1 AND revision_id = ?2",
-            params![project_id.as_str(), revision_id.as_str()],
-            |row| row.get(0),
-        ).optional()?;
-        value.map(ContentDigest::parse).transpose()
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT manifest_digest FROM revision_materializations
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(ContentDigest::parse)
+            .transpose()
             .map_err(|_| StoreError::InvalidInput("stored materialization digest is invalid"))
     }
 
