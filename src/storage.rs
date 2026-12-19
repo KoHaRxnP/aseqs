@@ -2507,6 +2507,11 @@ impl SqliteStore {
         evidence: &Evidence,
     ) -> Result<ContentDigest, StoreError> {
         validate_verifier_execution(execution)?;
+        if execution.contract_version != DETERMINISTIC_VERIFIER_CONTRACT_VERSION {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "new verifier evidence requires the current execution contract".to_owned(),
+            ));
+        }
         validate_prefixed_uuid(&evidence.id, "evd")?;
         if evidence.project_id != execution.project_id
             || evidence.revision_id.as_ref() != Some(&execution.revision_id)
@@ -3608,7 +3613,7 @@ fn migration_checksum(sql: &str) -> String {
 
 fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), StoreError> {
     validate_prefixed_uuid(&execution.execution_id, "vex")?;
-    if execution.contract_version != DETERMINISTIC_VERIFIER_CONTRACT_VERSION
+    if !matches!(execution.contract_version, 1 | DETERMINISTIC_VERIFIER_CONTRACT_VERSION)
         || execution.verifier_id.trim().is_empty()
         || execution.verifier_version.trim().is_empty()
         || execution.scope.trim().is_empty()
@@ -3617,21 +3622,32 @@ fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), Stor
             "verifier execution has invalid contract or identity metadata".to_owned(),
         ));
     }
-    if validate_prefixed_uuid(&execution.activity_id, "act").is_err() {
-        return Err(StoreError::VerifierEvidenceMismatch(
-            "verifier execution has an invalid activity identifier".to_owned(),
-        ));
-    }
-    let mut obligation_ids = std::collections::BTreeSet::new();
-    for obligation_id in &execution.obligation_ids {
-        if !["req", "cst", "asm"]
-            .iter()
-            .any(|prefix| validate_prefixed_uuid(obligation_id, prefix).is_ok())
-            || !obligation_ids.insert(obligation_id)
-        {
+    if execution.contract_version == 1 {
+        // Contract v1 predates invocation-scope fields. Preserve read access to
+        // immutable historical records without inventing retroactive bindings.
+        if !execution.activity_id.is_empty() || !execution.obligation_ids.is_empty() {
             return Err(StoreError::VerifierEvidenceMismatch(
-                "verifier execution has an invalid or duplicate obligation identifier".to_owned(),
+                "legacy verifier execution contains unexpected invocation scope".to_owned(),
             ));
+        }
+    } else {
+        if validate_prefixed_uuid(&execution.activity_id, "act").is_err() {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "verifier execution has an invalid activity identifier".to_owned(),
+            ));
+        }
+        let mut obligation_ids = std::collections::BTreeSet::new();
+        for obligation_id in &execution.obligation_ids {
+            if !["req", "cst", "asm"]
+                .iter()
+                .any(|prefix| validate_prefixed_uuid(obligation_id, prefix).is_ok())
+                || !obligation_ids.insert(obligation_id)
+            {
+                return Err(StoreError::VerifierEvidenceMismatch(
+                    "verifier execution has an invalid or duplicate obligation identifier"
+                        .to_owned(),
+                ));
+            }
         }
     }
     match execution.outcome {
