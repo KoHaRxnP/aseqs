@@ -27,6 +27,8 @@ pub enum VerifierWorkflowError {
     Reconstruction(#[from] MaterializationReconstructionError),
     #[error(transparent)]
     Verifier(#[from] VerifierError),
+    #[error("revision has no verified captured source identity")]
+    MissingSourceIdentity,
     #[error("revision has no immutable source materialization")]
     MissingMaterialization,
     #[error("verifier executable must be an absolute path to an existing file")]
@@ -105,6 +107,9 @@ pub fn execute_verifier_for_revision(
         return Err(VerifierWorkflowError::InvalidExecutable);
     }
 
+    if store.load_revision_source(project_id, revision_id)?.is_none() {
+        return Err(VerifierWorkflowError::MissingSourceIdentity);
+    }
     let materialization_digest = store
         .load_revision_materialization_digest(project_id, revision_id)?
         .ok_or(VerifierWorkflowError::MissingMaterialization)?;
