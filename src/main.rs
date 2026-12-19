@@ -1,9 +1,10 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
+    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore, VerifierPlan,
     StoredRevisionSource, VerifierSpec, capture_source, capture_source_materialized,
-    domain::validate_prefixed_uuid, execute_verifier_for_revision, load_verified_materialization,
+    domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,
+    load_verified_materialization,
     reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +76,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             };
             match action.as_str() {
                 "run" => verifier_run(&mut args),
-                _ => Err("usage: aseqs verifier run --revision <revision-id> --spec <verifier.json> --activity <activity-id> --obligation <obligation-id>...".into()),
+                "plan" => verifier_plan(&mut args),
+                _ => Err("usage: aseqs verifier <run|plan> ...".into()),
             }
         }
         "assess" => {
@@ -248,6 +250,30 @@ fn materialize_revision(revision_value: &str, destination: &str) -> Result<(), B
         "unresolved_lfs_pointer_count": report.unresolved_lfs_pointer_count,
         "gitlink_count": report.gitlink_count
     }))?;
+    Ok(())
+}
+
+fn verifier_plan(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let revision_value = required_option(args, "--revision")?;
+    let plan_path = required_option(args, "--plan")?;
+    if args.next().is_some() {
+        return Err("unexpected argument; run 'aseqs help' for usage".into());
+    }
+
+    let config = load_project_config()?;
+    let revision_id = RevisionId::parse(revision_value)?;
+    let plan: VerifierPlan = read_json(&plan_path)?;
+    plan.validate()?;
+    let mut store = open_store()?;
+    let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
+    let report = execute_verifier_plan(
+        &mut store,
+        &artifacts,
+        &plan,
+        &config.project_id,
+        &revision_id,
+    )?;
+    print_json(&report)?;
     Ok(())
 }
 
