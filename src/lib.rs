@@ -37,5 +37,6 @@ pub use storage::{
 
 pub use source_materialization::{
     MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,
-    SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,\n    persist_source_materialization,
+    SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,
+    persist_source_materialization,
 };
