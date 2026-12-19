@@ -109,18 +109,24 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 /// gitlink commits and are recursively captured.
 const MAX_SUBMODULE_DEPTH: usize = 16;
 
-fn gitlinks(
-    root: &Path,
-) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
-    let index = git(root, &["ls-files", "--stage", "-z"], "list staged source entries")?;
+fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
+    let index = git(
+        root,
+        &["ls-files", "--stage", "-z"],
+        "list staged source entries",
+    )?;
     let mut result = BTreeMap::new();
-    for record in index.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
-        let separator = record.iter().position(|byte| *byte == b'\t').ok_or_else(|| {
-            SourceCaptureError::Git {
+    for record in index
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+    {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(|| SourceCaptureError::Git {
                 command: "parse staged source entries",
                 stderr: "Git returned a malformed index record".to_owned(),
-            }
-        })?;
+            })?;
         let (metadata, raw_path_with_tab) = record.split_at(separator);
         let raw_path = &raw_path_with_tab[1..];
         let metadata =
@@ -136,9 +142,8 @@ fn gitlinks(
             });
         }
         if mode == "160000" {
-            let raw_path = std::str::from_utf8(raw_path).map_err(|error| {
-                SourceCaptureError::NonUtf8Path(error.to_string())
-            })?;
+            let raw_path = std::str::from_utf8(raw_path)
+                .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
             let relative = PathBuf::from(raw_path);
             let normalized = validate_relative_path(&relative)?;
             if object_id.len() != 40 && object_id.len() != 64 {
