@@ -260,11 +260,11 @@ fn cli_captures_and_persists_git_worktree_revision() {
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
 
-
 #[cfg(unix)]
 #[test]
 fn cli_runs_verifier_against_captured_materialization() {
-    let directory = std::env::temp_dir().join(format!("aseqs-cli-verifier-{}", uuid::Uuid::now_v7()));
+    let directory =
+        std::env::temp_dir().join(format!("aseqs-cli-verifier-{}", uuid::Uuid::now_v7()));
     fs::create_dir_all(&directory).expect("temporary project directory should be created");
 
     let git = |arguments: &[&str]| {
