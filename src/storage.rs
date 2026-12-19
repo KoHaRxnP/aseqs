@@ -2523,7 +2523,7 @@ impl SqliteStore {
             VerifierOutcome::Failed => EvidenceOutcome::Failed,
             VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => {
                 EvidenceOutcome::Inconclusive
-            },
+            }
         };
         if evidence.outcome != expected_outcome {
             return Err(StoreError::VerifierEvidenceMismatch(
@@ -2710,7 +2710,9 @@ impl SqliteStore {
         let expected_outcome = match execution.outcome {
             VerifierOutcome::Passed => EvidenceOutcome::Passed,
             VerifierOutcome::Failed => EvidenceOutcome::Failed,
-            VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => EvidenceOutcome::Inconclusive,
+            VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => {
+                EvidenceOutcome::Inconclusive
+            }
         };
         if evidence.project_id != execution.project_id
             || evidence.revision_id.as_ref() != Some(&execution.revision_id)
@@ -2723,15 +2725,22 @@ impl SqliteStore {
                 "stored execution, database binding, and evidence identities differ".to_owned(),
             ));
         }
-        let stored_materialization: Option<String> = self.connection.query_row(
-            "SELECT manifest_digest FROM revision_materializations
-             WHERE project_id = ?1 AND revision_id = ?2",
-            params![execution.project_id.as_str(), execution.revision_id.as_str()],
-            |row| row.get(0),
-        ).optional()?;
+        let stored_materialization: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT manifest_digest FROM revision_materializations
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![
+                    execution.project_id.as_str(),
+                    execution.revision_id.as_str()
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
         if stored_materialization.as_deref() != Some(execution.materialization_digest.as_str()) {
             return Err(StoreError::VerifierEvidenceMismatch(
-                "stored execution no longer matches the revision materialization binding".to_owned(),
+                "stored execution no longer matches the revision materialization binding"
+                    .to_owned(),
             ));
         }
         Ok(Some(StoredVerifierExecution {
@@ -3691,9 +3700,15 @@ mod tests {
             entries: Vec::new(),
         };
         let manifest_digest = artifacts.put(&manifest.canonical_bytes().unwrap()).unwrap();
-        store.register_captured_revision_materialized(
-            artifacts, &project, &revision, &source, &manifest_digest
-        ).unwrap();
+        store
+            .register_captured_revision_materialized(
+                artifacts,
+                &project,
+                &revision,
+                &source,
+                &manifest_digest,
+            )
+            .unwrap();
         (project, revision, manifest_digest)
     }
 
@@ -3773,13 +3788,18 @@ mod tests {
 
     #[test]
     fn verifier_execution_and_evidence_persist_atomically_and_round_trip() {
-        let root = std::env::temp_dir().join(format!("aseqs-verifier-store-{}", uuid::Uuid::now_v7()));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-verifier-store-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision, materialization) =
             register_materialized_test_revision(&mut store, &artifacts);
         let execution = verifier_execution(
-            &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
+            &artifacts,
+            &project,
+            &revision,
+            &materialization,
+            VerifierOutcome::Passed,
         );
         let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
         let digest = store.append_verifier_execution_evidence(&artifacts, &execution, &evidence).unwrap();
@@ -3801,7 +3821,8 @@ mod tests {
 
     #[test]
     fn verifier_execution_rejects_materialization_and_outcome_mismatch() {
-        let root = std::env::temp_dir().join(format!("aseqs-verifier-mismatch-{}", uuid::Uuid::now_v7()));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-verifier-mismatch-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision, materialization) =
@@ -3830,7 +3851,8 @@ mod tests {
 
     #[test]
     fn verifier_execution_unique_constraint_rolls_back_evidence_insert() {
-        let root = std::env::temp_dir().join(format!("aseqs-verifier-rollback-{}", uuid::Uuid::now_v7()));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-verifier-rollback-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision, materialization) =
