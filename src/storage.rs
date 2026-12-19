@@ -319,6 +319,10 @@ pub enum StoreError {
     InvalidInput(&'static str),
     #[error("revision already has a different captured source identity: {0}")]
     RevisionSourceConflict(String),
+    #[error("revision already has a different source materialization: {0}")]
+    RevisionMaterializationConflict(String),
+    #[error("invalid storage input: {0}")]
+    InvalidInputOwned(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
