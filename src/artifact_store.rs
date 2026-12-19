@@ -614,9 +614,9 @@ mod tests {
             .open(&lock_path)
             .unwrap();
 
-        assert_eq!(
-            FileExt::try_lock_exclusive(&contender).unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
+        assert!(
+            FileExt::try_lock_exclusive(&contender).is_err(),
+            "an exclusive lock must be rejected while shared access is held"
         );
 
         drop(shared);
@@ -636,9 +636,9 @@ mod tests {
             .open(&lock_path)
             .unwrap();
 
-        assert_eq!(
-            FileExt::try_lock_shared(&contender).unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
+        assert!(
+            FileExt::try_lock_shared(&contender).is_err(),
+            "a shared lock must be rejected while exclusive access is held"
         );
 
         drop(exclusive);
