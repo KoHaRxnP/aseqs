@@ -3,7 +3,7 @@ use std::{env, error::Error, fs, path::Path, process};
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
     StoredRevisionSource, capture_source, capture_source_materialized,
-    reconstruct_source_materialization, validate_evidence_set,
+    load_verified_materialization, reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -257,15 +257,28 @@ fn assess(
         )
         .into());
     }
-    if store
+    let source = store
         .load_revision_source(&config.project_id, &revision_id)?
-        .is_none()
+        .ok_or_else(|| {
+            format!(
+                "revision {} has no captured source identity; run 'aseqs revision capture'",
+                revision_id.as_str()
+            )
+        })?;
+    let materialization_digest = store
+        .load_revision_materialization_digest(&config.project_id, &revision_id)?
+        .ok_or_else(|| {
+            format!(
+                "revision {} has no immutable source materialization; recapture it",
+                revision_id.as_str()
+            )
+        })?;
+    let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
+    let manifest = load_verified_materialization(&artifacts, &materialization_digest)?;
+    if manifest.head_commit != source.source.head_commit
+        || manifest.workspace_digest != source.source.workspace_digest
     {
-        return Err(format!(
-            "revision {} has no captured source identity; run 'aseqs revision capture'",
-            revision_id.as_str()
-        )
-        .into());
+        return Err("revision materialization does not match its captured source identity".into());
     }
     let mut combined_evidence = store.load_evidence(&config.project_id)?;
     for item in &evidence {
