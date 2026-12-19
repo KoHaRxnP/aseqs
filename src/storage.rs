@@ -11,10 +11,9 @@ use crate::{
     },
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
-        Evidence, EvidenceOutcome, EvidenceSetError, IdentifierError, IndependenceLevel,
-        ProjectId, RevisionId, validate_evidence_set, validate_prefixed_uuid,
+        Evidence, EvidenceOutcome, EvidenceSetError, IdentifierError, IndependenceLevel, ProjectId,
+        RevisionId, validate_evidence_set, validate_prefixed_uuid,
     },
-    verifier::{VerifierExecution, VerifierOutcome},
     evaluator::{
         Assessment, EvaluationError, assessment_digest, assessment_input_digest,
         assessment_input_digest_with_materialization, assessment_input_digest_with_source,
@@ -23,6 +22,7 @@ use crate::{
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
     source_materialization::{SourceMaterializationManifest, load_verified_materialization},
+    verifier::{VerifierExecution, VerifierOutcome},
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -2521,7 +2521,9 @@ impl SqliteStore {
         let expected_outcome = match execution.outcome {
             VerifierOutcome::Passed => EvidenceOutcome::Passed,
             VerifierOutcome::Failed => EvidenceOutcome::Failed,
-            VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => EvidenceOutcome::Inconclusive,
+            VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => {
+                EvidenceOutcome::Inconclusive
+            },
         };
         if evidence.outcome != expected_outcome {
             return Err(StoreError::VerifierEvidenceMismatch(
@@ -2536,8 +2538,16 @@ impl SqliteStore {
         let lifecycle = artifacts.lock_shared()?;
         let mut output_objects = Vec::new();
         for (role, digest, output) in [
-            ("verifier_stdout", execution.stdout_artifact.as_ref(), execution.stdout.as_ref()),
-            ("verifier_stderr", execution.stderr_artifact.as_ref(), execution.stderr.as_ref()),
+            (
+                "verifier_stdout",
+                execution.stdout_artifact.as_ref(),
+                execution.stdout.as_ref(),
+            ),
+            (
+                "verifier_stderr",
+                execution.stderr_artifact.as_ref(),
+                execution.stderr.as_ref(),
+            ),
         ] {
             match (digest, output) {
                 (Some(digest), Some(output)) => {
@@ -2551,9 +2561,11 @@ impl SqliteStore {
                     output_objects.push((role, digest.clone(), size));
                 }
                 (None, None) => {}
-                _ => return Err(StoreError::VerifierEvidenceMismatch(
-                    "output metadata and artifact reference must appear together".to_owned(),
-                )),
+                _ => {
+                    return Err(StoreError::VerifierEvidenceMismatch(
+                        "output metadata and artifact reference must appear together".to_owned(),
+                    ));
+                }
             }
         }
         let payload = String::from_utf8(canonical_json(execution)?)
@@ -2562,16 +2574,24 @@ impl SqliteStore {
         let evidence_payload = String::from_utf8(canonical_json(evidence)?)
             .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
         let evidence_digest = canonical_digest(evidence)?;
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stored_materialization: Option<String> = tx.query_row(
-            "SELECT manifest_digest FROM revision_materializations
-             WHERE project_id = ?1 AND revision_id = ?2",
-            params![execution.project_id.as_str(), execution.revision_id.as_str()],
-            |row| row.get(0),
-        ).optional()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored_materialization: Option<String> = tx
+            .query_row(
+                "SELECT manifest_digest FROM revision_materializations
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![
+                    execution.project_id.as_str(),
+                    execution.revision_id.as_str()
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
         if stored_materialization.as_deref() != Some(execution.materialization_digest.as_str()) {
             return Err(StoreError::VerifierEvidenceMismatch(
-                "execution materialization does not match the immutable revision binding".to_owned(),
+                "execution materialization does not match the immutable revision binding"
+                    .to_owned(),
             ));
         }
         let mut history = load_all_evidence_tx(&tx)?;
@@ -2582,9 +2602,13 @@ impl SqliteStore {
              (id, project_id, revision_id, activity_id, supersedes, payload_json, payload_digest)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                evidence.id, evidence.project_id.as_str(),
+                evidence.id,
+                evidence.project_id.as_str(),
                 evidence.revision_id.as_ref().map(RevisionId::as_str),
-                evidence.activity_id, evidence.supersedes, evidence_payload, evidence_digest.as_str()
+                evidence.activity_id,
+                evidence.supersedes,
+                evidence_payload,
+                evidence_digest.as_str()
             ],
         )?;
         tx.execute(
@@ -2598,11 +2622,13 @@ impl SqliteStore {
             ],
         )?;
         for (role, digest, size) in output_objects {
-            let size_i64 = i64::try_from(size)
-                .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
+            let size_i64 = i64::try_from(size).map_err(|_| {
+                StoreError::InvalidInput("artifact is too large for SQLite metadata")
+            })?;
             let retiring: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM artifact_retirement_events WHERE digest = ?1)",
-                params![digest.as_str()], |row| row.get(0)
+                params![digest.as_str()],
+                |row| row.get(0),
             )?;
             if retiring {
                 return Err(StoreError::InvalidInput(
@@ -2615,10 +2641,13 @@ impl SqliteStore {
             )?;
             let stored_size: i64 = tx.query_row(
                 "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
-                params![digest.as_str()], |row| row.get(0)
+                params![digest.as_str()],
+                |row| row.get(0),
             )?;
             if stored_size != size_i64 {
-                return Err(StoreError::InvalidInput("artifact metadata size conflicts with object"));
+                return Err(StoreError::InvalidInput(
+                    "artifact metadata size conflicts with object",
+                ));
             }
             tx.execute(
                 "INSERT INTO evidence_artifacts(evidence_id, digest, role) VALUES (?1, ?2, ?3)",
@@ -2641,8 +2670,19 @@ impl SqliteStore {
              FROM verifier_executions WHERE evidence_id = ?1",
             params![evidence_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
-        ).optional()?;
-        let Some((payload, digest_text, row_id, project_column, revision_column, materialization_column)) = row else { return Ok(None); };
+        )
+        .optional()?;
+        let Some((
+            payload,
+            digest_text,
+            row_id,
+            project_column,
+            revision_column,
+            materialization_column,
+        )) = row
+        else {
+            return Ok(None);
+        };
         let execution: VerifierExecution = serde_json::from_str(&payload)?;
         let canonical = String::from_utf8(canonical_json(&execution)?)
             .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
@@ -2656,12 +2696,11 @@ impl SqliteStore {
             ));
         }
         let evidence: Evidence = {
-            let mut statement = self.connection.prepare(
-                "SELECT payload_json, payload_digest FROM evidence WHERE id = ?1"
-            )?;
-            let (json, digest): (String, String) = statement.query_row(
-                params![evidence_id], |row| Ok((row.get(0)?, row.get(1)?))
-            )?;
+            let mut statement = self
+                .connection
+                .prepare("SELECT payload_json, payload_digest FROM evidence WHERE id = ?1")?;
+            let (json, digest): (String, String) =
+                statement.query_row(params![evidence_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
             decode_verified_evidence(&json, &digest)?
         };
         let expected_outcome = match execution.outcome {
