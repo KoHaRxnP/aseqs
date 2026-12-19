@@ -306,12 +306,12 @@ mod tests {
             )
             .unwrap();
 
-        let make_invocation = || VerifierInvocation {
+        let make_invocation = |executable: &str| VerifierInvocation {
             id: format!("vin_{}", uuid::Uuid::now_v7()),
             spec: VerifierSpec {
                 id: "test.coordinator".to_owned(),
                 version: "1.0.0".to_owned(),
-                executable: PathBuf::from("/bin/true"),
+                executable: PathBuf::from(executable),
                 arguments: Vec::new(),
                 environment: Default::default(),
                 timeout_ms: 5_000,
@@ -327,7 +327,7 @@ mod tests {
         };
         let plan = VerifierPlan {
             id: format!("vpl_{}", uuid::Uuid::now_v7()),
-            invocations: vec![make_invocation(), make_invocation()],
+            invocations: vec![make_invocation("/bin/true"), make_invocation("/bin/true")],
             stop_on_non_pass: true,
         };
         let report = execute_verifier_plan(
@@ -346,5 +346,30 @@ mod tests {
             InvocationState::Completed { .. }
         )));
         assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
+
+        let fail_fast_plan = VerifierPlan {
+            id: format!("vpl_{}", uuid::Uuid::now_v7()),
+            invocations: vec![make_invocation("/bin/false"), make_invocation("/bin/true")],
+            stop_on_non_pass: true,
+        };
+        let stopped = execute_verifier_plan(
+            &mut store,
+            &artifacts,
+            &fail_fast_plan,
+            &project,
+            &revision,
+        )
+        .unwrap();
+        assert!(!stopped.all_passed);
+        assert!(matches!(
+            &stopped.reports[0].state,
+            InvocationState::Completed { workflow }
+                if workflow.execution.outcome == VerifierOutcome::Failed
+        ));
+        assert!(matches!(
+            &stopped.reports[1].state,
+            InvocationState::NotRun { .. }
+        ));
+        assert_eq!(store.load_evidence(&project).unwrap().len(), 3);
     }
 }
