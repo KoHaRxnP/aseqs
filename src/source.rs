@@ -109,7 +109,9 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 /// gitlink commits and are recursively captured.
 const MAX_SUBMODULE_DEPTH: usize = 16;
 
-fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
+fn gitlinks(
+    root: &Path,
+) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
     let index = git(root, &["ls-files", "--stage", "-z"], "list staged source entries")?;
     let mut result = BTreeMap::new();
     for record in index.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
@@ -121,9 +123,8 @@ fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCa
         })?;
         let (metadata, raw_path_with_tab) = record.split_at(separator);
         let raw_path = &raw_path_with_tab[1..];
-        let metadata = std::str::from_utf8(metadata).map_err(|error| {
-            SourceCaptureError::NonUtf8Path(error.to_string())
-        })?;
+        let metadata =
+            std::str::from_utf8(metadata).map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
         let mut fields = metadata.split_ascii_whitespace();
         let mode = fields.next().unwrap_or_default();
         let object_id = fields.next().unwrap_or_default();
@@ -152,7 +153,10 @@ fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCa
                     reason: "gitlink has a non-hexadecimal object ID".to_owned(),
                 });
             }
-            if result.insert(normalized.clone(), (relative, object_id.to_owned())).is_some() {
+            if result
+                .insert(normalized.clone(), (relative, object_id.to_owned()))
+                .is_some()
+            {
                 return Err(SourceCaptureError::Submodule {
                     path: normalized,
                     reason: "duplicate gitlink path".to_owned(),
@@ -227,7 +231,12 @@ fn capture_source_once_at_depth(
     } else {
         git(
             &root,
-            &["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"],
+            &[
+                "status",
+                "--porcelain=v2",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+            ],
             "inspect worktree status",
         )?
     };
@@ -328,12 +337,13 @@ fn capture_source_once_at_depth(
     // pinned commit.
     for (normalized, (relative, expected_commit)) in &submodules {
         let expected_path = root.join(relative);
-        let actual_path = expected_path.canonicalize().map_err(|source| {
-            SourceCaptureError::Submodule {
-                path: normalized.clone(),
-                reason: format!("submodule is not initialized or accessible: {source}"),
-            }
-        })?;
+        let actual_path =
+            expected_path
+                .canonicalize()
+                .map_err(|source| SourceCaptureError::Submodule {
+                    path: normalized.clone(),
+                    reason: format!("submodule is not initialized or accessible: {source}"),
+                })?;
         if actual_path != expected_path {
             return Err(SourceCaptureError::Submodule {
                 path: normalized.clone(),
