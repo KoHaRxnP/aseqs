@@ -428,6 +428,30 @@ BEGIN
 END;
 "#,
     ),
+    (
+        13,
+        r#"
+ALTER TABLE verifier_plan_runs
+ADD COLUMN plan_payload_digest TEXT NOT NULL DEFAULT '';
+UPDATE verifier_plan_runs SET plan_payload_digest = plan_digest
+WHERE plan_payload_digest = '';
+CREATE TRIGGER verifier_plan_run_events_validate_execution
+BEFORE INSERT ON verifier_plan_run_events
+WHEN NEW.event_type = 'completed'
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1
+        FROM verifier_executions v
+        JOIN verifier_plan_runs r ON r.run_id = NEW.run_id
+        WHERE v.id = NEW.execution_id
+          AND v.evidence_id = NEW.evidence_id
+          AND v.project_id = r.project_id
+          AND v.revision_id = r.revision_id
+          AND v.materialization_digest = r.materialization_digest
+    ) THEN RAISE(ABORT, 'plan event execution binding mismatch') END;
+END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -2309,6 +2333,7 @@ impl SqliteStore {
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
+                        row.get(6)?,
                     ))
                 },
             )
@@ -2648,15 +2673,17 @@ impl SqliteStore {
         project_id: &ProjectId,
         revision_id: &RevisionId,
         materialization_digest: &ContentDigest,
-    ) -> Result<ContentDigest, StoreError> {
+        plan_digest: &ContentDigest,
+    ) -> Result<(), StoreError> {
         validate_prefixed_uuid(run_id, "vpr")?;
         let plan: serde_json::Value = serde_json::from_str(plan_json)?;
         let canonical = canonical_json(&plan)?;
         if canonical.as_slice() != plan_json.as_bytes() {
             return Err(StoreError::InvalidInput(
-                "verifier plan JSON must be canonical",
+                "verifier plan summary JSON must be canonical",
             ));
         }
+        let plan_payload_digest = canonical_digest(&plan)?;
         let plan_id = plan
             .get("id")
             .and_then(serde_json::Value::as_str)
@@ -2686,8 +2713,9 @@ impl SqliteStore {
         }
         tx.execute(
             "INSERT INTO verifier_plan_runs
-             (run_id, plan_id, plan_digest, plan_json, project_id, revision_id, materialization_digest)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (run_id, plan_id, plan_digest, plan_json, project_id, revision_id,
+              materialization_digest, plan_payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 run_id,
                 plan_id,
@@ -2695,7 +2723,8 @@ impl SqliteStore {
                 plan_json,
                 project_id.as_str(),
                 revision_id.as_str(),
-                materialization_digest.as_str()
+                materialization_digest.as_str(),
+                plan_payload_digest.as_str()
             ],
         )?;
         let payload = serde_json::json!({
@@ -2718,7 +2747,7 @@ impl SqliteStore {
             ],
         )?;
         tx.commit()?;
-        Ok(plan_digest)
+        Ok(())
     }
 
     /// Append one ordered invocation result. Completed events must bind an
@@ -2927,11 +2956,11 @@ impl SqliteStore {
         run_id: &str,
     ) -> Result<Option<StoredVerifierPlanRun>, StoreError> {
         validate_prefixed_uuid(run_id, "vpr")?;
-        let row: Option<(String, String, String, String, String, String)> = self
+        let row: Option<(String, String, String, String, String, String, String)> = self
             .connection
             .query_row(
                 "SELECT plan_id, plan_digest, plan_json, project_id, revision_id,
-                        materialization_digest
+                        materialization_digest, plan_payload_digest
                  FROM verifier_plan_runs WHERE run_id = ?1",
                 params![run_id],
                 |row| {
@@ -2946,12 +2975,14 @@ impl SqliteStore {
                 },
             )
             .optional()?;
-        let Some((plan_id, digest, plan_json, project, revision, materialization)) = row else {
+        let Some((plan_id, digest, plan_json, project, revision, materialization, payload_digest)) = row else {
             return Ok(None);
         };
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
         let plan_digest = canonical_digest(&plan)?;
-        if plan_digest.as_str() != digest
+        let actual_payload_digest = canonical_digest(&plan)?;
+        if actual_payload_digest.as_str() != payload_digest
+            || plan_digest.as_str() != digest
             || plan.get("id").and_then(serde_json::Value::as_str) != Some(plan_id.as_str())
         {
             return Err(StoreError::InvalidInput(
