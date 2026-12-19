@@ -2,7 +2,7 @@ use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
-    StoredRevisionSource, capture_source, capture_source_materialized, validate_evidence_set,
+    StoredRevisionSource, capture_source, capture_source_materialized,\n    reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,15 +43,28 @@ fn run() -> Result<(), Box<dyn Error>> {
         "init" => initialize_project(),
         "revision" => {
             let Some(action) = args.next() else {
-                return Err("usage: aseqs revision add".into());
+                return Err("usage: aseqs revision <add|capture|materialize>".into());
             };
-            if args.next().is_some() {
-                return Err("unexpected argument; run 'aseqs help' for usage".into());
-            }
             match action.as_str() {
-                "add" => add_revision(),
-                "capture" => capture_revision(),
-                _ => Err("usage: aseqs revision <add|capture>".into()),
+                "add" | "capture" => {
+                    if args.next().is_some() {
+                        return Err("unexpected argument; run 'aseqs help' for usage".into());
+                    }
+                    if action == "add" {
+                        add_revision()
+                    } else {
+                        capture_revision()
+                    }
+                }
+                "materialize" => {
+                    let revision = required_option(&mut args, "--revision")?;
+                    let destination = required_option(&mut args, "--destination")?;
+                    if args.next().is_some() {
+                        return Err("unexpected argument; run 'aseqs help' for usage".into());
+                    }
+                    materialize_revision(&revision, &destination)
+                }
+                _ => Err("usage: aseqs revision <add|capture|materialize>".into()),
             }
         }
         "assess" => {
@@ -186,6 +199,40 @@ fn capture_revision() -> Result<(), Box<dyn Error>> {
         stored,
         materialization_digest: manifest_digest,
     })?;
+    Ok(())
+}
+
+fn materialize_revision(
+    revision_value: &str,
+    destination: &str,
+) -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let revision_id = RevisionId::parse(revision_value.to_owned())?;
+    let store = open_store()?;
+    let source = store
+        .load_revision_source(&config.project_id, &revision_id)?
+        .ok_or_else(|| format!("revision {} has no captured source identity", revision_id.as_str()))?;
+    let manifest_digest = store
+        .load_revision_materialization_digest(&config.project_id, &revision_id)?
+        .ok_or_else(|| format!("revision {} has no immutable source materialization", revision_id.as_str()))?;
+
+    let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
+    let report = reconstruct_source_materialization(
+        &artifacts,
+        &manifest_digest,
+        Path::new(destination),
+    )?;
+    print_json(&serde_json::json!({
+        "project_id": config.project_id,
+        "revision_id": revision_id,
+        "source_payload_digest": source.payload_digest,
+        "materialization_digest": report.manifest_digest,
+        "destination": report.destination,
+        "regular_file_count": report.regular_file_count,
+        "symlink_count": report.symlink_count,
+        "unresolved_lfs_pointer_count": report.unresolved_lfs_pointer_count,
+        "gitlink_count": report.gitlink_count
+    }))?;
     Ok(())
 }
 
