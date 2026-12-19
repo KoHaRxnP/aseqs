@@ -63,7 +63,7 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Implement Git HEAD and deterministic worktree source capture, append-only SQLite binding, and `revision capture` CLI command.
 - [x] Add two-pass capture stability checks that reject inconsistent observations (not an atomic filesystem snapshot).
 - [x] Implement recursive Git submodule identity with fail-closed validation, recursive dirty/untracked capture, pinned-HEAD checks, and v3 path-sorted manifest records with unresolved LFS pointer classification (ADR-0014, ADR-0015).
-- [x] Specify recursive submodule identity, nested-worktree coverage, v2 manifest semantics, race limitations, and acceptance tests (ADR-0014).
+- [x] Specify recursive submodule identity, nested-worktree coverage, v3 manifest semantics, race limitations, and implemented acceptance coverage (ADR-0014).
 - [x] Identify canonical Git LFS v1 pointer files as unresolved inputs in workspace manifest v3, without hydration or network access (ADR-0015).
 - [x] Import normalized domain-JSON evidence batches after validating them against the complete stored evidence history.
 - [ ] Support versioned external evidence interchange-envelope import and export.
