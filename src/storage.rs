@@ -2694,7 +2694,6 @@ impl SqliteStore {
             .and_then(serde_json::Value::as_array)
             .filter(|items| !items.is_empty())
             .ok_or(StoreError::InvalidInput("verifier plan has no invocations"))?;
-        let plan_digest = canonical_digest(&plan)?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -4584,7 +4583,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 12);
+        assert_eq!(store.schema_version().unwrap(), 13);
     }
 
     #[test]
@@ -4798,7 +4797,7 @@ mod tests {
 
         {
             let store = SqliteStore::open(&path).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 12);
+            assert_eq!(store.schema_version().unwrap(), 13);
             assert_eq!(
                 store.load_evidence(&project_id).unwrap(),
                 vec![expected_evidence]
