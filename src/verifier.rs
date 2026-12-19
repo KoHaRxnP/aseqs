@@ -101,9 +101,9 @@ pub struct VerifierExecution {
     pub revision_id: RevisionId,
     pub materialization_digest: ContentDigest,
     /// Invocation scope is part of the immutable execution record, not caller-only metadata.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub activity_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub obligation_ids: Vec<String>,
     pub environment: VerifierEnvironment,
     pub scope: String,
