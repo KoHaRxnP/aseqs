@@ -2974,7 +2974,15 @@ impl SqliteStore {
                 },
             )
             .optional()?;
-        let Some((plan_id, digest, plan_json, project, revision, materialization, payload_digest)) = row else {
+        let Some((
+            plan_id,
+            digest,
+            plan_json,
+            project,
+            revision,
+            materialization,
+            payload_digest,
+        )) = row else {
             return Ok(None);
         };
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
