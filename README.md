@@ -136,6 +136,12 @@ Execute the plan with:
   --plan verifier-plan.json
 ```
 
+The command returns a unique `run_id`. Inspect the durable event history with:
+
+```sh
+./target/release/aseqs verifier history --run <plan-run-id>
+```
+
 The v1 coordinator executes invocations sequentially in declared order. With
 `stop_on_non_pass: true`, it stops after the first workflow error or non-passing
 execution and marks remaining invocations as `not_run`. Otherwise it continues
