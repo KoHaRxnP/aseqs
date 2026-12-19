@@ -78,9 +78,15 @@ impl VerifierPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum InvocationState {
-    Completed { workflow: Box<VerifierWorkflowResult> },
-    WorkflowError { message: String },
-    NotRun { reason: String },
+    Completed {
+        workflow: Box<VerifierWorkflowResult>,
+    },
+    WorkflowError {
+        message: String,
+    },
+    NotRun {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
