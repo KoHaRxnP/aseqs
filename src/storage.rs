@@ -2529,6 +2529,14 @@ impl SqliteStore {
                 "evidence outcome is inconsistent with verifier outcome".to_owned(),
             ));
         }
+        if evidence.activity_id != execution.activity_id
+            || evidence.obligation_ids != execution.obligation_ids
+        {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "evidence activity and obligation scope must match the verifier execution"
+                    .to_owned(),
+            ));
+        }
         let lifecycle = artifacts.lock_shared()?;
         let mut output_objects = Vec::new();
         for (role, digest, output) in [
@@ -3608,6 +3616,24 @@ fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), Stor
         return Err(StoreError::VerifierEvidenceMismatch(
             "verifier execution has invalid contract or identity metadata".to_owned(),
         ));
+    }
+    if validate_prefixed_uuid(&execution.activity_id, "act").is_err() {
+        return Err(StoreError::VerifierEvidenceMismatch(
+            "verifier execution has an invalid activity identifier".to_owned(),
+        ));
+    }
+    let mut obligation_ids = std::collections::BTreeSet::new();
+    for obligation_id in &execution.obligation_ids {
+        if !["req", "cst", "asm"]
+            .iter()
+            .any(|prefix| validate_prefixed_uuid(obligation_id, prefix).is_ok())
+            || !obligation_ids.insert(obligation_id)
+        {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "verifier execution has an invalid or duplicate obligation identifier"
+                    .to_owned(),
+            ));
+        }
     }
     match execution.outcome {
         VerifierOutcome::Passed
