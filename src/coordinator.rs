@@ -78,7 +78,7 @@ impl VerifierPlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum InvocationState {
-    Completed { workflow: VerifierWorkflowResult },
+    Completed { workflow: Box<VerifierWorkflowResult> },
     WorkflowError { message: String },
     NotRun { reason: String },
 }
@@ -155,7 +155,9 @@ pub fn execute_verifier_plan(
                 let passed = workflow.execution.outcome == VerifierOutcome::Passed;
                 reports.push(InvocationReport {
                     invocation_id: invocation.id.clone(),
-                    state: InvocationState::Completed { workflow },
+                    state: InvocationState::Completed {
+                        workflow: Box::new(workflow),
+                    },
                 });
                 if !passed {
                     all_passed = false;
