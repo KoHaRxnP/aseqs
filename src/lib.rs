@@ -45,7 +45,7 @@ pub use storage::{
     ArtifactLink, ArtifactRetirementEvent, ArtifactRetirementRecoveryFailure,
     ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
     StoredAssessment, StoredRevisionSource, StoredVerifierExecution, StoredVerifierPlanRun,
-    StoredVerifierPlanRunEvent, VerifierPlanRunEventType,
+    StoredVerifierPlanRunEvent, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent,
 };
 pub use verifier::{
     CapturedOutput, DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierEnvironment, VerifierError,
