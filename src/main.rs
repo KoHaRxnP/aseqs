@@ -2,9 +2,11 @@ use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
-    StoredRevisionSource, capture_source, capture_source_materialized,
-    load_verified_materialization, reconstruct_source_materialization, validate_evidence_set,
+    StoredRevisionSource, VerifierSpec, capture_source, capture_source_materialized,
+    execute_verifier_for_revision, load_verified_materialization,
+    reconstruct_source_materialization, validate_evidence_set,
 };
+use aseqs::domain::validate_prefixed_uuid;
 use serde::{Deserialize, Serialize};
 
 const STATE_DIR: &str = ".aseqs";
@@ -66,6 +68,15 @@ fn run() -> Result<(), Box<dyn Error>> {
                     materialize_revision(&revision, &destination)
                 }
                 _ => Err("usage: aseqs revision <add|capture|materialize>".into()),
+            }
+        }
+        "verifier" => {
+            let Some(action) = args.next() else {
+                return Err("usage: aseqs verifier run --revision <revision-id> --spec <verifier.json> --activity <activity-id> --obligation <obligation-id>...".into());
+            };
+            match action.as_str() {
+                "run" => verifier_run(&mut args),
+                _ => Err("usage: aseqs verifier run --revision <revision-id> --spec <verifier.json> --activity <activity-id> --obligation <obligation-id>...".into()),
             }
         }
         "assess" => {
@@ -241,6 +252,75 @@ fn materialize_revision(revision_value: &str, destination: &str) -> Result<(), B
     Ok(())
 }
 
+fn verifier_run(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let revision_value = required_option(args, "--revision")?;
+    let spec_path = required_option(args, "--spec")?;
+    let activity_id = required_option(args, "--activity")?;
+
+    validate_prefixed_uuid(&activity_id, "act")?;
+    let mut obligation_ids = Vec::new();
+    let mut supersedes = None;
+    let mut supersession_reason = None;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--obligation" => {
+                let value = args.next().ok_or("missing value for --obligation")?;
+                if !["req", "cst", "asm"]
+                    .iter()
+                    .any(|prefix| validate_prefixed_uuid(&value, prefix).is_ok())
+                {
+                    return Err(format!("invalid obligation identifier: {value}").into());
+                }
+                if obligation_ids.contains(&value) {
+                    return Err(format!("duplicate obligation identifier: {value}").into());
+                }
+                obligation_ids.push(value);
+            }
+            "--supersedes" if supersedes.is_none() => {
+                let value = args.next().ok_or("missing value for --supersedes")?;
+                validate_prefixed_uuid(&value, "evd")?;
+                supersedes = Some(value);
+            }
+            "--supersession-reason" if supersession_reason.is_none() => {
+                let value = args
+                    .next()
+                    .ok_or("missing value for --supersession-reason")?;
+                if value.trim().is_empty() {
+                    return Err("supersession reason must not be empty".into());
+                }
+                supersession_reason = Some(value);
+            }
+            _ => return Err(format!("unexpected or duplicate option: {option}").into()),
+        }
+    }
+    if obligation_ids.is_empty() {
+        return Err("at least one --obligation is required".into());
+    }
+    if supersedes.is_some() != supersession_reason.is_some() {
+        return Err("--supersedes and --supersession-reason must be provided together".into());
+    }
+
+    let config = load_project_config()?;
+    let revision_id = RevisionId::parse(revision_value)?;
+    let spec: VerifierSpec = read_json(&spec_path)?;
+    spec.validate()?;
+    let mut store = open_store()?;
+    let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
+    let result = execute_verifier_for_revision(
+        &mut store,
+        &artifacts,
+        &spec,
+        &config.project_id,
+        &revision_id,
+        activity_id,
+        obligation_ids,
+        supersedes,
+        supersession_reason,
+    )?;
+    print_json(&result)?;
+    Ok(())
+}
+
 fn assess(
     revision_value: &str,
     policy_path: &str,
@@ -363,11 +443,14 @@ USAGE:
   aseqs revision add
   aseqs revision capture
   aseqs revision materialize --revision <revision-id> --destination <new-directory>
+  aseqs verifier run --revision <revision-id> --spec <verifier.json> --activity <activity-id> --obligation <obligation-id>...
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
-revision capture requires a Git repository root and records a workspace snapshot."#
+revision capture requires a Git repository root and records a workspace snapshot.
+verifier run executes only against the revision's CAS-reconstructed source materialization.
+Verifier specs are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
