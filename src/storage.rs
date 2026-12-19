@@ -20,9 +20,7 @@ use crate::{
     },
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
-    source_materialization::{
-        SourceMaterializationManifest, load_verified_materialization,
-    },
+    source_materialization::{SourceMaterializationManifest, load_verified_materialization},
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
