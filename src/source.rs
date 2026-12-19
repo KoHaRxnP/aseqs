@@ -257,7 +257,9 @@ fn capture_source_once_at_depth(
         }
         let path = PathBuf::from(raw_path);
         let normalized = validate_relative_path(&path)?;
-        if !submodules.contains_key(&normalized) {\n            paths.insert((normalized, path));\n        }
+        if !submodules.contains_key(&normalized) {
+            paths.insert((normalized, path));
+        }
     }
 
     let mut hash = Sha256::new();
