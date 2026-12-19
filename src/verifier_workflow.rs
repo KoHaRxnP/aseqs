@@ -130,7 +130,7 @@ pub fn execute_verifier_for_revision(
     resolved_spec
         .limitations
         .push("reconstructed source tree is writable during verifier execution".to_owned());
-    let execution = execute_verifier(
+    let mut execution = execute_verifier(
         artifacts,
         &resolved_spec,
         &source_path,
@@ -138,6 +138,12 @@ pub fn execute_verifier_for_revision(
         revision_id,
         &materialization_digest,
     )?;
+    // Bind the exact activity and obligation scope into the canonical execution
+    // payload before it is persisted and hashed. Evidence is derived from these
+    // fields below, so the normal workflow cannot silently relabel an execution.
+    let activity_id = activity_id.into();
+    execution.activity_id = activity_id.clone();
+    execution.obligation_ids = obligation_ids.clone();
 
     // The source tree is no longer needed after the child exits.
     drop(workspace);
@@ -151,10 +157,10 @@ pub fn execute_verifier_for_revision(
         id: format!("evd_{}", uuid::Uuid::now_v7()),
         project_id: project_id.clone(),
         revision_id: Some(revision_id.clone()),
-        activity_id: activity_id.into(),
+        activity_id: execution.activity_id.clone(),
         outcome,
         independence: IndependenceLevel::ExternalTool,
-        obligation_ids,
+        obligation_ids: execution.obligation_ids.clone(),
         revision_is_known: true,
         supersedes,
         supersession_reason,
@@ -244,6 +250,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(result.execution.outcome, VerifierOutcome::Passed);
+        assert!(!result.execution.activity_id.is_empty());
+        assert_eq!(result.execution.obligation_ids.len(), 1);
         let loaded = store
             .load_verified_verifier_execution(&artifacts, &result.evidence_id)
             .unwrap()
