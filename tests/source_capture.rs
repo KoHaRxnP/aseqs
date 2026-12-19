@@ -302,3 +302,50 @@ fn submodule_worktree_symlink_cannot_escape_its_pinned_path() {
     fs::remove_dir_all(parent).expect("parent repository should be removed");
     fs::remove_dir_all(child).expect("child repository should be removed");
 }
+
+#[test]
+fn git_lfs_pointer_is_counted_as_unresolved_without_hydration() {
+    let directory = initialized_repository();
+    let oid = "a".repeat(64);
+    let extension_oid = "b".repeat(64);
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\next-0-example sha256:{extension_oid}\noid sha256:{oid}\nsize 123\n"
+    );
+    fs::write(directory.join("asset.bin"), &pointer)
+        .expect("LFS pointer should be written");
+
+    let snapshot = capture_source(&directory)
+        .expect("an unresolved LFS pointer should not require hydration");
+    assert_eq!(snapshot.unresolved_lfs_pointer_count, 1);
+    assert_eq!(snapshot.entry_count, 3);
+    assert!(!directory.join(".git/lfs/objects").exists());
+
+    let changed_pointer = pointer.replace(&extension_oid, &"c".repeat(64));
+    fs::write(directory.join("asset.bin"), changed_pointer)
+        .expect("changed LFS extension metadata should be written");
+    let changed = capture_source(&directory)
+        .expect("changed unresolved pointer should still be captured");
+    assert_eq!(changed.unresolved_lfs_pointer_count, 1);
+    assert_ne!(snapshot.workspace_digest, changed.workspace_digest);
+
+    fs::remove_dir_all(directory).expect("temporary repository should be removed");
+}
+
+#[test]
+fn malformed_lfs_pointer_like_file_remains_an_ordinary_file() {
+    let directory = initialized_repository();
+    let pointer_like = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 0123\n",
+        "d".repeat(64)
+    );
+    fs::write(directory.join("not-a-pointer.txt"), pointer_like)
+        .expect("pointer-like text should be written");
+
+    let snapshot = capture_source(&directory)
+        .expect("malformed pointer-like text should be captured as an ordinary file");
+    assert_eq!(snapshot.unresolved_lfs_pointer_count, 0);
+    assert_eq!(snapshot.entry_count, 3);
+
+    fs::remove_dir_all(directory).expect("temporary repository should be removed");
+}
+
