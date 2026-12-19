@@ -2559,7 +2559,8 @@ impl SqliteStore {
                         || output.truncated != (output.size_bytes > output.retained_bytes as u64)
                     {
                         return Err(StoreError::VerifierEvidenceMismatch(
-                            "captured output metadata does not match its retained CAS bytes".to_owned(),
+                            "captured output metadata does not match its retained CAS bytes"
+                                .to_owned(),
                         ));
                     }
                     output_objects.push((role, digest.clone(), size));
@@ -3802,7 +3803,9 @@ mod tests {
             VerifierOutcome::Passed,
         );
         let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
-        let digest = store.append_verifier_execution_evidence(&artifacts, &execution, &evidence).unwrap();
+        let digest = store
+            .append_verifier_execution_evidence(&artifacts, &execution, &evidence)
+            .unwrap();
         let loaded = store
             .load_verified_verifier_execution(&artifacts, &evidence.id)
             .unwrap()
@@ -3869,7 +3872,11 @@ mod tests {
         let (project, revision, materialization) =
             register_materialized_test_revision(&mut store, &artifacts);
         let execution = verifier_execution(
-            &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
+            &artifacts,
+            &project,
+            &revision,
+            &materialization,
+            VerifierOutcome::Passed,
         );
         let first = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
         store
