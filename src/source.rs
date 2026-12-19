@@ -262,7 +262,7 @@ fn capture_source_once_at_depth(
         ],
         "list source files",
     )?;
-    let mut paths = BTreeSet::new();
+    let mut paths = BTreeMap::new();
     for raw in listing
         .split(|byte| *byte == 0)
         .filter(|entry| !entry.is_empty())
@@ -275,7 +275,7 @@ fn capture_source_once_at_depth(
         let path = PathBuf::from(raw_path);
         let normalized = validate_relative_path(&path)?;
         if !submodules.contains_key(&normalized) {
-            paths.insert((normalized, path));
+            paths.insert(normalized, path);
         }
     }
 
@@ -283,9 +283,53 @@ fn capture_source_once_at_depth(
     append_field(&mut hash, 0, b"ASEQS-WORKSPACE-SNAPSHOT-v2");
     append_field(&mut hash, 1, head_commit.as_bytes());
     let mut entry_count = 0_u64;
+    let mut manifest_paths: BTreeSet<String> = paths.keys().cloned().collect();
+    manifest_paths.extend(submodules.keys().cloned());
 
-    for (normalized, relative) in paths {
-        let absolute = root.join(&relative);
+    // File and gitlink records share one path-sorted manifest namespace.
+    for normalized in manifest_paths {
+        if let Some((relative, expected_commit)) = submodules.get(&normalized) {
+            let expected_path = root.join(relative);
+            let actual_path =
+                expected_path
+                    .canonicalize()
+                    .map_err(|source| SourceCaptureError::Submodule {
+                        path: normalized.clone(),
+                        reason: format!("submodule is not initialized or accessible: {source}"),
+                    })?;
+            if actual_path != expected_path {
+                return Err(SourceCaptureError::Submodule {
+                    path: normalized.clone(),
+                    reason: "submodule resolves outside its expected worktree path".to_owned(),
+                });
+            }
+            let child = capture_source_once_at_depth(&actual_path, depth + 1).map_err(|error| {
+                SourceCaptureError::Submodule {
+                    path: normalized.clone(),
+                    reason: error.to_string(),
+                }
+            })?;
+            if child.head_commit != *expected_commit {
+                return Err(SourceCaptureError::Submodule {
+                    path: normalized.clone(),
+                    reason: format!(
+                        "checked-out HEAD {} does not match pinned gitlink {}",
+                        child.head_commit, expected_commit
+                    ),
+                });
+            }
+            append_field(&mut hash, 7, normalized.as_bytes());
+            append_field(&mut hash, 8, expected_commit.as_bytes());
+            append_field(&mut hash, 9, child.head_commit.as_bytes());
+            append_field(&mut hash, 10, child.workspace_digest.as_str().as_bytes());
+            entry_count += 1 + child.entry_count;
+            continue;
+        }
+
+        let relative = paths
+            .get(&normalized)
+            .expect("manifest path must be a file or submodule");
+        let absolute = root.join(relative);
         let metadata = match fs::symlink_metadata(&absolute) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -335,46 +379,6 @@ fn capture_source_once_at_depth(
             return Err(SourceCaptureError::UnsupportedEntry(normalized));
         }
         entry_count += 1;
-    }
-
-    // Gitlinks are distinct manifest records. Their child digest recursively
-    // commits to the initialized submodule worktree rather than merely its
-    // pinned commit.
-    for (normalized, (relative, expected_commit)) in &submodules {
-        let expected_path = root.join(relative);
-        let actual_path =
-            expected_path
-                .canonicalize()
-                .map_err(|source| SourceCaptureError::Submodule {
-                    path: normalized.clone(),
-                    reason: format!("submodule is not initialized or accessible: {source}"),
-                })?;
-        if actual_path != expected_path {
-            return Err(SourceCaptureError::Submodule {
-                path: normalized.clone(),
-                reason: "submodule resolves outside its expected worktree path".to_owned(),
-            });
-        }
-        let child = capture_source_once_at_depth(&actual_path, depth + 1).map_err(|error| {
-            SourceCaptureError::Submodule {
-                path: normalized.clone(),
-                reason: error.to_string(),
-            }
-        })?;
-        if child.head_commit != *expected_commit {
-            return Err(SourceCaptureError::Submodule {
-                path: normalized.clone(),
-                reason: format!(
-                    "checked-out HEAD {} does not match pinned gitlink {}",
-                    child.head_commit, expected_commit
-                ),
-            });
-        }
-        append_field(&mut hash, 7, normalized.as_bytes());
-        append_field(&mut hash, 8, expected_commit.as_bytes());
-        append_field(&mut hash, 9, child.head_commit.as_bytes());
-        append_field(&mut hash, 10, child.workspace_digest.as_str().as_bytes());
-        entry_count += 1 + child.entry_count;
     }
 
     let digest = format!("sha256:{:x}", hash.finalize());
