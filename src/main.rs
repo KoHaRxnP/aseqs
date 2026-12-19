@@ -299,11 +299,12 @@ fn assess(
 
     let project_evidence = store.load_evidence(&config.project_id)?;
     let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
-    let stored = store.assess_and_store_bound(
+    let stored = store.assess_and_store_materialized(
         &assessment_id,
         &policy,
         &config.project_id,
         &revision_id,
+        &materialization_digest,
         &project_evidence,
     )?;
 
