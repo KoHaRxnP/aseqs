@@ -192,9 +192,7 @@ mod tests {
             workspace_digest: source.workspace_digest.clone(),
             entries: Vec::new(),
         };
-        let manifest_digest = artifacts
-            .put(&manifest.canonical_bytes().unwrap())
-            .unwrap();
+        let manifest_digest = artifacts.put(&manifest.canonical_bytes().unwrap()).unwrap();
         store
             .register_captured_revision_materialized(
                 &artifacts,
