@@ -2333,7 +2333,6 @@ impl SqliteStore {
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
-                        row.get(6)?,
                     ))
                 },
             )
@@ -2970,6 +2969,7 @@ impl SqliteStore {
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
+                        row.get(6)?,
                     ))
                 },
             )
@@ -2980,16 +2980,16 @@ impl SqliteStore {
             return Ok(None);
         };
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
-        let plan_digest = canonical_digest(&plan)?;
         let actual_payload_digest = canonical_digest(&plan)?;
         if actual_payload_digest.as_str() != payload_digest
-            || plan_digest.as_str() != digest
             || plan.get("id").and_then(serde_json::Value::as_str) != Some(plan_id.as_str())
         {
             return Err(StoreError::InvalidInput(
-                "stored verifier plan digest or identity mismatch",
+                "stored verifier plan summary digest or identity mismatch",
             ));
         }
+        let plan_digest = ContentDigest::parse(digest)
+            .map_err(|_| StoreError::InvalidInput("stored full plan digest is invalid"))?;
         let mut statement = self.connection.prepare(
             "SELECT event_id, ordinal, invocation_id, event_type, payload_json,
                     payload_digest, execution_id, evidence_id
