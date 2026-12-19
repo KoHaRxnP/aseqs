@@ -15,9 +15,7 @@ use crate::{
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
     storage::SqliteStore,
     verifier::{VerifierOutcome, VerifierSpec},
-    verifier_workflow::{
-        VerifierWorkflowResult, execute_verifier_for_revision,
-    },
+    verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_revision},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,9 +160,8 @@ pub fn execute_verifier_plan(
                 if !passed {
                     all_passed = false;
                     if plan.stop_on_non_pass {
-                        stopped_reason = Some(
-                            "a previous verifier execution did not pass".to_owned(),
-                        );
+                        stopped_reason =
+                            Some("a previous verifier execution did not pass".to_owned());
                     }
                 }
             }
