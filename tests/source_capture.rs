@@ -231,6 +231,33 @@ fn materialized_capture_persists_symlink_target_bytes() {
     fs::remove_dir_all(artifacts_path).expect("artifact store should be removed");
 }
 
+#[cfg(unix)]
+#[test]
+fn materialized_capture_preserves_executable_representation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = initialized_repository();
+    let executable = directory.join("tracked.txt");
+    let mut permissions = fs::metadata(&executable).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&executable, permissions).unwrap();
+
+    let artifacts_path = directory.with_extension("aseqs-executable-artifacts");
+    let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
+    let (_, manifest_digest) =
+        capture_source_materialized(&directory, &artifacts).expect("source should materialize");
+    let manifest = load_verified_materialization(&artifacts, &manifest_digest).unwrap();
+    let entry = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.path == "tracked.txt")
+        .unwrap();
+    assert!(entry.executable);
+
+    fs::remove_dir_all(directory).unwrap();
+    fs::remove_dir_all(artifacts_path).unwrap();
+}
+
 #[test]
 fn materialized_capture_recurses_into_pinned_submodules_and_binds_revision() {
     let parent = initialized_repository();
