@@ -340,7 +340,7 @@ fn malformed_lfs_pointer_like_file_remains_an_ordinary_file() {
     fs::write(directory.join("not-a-pointer.txt"), &pointer_like)
         .expect("pointer-like text should be written");
     let overflow_pointer = format!(
-        "version https://git-lfs.github.com/spec/v1\\noid sha256:{}\\nsize 9223372036854775808\\n",
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 9223372036854775808\n",
         "e".repeat(64)
     );
     fs::write(directory.join("overflow-pointer.txt"), overflow_pointer)
