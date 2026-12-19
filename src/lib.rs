@@ -10,6 +10,7 @@ pub mod source;
 pub mod source_materialization;
 pub mod storage;
 pub mod verifier;
+pub mod verifier_workflow;
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
     ArtifactStoreError, StagingRecoveryDisposition, StagingRecoveryEntry, StagingRecoveryReport,
@@ -44,3 +45,5 @@ pub use verifier::{
     CapturedOutput, DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierEnvironment, VerifierError,
     VerifierExecution, VerifierOutcome, VerifierSpec, execute_verifier,
 };
+
+pub use verifier_workflow::{VerifierWorkflowError, execute_verifier_for_revision};
