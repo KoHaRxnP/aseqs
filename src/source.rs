@@ -113,7 +113,7 @@ fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCa
     let index = git(root, &["ls-files", "--stage", "-z"], "list staged source entries")?;
     let mut result = BTreeMap::new();
     for record in index.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
-        let separator = record.iter().position(|byte| *byte == b'\\t').ok_or_else(|| {
+        let separator = record.iter().position(|byte| *byte == b'\t').ok_or_else(|| {
             SourceCaptureError::Git {
                 command: "parse staged source entries",
                 stderr: "Git returned a malformed index record".to_owned(),
@@ -363,7 +363,8 @@ fn capture_source_once_at_depth(
     Ok(SourceSnapshot {
         git_root,
         head_commit,
-        dirty,\n        entry_count,
+        dirty,
+        entry_count,
         workspace_digest,
     })
 }
