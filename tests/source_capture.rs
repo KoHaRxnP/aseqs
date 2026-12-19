@@ -438,6 +438,29 @@ fn git_lfs_pointer_is_counted_as_unresolved_without_hydration() {
         capture_source(&directory).expect("an unresolved LFS pointer should not require hydration");
     assert_eq!(snapshot.unresolved_lfs_pointer_count, 1);
     assert_eq!(snapshot.entry_count, 3);
+
+    let artifacts_path = directory.with_extension("aseqs-lfs-artifacts");
+    let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
+    let (_, materialization_digest) =
+        capture_source_materialized(&directory, &artifacts).expect("LFS pointer should materialize");
+    let materialization =
+        load_verified_materialization(&artifacts, &materialization_digest).unwrap();
+    let pointer_entry = materialization
+        .entries
+        .iter()
+        .find(|entry| entry.path == "asset.bin")
+        .unwrap();
+    assert_eq!(
+        pointer_entry.kind,
+        aseqs::MaterializedEntryKind::UnresolvedLfsPointer
+    );
+    assert_eq!(
+        artifacts
+            .get(pointer_entry.content_digest.as_ref().unwrap())
+            .unwrap(),
+        pointer.as_bytes()
+    );
+    fs::remove_dir_all(&artifacts_path).expect("artifact store should be removed");
     assert!(!directory.join(".git/lfs/objects").exists());
 
     let changed_pointer = pointer.replace(&extension_oid, &"c".repeat(64));
