@@ -113,12 +113,14 @@ fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCa
     let index = git(root, &["ls-files", "--stage", "-z"], "list staged source entries")?;
     let mut result = BTreeMap::new();
     for record in index.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
-        let (metadata, raw_path) = record.split_once(|byte| *byte == b'\\t').ok_or_else(|| {
+        let separator = record.iter().position(|byte| *byte == b'\\t').ok_or_else(|| {
             SourceCaptureError::Git {
                 command: "parse staged source entries",
                 stderr: "Git returned a malformed index record".to_owned(),
             }
         })?;
+        let (metadata, raw_path_with_tab) = record.split_at(separator);
+        let raw_path = &raw_path_with_tab[1..];
         let metadata = std::str::from_utf8(metadata).map_err(|error| {
             SourceCaptureError::NonUtf8Path(error.to_string())
         })?;
