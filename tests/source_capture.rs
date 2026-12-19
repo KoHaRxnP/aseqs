@@ -168,3 +168,97 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
+
+
+fn run_git_allow_file(directory: &std::path::Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
+        .args(args)
+        .current_dir(directory)
+        .output()
+        .expect("Git should be available in CI");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn add_submodule(parent: &std::path::Path, child: &std::path::Path, path: &str) {
+    let child_url = child.to_str().expect("temporary path should be UTF-8");
+    run_git_allow_file(parent, &["submodule", "add", child_url, path]);
+    git(parent, &["add", ".gitmodules", path]);
+    git(parent, &["commit", "-qm", "add submodule"]);
+}
+
+#[test]
+fn initialized_submodule_is_captured_and_nested_changes_are_visible() {
+    let parent = initialized_repository();
+    let child = initialized_repository();
+    add_submodule(&parent, &child, "modules/child");
+
+    let clean = capture_source(&parent).expect("initialized clean submodule should be captured");
+    assert!(!clean.dirty);
+
+    fs::write(parent.join("modules/child/tracked.txt"), "changed in submodule\n")
+        .expect("submodule tracked file should change");
+    let modified = capture_source(&parent).expect("dirty submodule should be captured");
+    assert!(modified.dirty);
+    assert_ne!(clean.workspace_digest, modified.workspace_digest);
+
+    fs::write(parent.join("modules/child/new.txt"), "untracked nested input\n")
+        .expect("submodule untracked file should be written");
+    let with_untracked = capture_source(&parent).expect("untracked submodule file should be captured");
+    assert!(with_untracked.dirty);
+    assert_ne!(modified.workspace_digest, with_untracked.workspace_digest);
+
+    fs::remove_dir_all(parent).expect("parent repository should be removed");
+    fs::remove_dir_all(child).expect("child repository should be removed");
+}
+
+#[test]
+fn uninitialized_and_mismatched_submodules_fail_closed() {
+    let parent = initialized_repository();
+    let child = initialized_repository();
+    add_submodule(&parent, &child, "modules/child");
+
+    fs::remove_dir_all(parent.join("modules/child"))
+        .expect("submodule worktree should be deinitialized");
+    let uninitialized = capture_source(&parent);
+    assert!(uninitialized.is_err());
+
+    run_git_allow_file(&parent, &["submodule", "update", "--init", "--", "modules/child"]);
+    let child_worktree = parent.join("modules/child");
+    git(&child_worktree, &["checkout", "--detach", "HEAD^"]);
+    let mismatch = capture_source(&parent);
+    assert!(mismatch.is_err());
+
+    fs::remove_dir_all(parent).expect("parent repository should be removed");
+    fs::remove_dir_all(child).expect("child repository should be removed");
+}
+
+#[test]
+fn nested_submodules_are_captured_recursively() {
+    let parent = initialized_repository();
+    let child = initialized_repository();
+    let nested = initialized_repository();
+    add_submodule(&child, &nested, "nested/dependency");
+    add_submodule(&parent, &child, "modules/child");
+
+    let snapshot = capture_source(&parent).expect("nested submodules should be captured");
+    assert_eq!(snapshot.entry_count, 2 + 1 + 2 + 1 + 2);
+
+    fs::write(
+        parent.join("modules/child/nested/dependency/tracked.txt"),
+        "nested modification\n",
+    )
+    .expect("nested submodule should be modified");
+    let changed = capture_source(&parent).expect("nested dirty state should be captured");
+    assert!(changed.dirty);
+    assert_ne!(snapshot.workspace_digest, changed.workspace_digest);
+
+    fs::remove_dir_all(parent).expect("parent repository should be removed");
+    fs::remove_dir_all(child).expect("child repository should be removed");
+    fs::remove_dir_all(nested).expect("nested repository should be removed");
+}
