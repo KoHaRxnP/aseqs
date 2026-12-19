@@ -19,7 +19,9 @@ use crate::{
     artifact_store::ArtifactStore,
     canonical::{CanonicalizationError, ContentDigest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
-    storage::{SqliteStore, StoreError, VerifierPlanRunEventType},
+    storage::{
+        SqliteStore, StoreError, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent,
+    },
     verifier::{VerifierOutcome, VerifierSpec},
     verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_revision},
 };
@@ -161,12 +163,14 @@ fn persist_invocation_report(
     };
     store.append_verifier_plan_run_invocation(
         run_id,
-        ordinal,
-        &invocation_report.invocation_id,
-        event_type,
-        &payload,
-        execution_id,
-        evidence_id,
+        &VerifierPlanRunInvocationEvent {
+            ordinal,
+            invocation_id: invocation_report.invocation_id.clone(),
+            event_type,
+            payload,
+            execution_id: execution_id.map(str::to_owned),
+            evidence_id: evidence_id.map(str::to_owned),
+        },
     )?;
     Ok(())
 }
