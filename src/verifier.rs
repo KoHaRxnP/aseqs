@@ -21,7 +21,7 @@ use std::{
 };
 use thiserror::Error;
 
-pub const DETERMINISTIC_VERIFIER_CONTRACT_VERSION: u32 = 1;
+pub const DETERMINISTIC_VERIFIER_CONTRACT_VERSION: u32 = 2;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +100,11 @@ pub struct VerifierExecution {
     pub project_id: ProjectId,
     pub revision_id: RevisionId,
     pub materialization_digest: ContentDigest,
+    /// Invocation scope is part of the immutable execution record, not caller-only metadata.
+    #[serde(default)]
+    pub activity_id: String,
+    #[serde(default)]
+    pub obligation_ids: Vec<String>,
     pub environment: VerifierEnvironment,
     pub scope: String,
     pub limitations: Vec<String>,
@@ -252,6 +257,8 @@ pub fn execute_verifier(
                 project_id: project_id.clone(),
                 revision_id: revision_id.clone(),
                 materialization_digest: materialization_digest.clone(),
+                activity_id: String::new(),
+                obligation_ids: Vec::new(),
                 environment,
                 scope: spec.scope.clone(),
                 limitations: spec.limitations.clone(),
@@ -318,6 +325,8 @@ pub fn execute_verifier(
         project_id: project_id.clone(),
         revision_id: revision_id.clone(),
         materialization_digest: materialization_digest.clone(),
+        activity_id: String::new(),
+        obligation_ids: Vec::new(),
         environment,
         scope: spec.scope.clone(),
         limitations: spec.limitations.clone(),
