@@ -1,8 +1,8 @@
 use std::{fs, process::Command};
 
 use aseqs::{
-    GatePolicy, IndependenceLevel, ObligationPolicy, Policy, ProjectId, RevisionId, SqliteStore,
-    StoreError, assessment_input_digest_with_source, canonical_digest, capture_source,
+    ArtifactStore, GatePolicy, IndependenceLevel, ObligationPolicy, Policy, ProjectId, RevisionId, SqliteStore,
+    StoreError, assessment_input_digest_with_source, canonical_digest, capture_source, capture_source_materialized, load_verified_materialization,
 };
 
 fn git(directory: &std::path::Path, args: &[&str]) {
@@ -165,6 +165,61 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
     )
     .unwrap();
     assert_ne!(changed_input_digest, stored.input_digest);
+
+    fs::remove_dir_all(directory).expect("temporary repository should be removed");
+}
+
+#[test]
+fn materialized_capture_persists_exact_file_bytes_and_verifies_from_cas() {
+    let directory = initialized_repository();
+    fs::write(directory.join("tracked.txt"), b"exact source bytes\\0\\xff")
+        .expect("binary source file should be written");
+    let artifacts_path = directory.join(".aseqs-test-artifacts");
+    let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
+
+    let (snapshot, manifest_digest) =
+        capture_source_materialized(&directory, &artifacts).expect("source should materialize");
+    let manifest = load_verified_materialization(&artifacts, &manifest_digest)
+        .expect("manifest and all content objects should verify");
+    assert_eq!(snapshot.workspace_digest, manifest.workspace_digest);
+    assert_eq!(snapshot.head_commit, manifest.head_commit);
+
+    let entry = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.path == "tracked.txt")
+        .expect("tracked source entry should be present");
+    let content_digest = entry.content_digest.as_ref().unwrap();
+    assert_eq!(artifacts.get(content_digest).unwrap(), b"exact source bytes\\0\\xff");
+    assert_eq!(entry.byte_length, b"exact source bytes\\0\\xff".len() as u64);
+
+    fs::remove_dir_all(directory).expect("temporary repository should be removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn materialized_capture_persists_symlink_target_bytes() {
+    use std::os::unix::fs::symlink;
+
+    let directory = initialized_repository();
+    symlink("tracked.txt", directory.join("tracked-link"))
+        .expect("symlink should be created");
+    let artifacts_path = directory.join(".aseqs-test-artifacts");
+    let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
+
+    let (_, manifest_digest) =
+        capture_source_materialized(&directory, &artifacts).expect("source should materialize");
+    let manifest = load_verified_materialization(&artifacts, &manifest_digest).unwrap();
+    let link = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.path == "tracked-link")
+        .expect("symlink entry should be present");
+    assert_eq!(link.kind, aseqs::MaterializedEntryKind::Symlink);
+    assert_eq!(
+        artifacts.get(link.content_digest.as_ref().unwrap()).unwrap(),
+        b"tracked.txt"
+    );
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
