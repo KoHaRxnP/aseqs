@@ -157,8 +157,8 @@ deadline; setup and persistence add overhead. Output limits bound retained CAS
 bytes while child streams are drained. These conservative limits are currently
 fixed defaults.
 
-Each plan execution receives a unique `vpr_` run identifier. Migration 12
-persists a redacted plan audit summary, the full original plan digest, target
+Each plan execution receives a unique `vpr_` run identifier. Migrations 12–13
+persist a redacted plan audit summary, the full original plan digest, target
 materialization, a start event, each invocation result as it completes, and a
 final report event in append-only SQLite ledger tables. Argument values and
 environment values are not copied into the plan summary. Completed invocation
