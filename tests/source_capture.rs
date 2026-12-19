@@ -230,6 +230,12 @@ fn uninitialized_and_mismatched_submodules_fail_closed() {
 
     run_git_allow_file(&parent, &["submodule", "update", "--init", "--", "modules/child"]);
     let child_worktree = parent.join("modules/child");
+    git(&child_worktree, &["config", "user.name", "ASEQS Test"]);
+    git(&child_worktree, &["config", "user.email", "aseqs-test@example.invalid"]);
+    fs::write(child_worktree.join("second.txt"), "second commit\\n")
+        .expect("second submodule commit should be prepared");
+    git(&child_worktree, &["add", "second.txt"]);
+    git(&child_worktree, &["commit", "-qm", "second submodule commit"]);
     git(&child_worktree, &["checkout", "--detach", "HEAD^"]);
     let mismatch = capture_source(&parent);
     assert!(mismatch.is_err());
