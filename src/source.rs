@@ -15,7 +15,14 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::canonical::ContentDigest;
+use crate::{
+    artifact_store::ArtifactStore,
+    canonical::ContentDigest,
+    source_materialization::{
+        MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+        SourceMaterializationError, SourceMaterializationManifest, persist_source_materialization,
+    },
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceSnapshot {
@@ -49,6 +56,8 @@ pub enum SourceCaptureError {
     UnsafePath(String),
     #[error("worktree changed while source capture was running")]
     UnstableCapture,
+    #[error("source materialization failed: {0}")]
+    Materialization(String),
     #[error("invalid or unsupported submodule at {path}: {reason}")]
     Submodule { path: String, reason: String },
     #[error("failed to read source entry {path}: {source}")]
@@ -273,13 +282,23 @@ fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCa
 }
 
 fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError> {
-    capture_source_once_at_depth(root, 0)
+    capture_source_once_at_depth(root, 0).map(|(snapshot, _)| snapshot)
 }
+
+type MaterializedCapture = (SourceMaterializationManifest, ContentDigest);
 
 fn capture_source_once_at_depth(
     root: &Path,
     depth: usize,
-) -> Result<SourceSnapshot, SourceCaptureError> {
+) -> Result<(SourceSnapshot, Option<MaterializedCapture>), SourceCaptureError> {
+    capture_source_once_at_depth_with_artifacts(root, depth, None)
+}
+
+fn capture_source_once_at_depth_with_artifacts(
+    root: &Path,
+    depth: usize,
+    artifacts: Option<&ArtifactStore>,
+) -> Result<(SourceSnapshot, Option<MaterializedCapture>), SourceCaptureError> {
     if depth > MAX_SUBMODULE_DEPTH {
         return Err(SourceCaptureError::Submodule {
             path: root.display().to_string(),
@@ -384,6 +403,7 @@ fn capture_source_once_at_depth(
     append_field(&mut hash, 1, head_commit.as_bytes());
     let mut entry_count = 0_u64;
     let mut unresolved_lfs_pointer_count = 0_u64;
+    let mut materialized_entries = Vec::new();
     let mut manifest_paths: BTreeSet<String> = paths.keys().cloned().collect();
     manifest_paths.extend(submodules.keys().cloned());
 
@@ -404,7 +424,11 @@ fn capture_source_once_at_depth(
                     reason: "submodule resolves outside its expected worktree path".to_owned(),
                 });
             }
-            let child = capture_source_once_at_depth(&actual_path, depth + 1).map_err(|error| {
+            let (child, child_materialization) = capture_source_once_at_depth_with_artifacts(
+                &actual_path,
+                depth + 1,
+                artifacts,
+            ).map_err(|error| {
                 SourceCaptureError::Submodule {
                     path: normalized.clone(),
                     reason: error.to_string(),
@@ -424,6 +448,25 @@ fn capture_source_once_at_depth(
             append_field(&mut hash, 9, child.head_commit.as_bytes());
             append_field(&mut hash, 10, child.workspace_digest.as_str().as_bytes());
             entry_count += 1 + child.entry_count;
+            if let (Some(artifacts), Some((child_manifest, child_manifest_digest))) =
+                (artifacts, child_materialization)
+            {
+                materialized_entries.push(MaterializedSourceEntry {
+                    path: normalized.clone(),
+                    kind: MaterializedEntryKind::Gitlink,
+                    content_digest: None,
+                    byte_length: 0,
+                    executable: false,
+                    gitlink_commit: Some(expected_commit.clone()),
+                    child_workspace_digest: Some(child.workspace_digest.clone()),
+                    child_manifest_digest: Some(child_manifest_digest),
+                });
+                for mut child_entry in child_manifest.entries {
+                    child_entry.path = format!("{normalized}/{}", child_entry.path);
+                    materialized_entries.push(child_entry);
+                }
+                let _ = artifacts;
+            }
             continue;
         }
 
@@ -453,6 +496,20 @@ fn capture_source_once_at_depth(
             })?;
             append_field(&mut hash, 3, b"symlink");
             append_field(&mut hash, 4, target_text.as_bytes());
+            if let Some(artifacts) = artifacts {
+                let digest = artifacts.put(target_text.as_bytes())
+                    .map_err(|error| SourceCaptureError::Materialization(error.to_string()))?;
+                materialized_entries.push(MaterializedSourceEntry {
+                    path: normalized.clone(),
+                    kind: MaterializedEntryKind::Symlink,
+                    content_digest: Some(digest),
+                    byte_length: target_text.len() as u64,
+                    executable: false,
+                    gitlink_commit: None,
+                    child_workspace_digest: None,
+                    child_manifest_digest: None,
+                });
+            }
         } else if metadata.is_file() {
             let bytes = fs::read(&absolute).map_err(|source| SourceCaptureError::Io {
                 path: normalized.clone(),
@@ -488,6 +545,32 @@ fn capture_source_once_at_depth(
             #[cfg(not(unix))]
             append_field(&mut hash, 5, b"regular");
             append_field(&mut hash, 6, &bytes);
+            if let Some(artifacts) = artifacts {
+                let digest = artifacts.put(&bytes)
+                    .map_err(|error| SourceCaptureError::Materialization(error.to_string()))?;
+                materialized_entries.push(MaterializedSourceEntry {
+                    path: normalized.clone(),
+                    kind: if is_pointer {
+                        MaterializedEntryKind::UnresolvedLfsPointer
+                    } else {
+                        MaterializedEntryKind::File
+                    },
+                    content_digest: Some(digest),
+                    byte_length: bytes.len() as u64,
+                    executable: {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            metadata.permissions().mode() & 0o111 != 0
+                        }
+                        #[cfg(not(unix))]
+                        { false }
+                    },
+                    gitlink_commit: None,
+                    child_workspace_digest: None,
+                    child_manifest_digest: None,
+                });
+            }
         } else {
             return Err(SourceCaptureError::UnsupportedEntry(normalized));
         }
@@ -497,14 +580,29 @@ fn capture_source_once_at_depth(
     let digest = format!("sha256:{:x}", hash.finalize());
     let workspace_digest =
         ContentDigest::parse(digest).expect("SHA-256 output always has the canonical digest form");
-    Ok(SourceSnapshot {
+    let snapshot = SourceSnapshot {
         git_root,
-        head_commit,
+        head_commit: head_commit.clone(),
         dirty,
         entry_count,
         unresolved_lfs_pointer_count,
-        workspace_digest,
-    })
+        workspace_digest: workspace_digest.clone(),
+    };
+    let materialization = if let Some(artifacts) = artifacts {
+        materialized_entries.sort_by(|left, right| left.path.cmp(&right.path));
+        let manifest = SourceMaterializationManifest {
+            schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+            head_commit,
+            workspace_digest,
+            entries: materialized_entries,
+        };
+        let digest = persist_source_materialization(artifacts, &manifest)
+            .map_err(|error: SourceMaterializationError| SourceCaptureError::Materialization(error.to_string()))?;
+        Some((manifest, digest))
+    } else {
+        None
+    };
+    Ok((snapshot, materialization))
 }
 
 /// Capture a source snapshot twice and reject captures that observe different
@@ -519,4 +617,24 @@ pub fn capture_source(root: impl AsRef<Path>) -> Result<SourceSnapshot, SourceCa
         return Err(SourceCaptureError::UnstableCapture);
     }
     Ok(second)
+}
+
+/// Capture twice, publishing exact source bytes to CAS during the second
+/// observation itself. A failed or unstable capture may leave unreferenced CAS
+/// objects; the artifact-store garbage collector owns their later retirement.
+pub fn capture_source_materialized(
+    root: impl AsRef<Path>,
+    artifacts: &ArtifactStore,
+) -> Result<(SourceSnapshot, ContentDigest), SourceCaptureError> {
+    let root = root.as_ref();
+    let first = capture_source_once(root)?;
+    let (second, materialization) =
+        capture_source_once_at_depth_with_artifacts(root, 0, Some(artifacts))?;
+    if first != second {
+        return Err(SourceCaptureError::UnstableCapture);
+    }
+    let (_, manifest_digest) = materialization.ok_or_else(|| {
+        SourceCaptureError::Materialization("materialization was not produced".to_owned())
+    })?;
+    Ok((second, manifest_digest))
 }
