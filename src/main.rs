@@ -76,7 +76,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             match action.as_str() {
                 "run" => verifier_run(&mut args),
                 "plan" => verifier_plan(&mut args),
-                _ => Err("usage: aseqs verifier <run|plan> ...".into()),
+                "history" => verifier_history(&mut args),
+                _ => Err("usage: aseqs verifier <run|plan|history> ...".into()),
             }
         }
         "assess" => {
@@ -249,6 +250,20 @@ fn materialize_revision(revision_value: &str, destination: &str) -> Result<(), B
         "unresolved_lfs_pointer_count": report.unresolved_lfs_pointer_count,
         "gitlink_count": report.gitlink_count
     }))?;
+    Ok(())
+}
+
+fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let run_id = required_option(args, "--run")?;
+    validate_prefixed_uuid(&run_id, "vpr")?;
+    if args.next().is_some() {
+        return Err("unexpected argument; run 'aseqs help' for usage".into());
+    }
+    let store = open_store()?;
+    let run = store
+        .load_verifier_plan_run(&run_id)?
+        .ok_or_else(|| format!("verifier plan run not found: {run_id}"))?;
+    print_json(&run)?;
     Ok(())
 }
 
