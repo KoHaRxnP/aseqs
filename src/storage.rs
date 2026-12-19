@@ -2636,12 +2636,13 @@ impl SqliteStore {
         evidence_id: &str,
     ) -> Result<Option<StoredVerifierExecution>, StoreError> {
         validate_prefixed_uuid(evidence_id, "evd")?;
-        let row: Option<(String, String, String)> = self.connection.query_row(
-            "SELECT payload_json, payload_digest, id FROM verifier_executions WHERE evidence_id = ?1",
+        let row: Option<(String, String, String, String, String, String)> = self.connection.query_row(
+            "SELECT payload_json, payload_digest, id, project_id, revision_id, materialization_digest
+             FROM verifier_executions WHERE evidence_id = ?1",
             params![evidence_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         ).optional()?;
-        let Some((payload, digest_text, row_id)) = row else { return Ok(None); };
+        let Some((payload, digest_text, row_id, project_column, revision_column, materialization_column)) = row else { return Ok(None); };
         let execution: VerifierExecution = serde_json::from_str(&payload)?;
         let canonical = String::from_utf8(canonical_json(&execution)?)
             .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
@@ -2663,11 +2664,31 @@ impl SqliteStore {
             )?;
             decode_verified_evidence(&json, &digest)?
         };
+        let expected_outcome = match execution.outcome {
+            VerifierOutcome::Passed => EvidenceOutcome::Passed,
+            VerifierOutcome::Failed => EvidenceOutcome::Failed,
+            VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => EvidenceOutcome::Inconclusive,
+        };
         if evidence.project_id != execution.project_id
             || evidence.revision_id.as_ref() != Some(&execution.revision_id)
+            || evidence.outcome != expected_outcome
+            || project_column != execution.project_id.as_str()
+            || revision_column != execution.revision_id.as_str()
+            || materialization_column != execution.materialization_digest.as_str()
         {
             return Err(StoreError::VerifierEvidenceMismatch(
-                "stored execution and evidence identities differ".to_owned(),
+                "stored execution, database binding, and evidence identities differ".to_owned(),
+            ));
+        }
+        let stored_materialization: Option<String> = self.connection.query_row(
+            "SELECT manifest_digest FROM revision_materializations
+             WHERE project_id = ?1 AND revision_id = ?2",
+            params![execution.project_id.as_str(), execution.revision_id.as_str()],
+            |row| row.get(0),
+        ).optional()?;
+        if stored_materialization.as_deref() != Some(execution.materialization_digest.as_str()) {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "stored execution no longer matches the revision materialization binding".to_owned(),
             ));
         }
         Ok(Some(StoredVerifierExecution {
@@ -3545,6 +3566,189 @@ mod tests {
             supersedes: None,
             supersession_reason: None,
         }
+    }
+
+    fn register_materialized_test_revision(
+        store: &mut SqliteStore,
+        artifacts: &ArtifactStore,
+    ) -> (ProjectId, RevisionId, ContentDigest) {
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        store.create_project(&project).unwrap();
+        let source = SourceSnapshot {
+            git_root: "/test/repository".to_owned(),
+            head_commit: "b".repeat(40),
+            dirty: false,
+            entry_count: 0,
+            unresolved_lfs_pointer_count: 0,
+            workspace_digest: canonical_digest(&serde_json::json!({"workspace": "test"})).unwrap(),
+        };
+        let manifest = SourceMaterializationManifest {
+            schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+            head_commit: source.head_commit.clone(),
+            workspace_digest: source.workspace_digest.clone(),
+            entries: Vec::new(),
+        };
+        let manifest_digest = artifacts.put(&manifest.canonical_bytes().unwrap()).unwrap();
+        store.register_captured_revision_materialized(
+            artifacts, &project, &revision, &source, &manifest_digest
+        ).unwrap();
+        (project, revision, manifest_digest)
+    }
+
+    fn verifier_execution(
+        artifacts: &ArtifactStore,
+        project: &ProjectId,
+        revision: &RevisionId,
+        materialization: &ContentDigest,
+        outcome: VerifierOutcome,
+    ) -> VerifierExecution {
+        let stdout_bytes = b"verifier stdout";
+        let stderr_bytes = b"verifier stderr";
+        let stdout_artifact = artifacts.put(stdout_bytes).unwrap();
+        let stderr_artifact = artifacts.put(stderr_bytes).unwrap();
+        VerifierExecution {
+            execution_id: format!("vex_{}", uuid::Uuid::now_v7()),
+            contract_version: 1,
+            verifier_id: "test.verifier".to_owned(),
+            verifier_version: "1.0.0".to_owned(),
+            specification_digest: canonical_digest(&serde_json::json!({"spec": 1})).unwrap(),
+            project_id: project.clone(),
+            revision_id: revision.clone(),
+            materialization_digest: materialization.clone(),
+            environment: crate::verifier::VerifierEnvironment {
+                operating_system: std::env::consts::OS.to_owned(),
+                architecture: std::env::consts::ARCH.to_owned(),
+                executable: "test-verifier".to_owned(),
+                working_directory: "/test/materialized".to_owned(),
+                environment_keys: Vec::new(),
+            },
+            scope: "test obligation".to_owned(),
+            limitations: vec!["synthetic test execution".to_owned()],
+            outcome,
+            exit_code: match outcome {
+                VerifierOutcome::Passed => Some(0),
+                VerifierOutcome::Failed => Some(1),
+                VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => None,
+            },
+            timed_out: outcome == VerifierOutcome::TimedOut,
+            duration_ms: 1,
+            stdout: Some(crate::verifier::CapturedOutput {
+                digest: stdout_artifact.clone(),
+                size_bytes: stdout_bytes.len() as u64,
+                retained_bytes: stdout_bytes.len(),
+                truncated: false,
+            }),
+            stderr: Some(crate::verifier::CapturedOutput {
+                digest: stderr_artifact.clone(),
+                size_bytes: stderr_bytes.len() as u64,
+                retained_bytes: stderr_bytes.len(),
+                truncated: false,
+            }),
+            stdout_artifact: Some(stdout_artifact),
+            stderr_artifact: Some(stderr_artifact),
+            error: None,
+        }
+    }
+
+    fn verifier_evidence(
+        project: &ProjectId,
+        revision: &RevisionId,
+        outcome: EvidenceOutcome,
+    ) -> Evidence {
+        Evidence {
+            id: format!("evd_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            revision_id: Some(revision.clone()),
+            activity_id: format!("act_{}", uuid::Uuid::now_v7()),
+            outcome,
+            independence: IndependenceLevel::ExternalTool,
+            obligation_ids: vec![format!("req_{}", uuid::Uuid::now_v7())],
+            revision_is_known: true,
+            supersedes: None,
+            supersession_reason: None,
+        }
+    }
+
+    #[test]
+    fn verifier_execution_and_evidence_persist_atomically_and_round_trip() {
+        let root = std::env::temp_dir().join(format!("aseqs-verifier-store-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision, materialization) =
+            register_materialized_test_revision(&mut store, &artifacts);
+        let execution = verifier_execution(
+            &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
+        );
+        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        let digest = store.append_verifier_execution_evidence(&artifacts, &execution, &evidence).unwrap();
+        let loaded = store.load_verifier_execution(&evidence.id).unwrap().unwrap();
+        assert_eq!(loaded.execution, execution);
+        assert_eq!(loaded.evidence_id, evidence.id);
+        assert_eq!(loaded.payload_digest, digest);
+        let links = store.load_artifact_links(&evidence.id).unwrap();
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().any(|link| link.role == "verifier_stdout"));
+        assert!(links.iter().any(|link| link.role == "verifier_stderr"));
+        drop(store);
+        drop(artifacts);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verifier_execution_rejects_materialization_and_outcome_mismatch() {
+        let root = std::env::temp_dir().join(format!("aseqs-verifier-mismatch-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision, materialization) =
+            register_materialized_test_revision(&mut store, &artifacts);
+        let mut execution = verifier_execution(
+            &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
+        );
+        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        execution.materialization_digest =
+            canonical_digest(&serde_json::json!({"wrong": "materialization"})).unwrap();
+        assert!(store.append_verifier_execution_evidence(&artifacts, &execution, &evidence).is_err());
+        execution.materialization_digest = materialization;
+        let mut mismatched_evidence = evidence;
+        mismatched_evidence.outcome = EvidenceOutcome::Failed;
+        assert!(store.append_verifier_execution_evidence(
+            &artifacts, &execution, &mismatched_evidence
+        ).is_err());
+        let count: i64 = store.connection.query_row(
+            "SELECT COUNT(*) FROM evidence", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(count, 0);
+        drop(store);
+        drop(artifacts);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verifier_execution_unique_constraint_rolls_back_evidence_insert() {
+        let root = std::env::temp_dir().join(format!("aseqs-verifier-rollback-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision, materialization) =
+            register_materialized_test_revision(&mut store, &artifacts);
+        let execution = verifier_execution(
+            &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
+        );
+        let first = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        store.append_verifier_execution_evidence(&artifacts, &execution, &first).unwrap();
+        let second = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        assert!(store.append_verifier_execution_evidence(&artifacts, &execution, &second).is_err());
+        let evidence_count: i64 = store.connection.query_row(
+            "SELECT COUNT(*) FROM evidence", [], |row| row.get(0)
+        ).unwrap();
+        let execution_count: i64 = store.connection.query_row(
+            "SELECT COUNT(*) FROM verifier_executions", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(evidence_count, 1);
+        assert_eq!(execution_count, 1);
+        drop(store);
+        drop(artifacts);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
