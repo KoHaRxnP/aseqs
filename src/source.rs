@@ -122,61 +122,67 @@ const MAX_LFS_POINTER_BYTES: usize = 1024;
 /// The exact original bytes remain the manifest payload; parsing is for typed
 /// classification only and never fetches or verifies the referenced object.
 fn is_lfs_pointer(bytes: &[u8]) -> bool {
-    if bytes.is_empty() || bytes.len() > MAX_LFS_POINTER_BYTES || !bytes.ends_with(b"\\n") {
+    if bytes.is_empty() || bytes.len() >= MAX_LFS_POINTER_BYTES || !bytes.ends_with(b"\n") {
         return false;
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    if !text.is_ascii() || text.contains('\\r') {
+    if !text.is_ascii() || text.contains('\r') {
         return false;
     }
-    let mut lines = text[..text.len() - 1].split('\\n');
+    let mut lines = text[..text.len() - 1].split('\n');
     if lines.next() != Some(LFS_POINTER_VERSION) {
         return false;
     }
 
     let mut oid_seen = false;
     let mut size_seen = false;
-    let mut extension_keys = BTreeSet::new();
+    let mut previous_key: Option<&str> = None;
+    let mut extension_priorities = BTreeSet::new();
     for line in lines {
         if line.is_empty() {
             return false;
         }
-        if let Some(extension) = line.strip_prefix("ext-") {
+        let Some((key, value)) = line.split_once(' ') else {
+            return false;
+        };
+        if value.is_empty()
+            || value.starts_with(' ')
+            || previous_key.is_some_and(|previous| previous >= key)
+        {
+            return false;
+        }
+        previous_key = Some(key);
+
+        if let Some(extension) = key.strip_prefix("ext-") {
             if oid_seen || size_seen {
                 return false;
             }
-            let mut fields = extension.splitn(3, ' ');
-            let name = fields.next().unwrap_or_default();
-            let priority = fields.next().unwrap_or_default();
-            let value = fields.next().unwrap_or_default();
-            if name.is_empty()
-                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-                || priority.is_empty()
+            let Some((priority, name)) = extension.split_once('-') else {
+                return false;
+            };
+            if priority.len() != 1
                 || !priority.bytes().all(|byte| byte.is_ascii_digit())
-                || value.is_empty()
-                || !extension_keys.insert((name.to_owned(), priority.to_owned()))
+                || name.is_empty()
+                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                || !extension_priorities.insert(priority.to_owned())
+                || !is_sha256_oid(value.strip_prefix("sha256:").unwrap_or_default())
             {
                 return false;
             }
             continue;
         }
-        if let Some(value) = line.strip_prefix("oid sha256:") {
-            if oid_seen
-                || size_seen
-                || value.len() != 64
-                || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
+        if key == "oid" {
+            if oid_seen || size_seen || !is_sha256_oid(value.strip_prefix("sha256:").unwrap_or_default()) {
                 return false;
             }
             oid_seen = true;
             continue;
         }
-        if let Some(value) = line.strip_prefix("size ") {
+        if key == "size" {
             if !oid_seen
                 || size_seen
-                || value.is_empty()
                 || (value.len() > 1 && value.starts_with('0'))
                 || !value.bytes().all(|byte| byte.is_ascii_digit())
                 || value.parse::<u64>().is_err()
@@ -189,6 +195,13 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
         return false;
     }
     oid_seen && size_seen
+}
+
+fn is_sha256_oid(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
