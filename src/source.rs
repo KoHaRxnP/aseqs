@@ -190,7 +190,7 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
                 || size_seen
                 || (value.len() > 1 && value.starts_with('0'))
                 || !value.bytes().all(|byte| byte.is_ascii_digit())
-                || value.parse::<u64>().is_err()
+                || value.parse::<i64>().is_err()
             {
                 return false;
             }
@@ -463,9 +463,9 @@ fn capture_source_once_at_depth(
                 &mut hash,
                 3,
                 if is_pointer {
-                    b"lfs-pointer-unresolved"
+                    &b"lfs-pointer-unresolved"[..]
                 } else {
-                    b"file"
+                    &b"file"[..]
                 },
             );
             if is_pointer {
