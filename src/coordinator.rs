@@ -260,4 +260,91 @@ mod tests {
             Err(CoordinatorError::InvalidInvocation(_))
         ));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn coordinator_executes_in_order_and_persists_each_evidence_record() {
+        use crate::{
+            canonical::canonical_digest,
+            source::SourceSnapshot,
+            source_materialization::{
+                SOURCE_MATERIALIZATION_SCHEMA_VERSION, SourceMaterializationManifest,
+            },
+        };
+        use std::path::PathBuf;
+
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        store.create_project(&project).unwrap();
+
+        let source = SourceSnapshot {
+            git_root: directory.path().display().to_string(),
+            head_commit: "d".repeat(40),
+            dirty: false,
+            entry_count: 0,
+            unresolved_lfs_pointer_count: 0,
+            workspace_digest: canonical_digest(&serde_json::json!({"coordinator": "test"}))
+                .unwrap(),
+        };
+        let manifest = SourceMaterializationManifest {
+            schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+            head_commit: source.head_commit.clone(),
+            workspace_digest: source.workspace_digest.clone(),
+            entries: Vec::new(),
+        };
+        let manifest_digest = artifacts.put(&manifest.canonical_bytes().unwrap()).unwrap();
+        store
+            .register_captured_revision_materialized(
+                &artifacts,
+                &project,
+                &revision,
+                &source,
+                &manifest_digest,
+            )
+            .unwrap();
+
+        let make_invocation = || VerifierInvocation {
+            id: format!("vin_{}", uuid::Uuid::now_v7()),
+            spec: VerifierSpec {
+                id: "test.coordinator".to_owned(),
+                version: "1.0.0".to_owned(),
+                executable: PathBuf::from("/bin/true"),
+                arguments: Vec::new(),
+                environment: Default::default(),
+                timeout_ms: 5_000,
+                max_stdout_bytes: 1024,
+                max_stderr_bytes: 1024,
+                scope: "coordinator integration test".to_owned(),
+                limitations: vec!["does not prove production behavior".to_owned()],
+            },
+            activity_id: format!("act_{}", uuid::Uuid::now_v7()),
+            obligation_ids: vec![format!("req_{}", uuid::Uuid::now_v7())],
+            supersedes: None,
+            supersession_reason: None,
+        };
+        let plan = VerifierPlan {
+            id: format!("vpl_{}", uuid::Uuid::now_v7()),
+            invocations: vec![make_invocation(), make_invocation()],
+            stop_on_non_pass: true,
+        };
+        let report = execute_verifier_plan(
+            &mut store,
+            &artifacts,
+            &plan,
+            &project,
+            &revision,
+        )
+        .unwrap();
+
+        assert!(report.all_passed);
+        assert_eq!(report.reports.len(), 2);
+        assert!(report.reports.iter().all(|item| matches!(
+            item.state,
+            InvocationState::Completed { .. }
+        )));
+        assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
+    }
 }
