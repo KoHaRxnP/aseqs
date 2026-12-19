@@ -17,7 +17,7 @@ pub const MAX_PLAN_RETAINED_OUTPUT_BYTES: u128 = 64 * 1024 * 1024;
 
 use crate::{
     artifact_store::ArtifactStore,
-    canonical::{CanonicalizationError, ContentDigest, canonical_json},
+    canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
     storage::{SqliteStore, StoreError, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent},
     verifier::{VerifierOutcome, VerifierSpec},
@@ -141,6 +141,37 @@ pub enum CoordinatorError {
     Json(#[from] serde_json::Error),
 }
 
+fn verifier_plan_audit_summary(plan: &VerifierPlan) -> serde_json::Value {
+    let invocations: Vec<serde_json::Value> = plan
+        .invocations
+        .iter()
+        .map(|invocation| {
+            serde_json::json!({
+                "id": invocation.id,
+                "activity_id": invocation.activity_id,
+                "obligation_ids": invocation.obligation_ids,
+                "supersedes": invocation.supersedes,
+                "verifier": {
+                    "id": invocation.spec.id,
+                    "version": invocation.spec.version,
+                    "executable_name": invocation.spec.executable.file_name()
+                        .map(|name| name.to_string_lossy().into_owned()),
+                    "argument_count": invocation.spec.arguments.len(),
+                    "environment_keys": invocation.spec.environment.keys().collect::<Vec<_>>(),
+                    "timeout_ms": invocation.spec.timeout_ms,
+                    "max_stdout_bytes": invocation.spec.max_stdout_bytes,
+                    "max_stderr_bytes": invocation.spec.max_stderr_bytes,
+                }
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "id": plan.id,
+        "stop_on_non_pass": plan.stop_on_non_pass,
+        "invocations": invocations
+    })
+}
+
 fn persist_invocation_report(
     store: &mut SqliteStore,
     run_id: &str,
@@ -185,18 +216,21 @@ pub fn execute_verifier_plan(
     revision_id: &RevisionId,
 ) -> Result<VerifierPlanReport, CoordinatorError> {
     plan.validate()?;
-    let plan_bytes = canonical_json(plan)?;
+    let plan_digest = canonical_digest(plan)?;
+    let plan_summary = verifier_plan_audit_summary(plan);
+    let plan_bytes = canonical_json(&plan_summary)?;
     let plan_json = String::from_utf8(plan_bytes).map_err(|_| CoordinatorError::InvalidPlan)?;
     let run_id = format!("vpr_{}", uuid::Uuid::now_v7());
     let materialization_digest = store
         .load_revision_materialization_digest(project_id, revision_id)?
         .ok_or(CoordinatorError::InvalidPlan)?;
-    let plan_digest = store.start_verifier_plan_run(
+    store.start_verifier_plan_run(
         &run_id,
         &plan_json,
         project_id,
         revision_id,
         &materialization_digest,
+        &plan_digest,
     )?;
     let mut reports = Vec::with_capacity(plan.invocations.len());
     let mut stopped_reason: Option<String> = None;
