@@ -3615,7 +3615,7 @@ fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), Stor
                 && !execution.timed_out
                 && execution.error.is_none() => {}
         VerifierOutcome::Failed
-            if execution.exit_code.is_some_and(|code| code != 0)
+            if execution.exit_code != Some(0)
                 && !execution.timed_out
                 && execution.error.is_none() => {}
         VerifierOutcome::TimedOut if execution.timed_out && execution.error.is_none() => {}
