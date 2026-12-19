@@ -330,14 +330,8 @@ mod tests {
             invocations: vec![make_invocation("/bin/true"), make_invocation("/bin/true")],
             stop_on_non_pass: true,
         };
-        let report = execute_verifier_plan(
-            &mut store,
-            &artifacts,
-            &plan,
-            &project,
-            &revision,
-        )
-        .unwrap();
+        let report =
+            execute_verifier_plan(&mut store, &artifacts, &plan, &project, &revision).unwrap();
 
         assert!(report.all_passed);
         assert_eq!(report.reports.len(), 2);
@@ -354,14 +348,9 @@ mod tests {
             invocations: vec![make_invocation("/bin/false"), make_invocation("/bin/true")],
             stop_on_non_pass: true,
         };
-        let stopped = execute_verifier_plan(
-            &mut store,
-            &artifacts,
-            &fail_fast_plan,
-            &project,
-            &revision,
-        )
-        .unwrap();
+        let stopped =
+            execute_verifier_plan(&mut store, &artifacts, &fail_fast_plan, &project, &revision)
+                .unwrap();
         assert!(!stopped.all_passed);
         assert!(matches!(
             &stopped.reports[0].state,
