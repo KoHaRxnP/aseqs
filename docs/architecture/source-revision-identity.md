@@ -6,7 +6,7 @@ An ASEQS revision must identify the exact source state evaluated, not merely an 
 
 The first local implementation captures both the Git `HEAD` object ID and a deterministic digest of the current worktree. Capture now repeats the complete observation and fails closed when the two snapshots disagree.
 
-## Capture contract v2
+## Capture contract v3
 
 ```text
 aseqs revision capture
@@ -22,7 +22,7 @@ The captured record contains:
 - `entry_count`: number of included regular files, symlinks, and recursive submodule records/entries;
 - `workspace_digest`: SHA-256 over the versioned deterministic workspace manifest.
 
-The workspace digest uses a domain separator (`ASEQS-WORKSPACE-SNAPSHOT-v2`), the HEAD object ID, and length-prefixed records. Ordinary file entries include their normalized relative path, entry kind, and content or symlink target. Submodule records include the normalized path, expected gitlink commit, observed child HEAD, and child workspace digest. On Unix, the executable bit is included. On non-Unix platforms, executable mode is currently normalized to regular-file mode. Historical v1 source records remain immutable and are not reinterpreted as v2.
+The workspace digest uses a domain separator (`ASEQS-WORKSPACE-SNAPSHOT-v3`), the HEAD object ID, and length-prefixed records. Canonical Git LFS v1 pointer files are classified as `lfs-pointer-unresolved` records; their exact bytes are hashed and `unresolved_lfs_pointer_count` reports how many were observed. This does not verify or fetch the referenced payload. Ordinary file entries include their normalized relative path, entry kind, and content or symlink target. Submodule records include the normalized path, expected gitlink commit, observed child HEAD, and child workspace digest. On Unix, the executable bit is included. On non-Unix platforms, executable mode is currently normalized to regular-file mode. Historical v1 source records remain immutable and are not reinterpreted as v2.
 
 ## Inclusion and exclusion
 
@@ -47,7 +47,7 @@ Loading a source identity recomputes its canonical payload digest. The digest de
 ## Known limitations
 
 - Capture performs two complete observations and rejects the capture if the resulting source snapshots differ. This detects many concurrent-write races, including changes to HEAD, status, file membership, file contents, and represented metadata between observations. It is still not an atomic filesystem snapshot: a writer that changes and restores data between observations, or coordinates changes to evade both observations, can escape detection. Callers should keep the worktree stable; stronger guarantees require filesystem snapshots or an OS-level immutable checkout.
-- Recursive submodule capture performs the same two-observation process across the repository graph. The parent Git status uses `--ignore-submodules=none`; each child contributes its pinned commit, observed HEAD, and recursive workspace digest. A change in a child between observations causes capture to fail. The two-pass process remains non-atomic and cannot prevent coordinated change-and-restore races.\n- Submodule URLs are not fetched or trusted as identity. Capture is local and does not initialize or update submodules. Git LFS pointer files continue to be hashed as ordinary bytes; LFS objects are not fetched or verified.
+- Recursive submodule capture performs the same two-observation process across the repository graph. The parent Git status uses `--ignore-submodules=none`; each child contributes its pinned commit, observed HEAD, and recursive workspace digest. A change in a child between observations causes capture to fail. The two-pass process remains non-atomic and cannot prevent coordinated change-and-restore races.\n- Submodule URLs are not fetched or trusted as identity. Capture is local and does not initialize or update submodules. Git LFS pointer files are identified using a conservative canonical v1 parser and hashed as unresolved pointer records; LFS objects are not fetched or verified.
 - Git LFS pointer files are hashed as ordinary file bytes; the referenced LFS object is not fetched or verified.
 - Non-UTF-8 paths and symlink targets are rejected for cross-platform canonical representation.
 - Unix executable permission is captured as a boolean; other permission bits, ownership, timestamps, ACLs, extended attributes, and hard-link relationships are not included.
