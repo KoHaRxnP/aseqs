@@ -2630,7 +2630,6 @@ impl SqliteStore {
         Ok(evidence)
     }
 
-
     /// Start an immutable plan run and append its first ledger event.
     pub fn start_verifier_plan_run(
         &mut self,
