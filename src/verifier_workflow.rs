@@ -4,10 +4,7 @@
 //! directory and invokes the verifier there. It does not provide OS sandboxing:
 //! verifier processes retain the host user's filesystem and network permissions.
 
-use std::{
-    fs,
-    path::PathBuf,
-};
+use std::{fs, path::PathBuf};
 
 use thiserror::Error;
 
@@ -15,7 +12,9 @@ use crate::{
     artifact_store::ArtifactStore,
     canonical::ContentDigest,
     domain::{Evidence, EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId},
-    materialization_reader::{MaterializationReconstructionError, reconstruct_source_materialization},
+    materialization_reader::{
+        MaterializationReconstructionError, reconstruct_source_materialization,
+    },
     storage::{SqliteStore, StoreError},
     verifier::{VerifierError, VerifierExecution, VerifierOutcome, VerifierSpec, execute_verifier},
 };
@@ -24,8 +23,6 @@ use crate::{
 pub enum VerifierWorkflowError {
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error(transparent)]
-    Artifact(#[from] ArtifactStoreError),
     #[error(transparent)]
     Reconstruction(#[from] MaterializationReconstructionError),
     #[error(transparent)]
@@ -53,10 +50,7 @@ struct TemporaryVerifierWorkspace {
 
 impl TemporaryVerifierWorkspace {
     fn create() -> Result<Self, std::io::Error> {
-        let root = std::env::temp_dir().join(format!(
-            "aseqs-verifier-{}",
-            uuid::Uuid::now_v7()
-        ));
+        let root = std::env::temp_dir().join(format!("aseqs-verifier-{}", uuid::Uuid::now_v7()));
         fs::create_dir(&root)?;
         #[cfg(unix)]
         if let Err(error) = {
