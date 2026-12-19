@@ -190,8 +190,14 @@ fn materialized_capture_persists_exact_file_bytes_and_verifies_from_cas() {
         .find(|entry| entry.path == "tracked.txt")
         .expect("tracked source entry should be present");
     let content_digest = entry.content_digest.as_ref().unwrap();
-    assert_eq!(artifacts.get(content_digest).unwrap(), b"exact source bytes\\0\\xff");
-    assert_eq!(entry.byte_length, b"exact source bytes\\0\\xff".len() as u64);
+    assert_eq!(
+        artifacts.get(content_digest).unwrap(),
+        b"exact source bytes\\0\\xff"
+    );
+    assert_eq!(
+        entry.byte_length,
+        b"exact source bytes\\0\\xff".len() as u64
+    );
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
@@ -202,8 +208,7 @@ fn materialized_capture_persists_symlink_target_bytes() {
     use std::os::unix::fs::symlink;
 
     let directory = initialized_repository();
-    symlink("tracked.txt", directory.join("tracked-link"))
-        .expect("symlink should be created");
+    symlink("tracked.txt", directory.join("tracked-link")).expect("symlink should be created");
     let artifacts_path = directory.with_extension("aseqs-test-artifacts");
     let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
 
@@ -217,7 +222,9 @@ fn materialized_capture_persists_symlink_target_bytes() {
         .expect("symlink entry should be present");
     assert_eq!(link.kind, aseqs::MaterializedEntryKind::Symlink);
     assert_eq!(
-        artifacts.get(link.content_digest.as_ref().unwrap()).unwrap(),
+        artifacts
+            .get(link.content_digest.as_ref().unwrap())
+            .unwrap(),
         b"tracked.txt"
     );
 
@@ -248,21 +255,30 @@ fn materialized_capture_recurses_into_pinned_submodules_and_binds_revision() {
         .unwrap();
     let child_head = String::from_utf8(child_head.stdout).unwrap();
     assert_eq!(gitlink.gitlink_commit.as_deref(), Some(child_head.trim()));
-    assert!(manifest.entries.iter().any(|entry| entry.path == "modules/child/tracked.txt"));
+    assert!(
+        manifest
+            .entries
+            .iter()
+            .any(|entry| entry.path == "modules/child/tracked.txt")
+    );
 
     let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
     let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
     let mut store = SqliteStore::open_in_memory().unwrap();
     store.create_project(&project_id).unwrap();
-    store.register_captured_revision_materialized(
-        &artifacts,
-        &project_id,
-        &revision_id,
-        &snapshot,
-        &manifest_digest,
-    ).expect("revision, source, and materialization should commit atomically");
+    store
+        .register_captured_revision_materialized(
+            &artifacts,
+            &project_id,
+            &revision_id,
+            &snapshot,
+            &manifest_digest,
+        )
+        .expect("revision, source, and materialization should commit atomically");
     assert_eq!(
-        store.load_revision_materialization_digest(&project_id, &revision_id).unwrap(),
+        store
+            .load_revision_materialization_digest(&project_id, &revision_id)
+            .unwrap(),
         Some(manifest_digest)
     );
 
