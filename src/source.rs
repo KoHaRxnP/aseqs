@@ -165,7 +165,9 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
             if priority.len() != 1
                 || !priority.bytes().all(|byte| byte.is_ascii_digit())
                 || name.is_empty()
-                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                || !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
                 || !extension_priorities.insert(priority.to_owned())
                 || !is_sha256_oid(value.strip_prefix("sha256:").unwrap_or_default())
             {
@@ -174,7 +176,10 @@ fn is_lfs_pointer(bytes: &[u8]) -> bool {
             continue;
         }
         if key == "oid" {
-            if oid_seen || size_seen || !is_sha256_oid(value.strip_prefix("sha256:").unwrap_or_default()) {
+            if oid_seen
+                || size_seen
+                || !is_sha256_oid(value.strip_prefix("sha256:").unwrap_or_default())
+            {
                 return false;
             }
             oid_seen = true;
@@ -457,7 +462,11 @@ fn capture_source_once_at_depth(
             append_field(
                 &mut hash,
                 3,
-                if is_pointer { b"lfs-pointer-unresolved" } else { b"file" },
+                if is_pointer {
+                    b"lfs-pointer-unresolved"
+                } else {
+                    b"file"
+                },
             );
             if is_pointer {
                 unresolved_lfs_pointer_count += 1;
