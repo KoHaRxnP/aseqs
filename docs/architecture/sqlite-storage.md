@@ -34,7 +34,8 @@ An assessment can be stored only when every evidence record in its input set alr
 - the canonical policy document and policy digest;
 - the assessment payload and output digest;
 - the versioned normalized-input digest;
-- explicit links to every evidence record in the input set.
+- explicit links to every evidence record in the input set;
+- for materialization-bound assessments, an immutable link to the exact revision materialization digest.
 
 On load, ASEQS re-parses the policy, evidence, and assessment; verifies the policy and evidence payload digests; recomputes the normalized-input digest from the linked evidence set; and recomputes the assessment-output digest. A mismatch is an integrity error, not a warning.
 
@@ -56,3 +57,12 @@ Large logs and reports are not stored as SQLite blobs. Artifact bytes are writte
 - load_evidence(...) loads and verifies a project's evidence records.
 - assess_and_store(...) evaluates and persists an assessment snapshot.
 - load_assessment(...) verifies and reconstructs the persisted assessment.\n- attach_artifact(...) verifies an existing CAS object and appends its metadata and evidence link transactionally.\n- load_artifact_links(...) lists immutable artifact references for evidence.
+
+
+## Materialization-bound assessments (migration 10)
+
+New CLI assessments require both an integrity-checked captured source identity and an immutable source materialization. The assessment row marks this requirement, and `assessment_revision_materializations` records the exact manifest digest evaluated. An insert trigger checks the assessment project/revision and digest against `revision_materializations`; update and delete are rejected.
+
+The binding is written in the same SQLite transaction as the assessment and its evidence links. Loading an assessment checks that the requirement marker agrees with the relation row, that the digest still matches the revision's immutable materialization binding, and that the normalized-input digest recomputes correctly. Materialization-bound inputs use digest contract v3, which commits to the source payload digest and materialization manifest digest in addition to the policy and evidence.
+
+Legacy library APIs remain available for unbound and source-only assessments. They are explicitly distinguishable in the returned `StoredAssessment` through optional `source_digest` and `materialization_digest` fields. The CLI uses only the materialization-bound path.
