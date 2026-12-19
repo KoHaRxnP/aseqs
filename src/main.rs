@@ -2,7 +2,7 @@ use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, capture_source,
-    capture_source_materialized, validate_evidence_set,
+    capture_source_materialized, validate_evidence_set, ContentDigest, StoredRevisionSource,
 };
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,13 @@ const STATE_DIR: &str = ".aseqs";
 const DATABASE_FILE: &str = "state.sqlite";
 const ARTIFACT_DIR: &str = "artifacts";
 const PROJECT_FILE: &str = "project.json";
+
+#[derive(Debug, Serialize)]
+struct CapturedRevisionOutput {
+    #[serde(flatten)]
+    stored: StoredRevisionSource,
+    materialization_digest: ContentDigest,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ProjectConfig {
@@ -175,7 +182,10 @@ fn capture_revision() -> Result<(), Box<dyn Error>> {
         &source,
         &manifest_digest,
     )?;
-    print_json(&stored)?;
+    print_json(&CapturedRevisionOutput {
+        stored,
+        materialization_digest: manifest_digest,
+    })?;
     Ok(())
 }
 
