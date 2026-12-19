@@ -212,6 +212,12 @@ fn cli_captures_and_persists_git_worktree_revision() {
     );
     let record: Value = serde_json::from_slice(&captured.stdout).expect("capture should emit JSON");
     assert!(record["revision_id"].as_str().unwrap().starts_with("rev_"));
+    assert!(
+        record["materialization_digest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
     assert!(record["source"]["head_commit"].as_str().is_some());
     assert!(
         record["source"]["workspace_digest"]
