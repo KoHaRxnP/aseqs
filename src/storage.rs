@@ -11,9 +11,10 @@ use crate::{
     },
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{
-        Evidence, EvidenceSetError, IdentifierError, ProjectId, RevisionId, validate_evidence_set,
-        validate_prefixed_uuid,
+        Evidence, EvidenceOutcome, EvidenceSetError, IdentifierError, IndependenceLevel,
+        ProjectId, RevisionId, validate_evidence_set, validate_prefixed_uuid,
     },
+    verifier::{VerifierExecution, VerifierOutcome},
     evaluator::{
         Assessment, EvaluationError, assessment_digest, assessment_input_digest,
         assessment_input_digest_with_materialization, assessment_input_digest_with_source,
@@ -316,6 +317,43 @@ BEFORE DELETE ON assessment_revision_materializations
 BEGIN SELECT RAISE(ABORT, 'append-only assessment materialization bindings'); END;
 "#,
     ),
+    (
+        11,
+        r#"
+CREATE TABLE verifier_executions (
+    id TEXT NOT NULL UNIQUE,
+    evidence_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    materialization_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(evidence_id) REFERENCES evidence(id),
+    FOREIGN KEY(project_id, revision_id)
+        REFERENCES revision_materializations(project_id, revision_id)
+);
+CREATE TRIGGER verifier_executions_validate_insert
+BEFORE INSERT ON verifier_executions
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1
+        FROM evidence e
+        JOIN revision_materializations rm
+          ON rm.project_id = NEW.project_id
+         AND rm.revision_id = NEW.revision_id
+        WHERE e.id = NEW.evidence_id
+          AND e.project_id = NEW.project_id
+          AND e.revision_id = NEW.revision_id
+          AND rm.manifest_digest = NEW.materialization_digest
+    ) THEN RAISE(ABORT, 'verifier execution source binding mismatch') END;
+END;
+CREATE TRIGGER verifier_executions_no_update BEFORE UPDATE ON verifier_executions
+BEGIN SELECT RAISE(ABORT, 'append-only verifier executions'); END;
+CREATE TRIGGER verifier_executions_no_delete BEFORE DELETE ON verifier_executions
+BEGIN SELECT RAISE(ABORT, 'append-only verifier executions'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -348,6 +386,8 @@ pub enum StoreError {
     AssessmentDigestMismatch(String),
     #[error("stored evidence digest does not match its payload: {0}")]
     EvidenceDigestMismatch(String),
+    #[error("stored verifier execution digest does not match its payload: {0}")]
+    VerifierExecutionDigestMismatch(String),
     #[error("stored policy digest does not match its payload: {0}")]
     PolicyDigestMismatch(String),
     #[error("stored policy identity does not match its row: {0}")]
@@ -356,6 +396,8 @@ pub enum StoreError {
     AssessmentIdentityMismatch(String),
     #[error("stored assessment input digest does not match its inputs: {0}")]
     InputDigestMismatch(String),
+    #[error("verifier execution does not match its evidence: {0}")]
+    VerifierEvidenceMismatch(String),
     #[error("invalid storage input: {0}")]
     InvalidInput(&'static str),
     #[error("revision already has a different captured source identity: {0}")]
@@ -604,6 +646,15 @@ pub struct StoredAssessment {
     pub input_digest: ContentDigest,
     pub output_digest: ContentDigest,
     pub assessment: Assessment,
+}
+
+
+/// Immutable verifier execution record loaded from SQLite after digest verification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredVerifierExecution {
+    pub execution: VerifierExecution,
+    pub evidence_id: String,
+    pub payload_digest: ContentDigest,
 }
 
 /// Local transactional persistence. Domain records are append-only; corrections
@@ -2446,6 +2497,186 @@ impl SqliteStore {
         Ok(evidence)
     }
 
+    /// Atomically persist a source-bound verifier execution, its Evidence, and output links.
+    ///
+    /// The CAS lifecycle lock is acquired before SQLite and held through commit,
+    /// preventing a cooperating collector from retiring output objects mid-transaction.
+    pub fn append_verifier_execution_evidence(
+        &mut self,
+        artifacts: &ArtifactStore,
+        execution: &VerifierExecution,
+        evidence: &Evidence,
+    ) -> Result<ContentDigest, StoreError> {
+        validate_prefixed_uuid(&execution.execution_id, "vex")?;
+        validate_prefixed_uuid(&evidence.id, "evd")?;
+        if evidence.project_id != execution.project_id
+            || evidence.revision_id.as_ref() != Some(&execution.revision_id)
+            || !evidence.revision_is_known
+            || evidence.independence != IndependenceLevel::ExternalTool
+        {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "evidence must identify the same revision and an external tool".to_owned(),
+            ));
+        }
+        let expected_outcome = match execution.outcome {
+            VerifierOutcome::Passed => EvidenceOutcome::Passed,
+            VerifierOutcome::Failed => EvidenceOutcome::Failed,
+            VerifierOutcome::TimedOut | VerifierOutcome::SpawnError => EvidenceOutcome::Inconclusive,
+        };
+        if evidence.outcome != expected_outcome {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "evidence outcome is inconsistent with verifier outcome".to_owned(),
+            ));
+        }
+        if execution.timed_out != matches!(execution.outcome, VerifierOutcome::TimedOut) {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "timeout flag is inconsistent with verifier outcome".to_owned(),
+            ));
+        }
+        let lifecycle = artifacts.lock_shared()?;
+        let mut output_objects = Vec::new();
+        for (role, digest, output) in [
+            ("verifier_stdout", execution.stdout_artifact.as_ref(), execution.stdout.as_ref()),
+            ("verifier_stderr", execution.stderr_artifact.as_ref(), execution.stderr.as_ref()),
+        ] {
+            match (digest, output) {
+                (Some(digest), Some(output)) => {
+                    artifacts.verify_with_lock(&lifecycle, digest)?;
+                    let size = artifacts.size_with_lock(&lifecycle, digest)?;
+                    if size != output.retained_bytes as u64 {
+                        return Err(StoreError::VerifierEvidenceMismatch(
+                            "captured output size does not match its CAS object".to_owned(),
+                        ));
+                    }
+                    output_objects.push((role, digest.clone(), size));
+                }
+                (None, None) => {}
+                _ => return Err(StoreError::VerifierEvidenceMismatch(
+                    "output metadata and artifact reference must appear together".to_owned(),
+                )),
+            }
+        }
+        let payload = String::from_utf8(canonical_json(execution)?)
+            .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
+        let execution_digest = canonical_digest(execution)?;
+        let evidence_payload = String::from_utf8(canonical_json(evidence)?)
+            .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
+        let evidence_digest = canonical_digest(evidence)?;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored_materialization: Option<String> = tx.query_row(
+            "SELECT manifest_digest FROM revision_materializations
+             WHERE project_id = ?1 AND revision_id = ?2",
+            params![execution.project_id.as_str(), execution.revision_id.as_str()],
+            |row| row.get(0),
+        ).optional()?;
+        if stored_materialization.as_deref() != Some(execution.materialization_digest.as_str()) {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "execution materialization does not match the immutable revision binding".to_owned(),
+            ));
+        }
+        let mut history = load_all_evidence_tx(&tx)?;
+        history.push(evidence.clone());
+        validate_evidence_set(&history)?;
+        tx.execute(
+            "INSERT INTO evidence
+             (id, project_id, revision_id, activity_id, supersedes, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                evidence.id, evidence.project_id.as_str(),
+                evidence.revision_id.as_ref().map(RevisionId::as_str),
+                evidence.activity_id, evidence.supersedes, evidence_payload, evidence_digest.as_str()
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO verifier_executions
+             (id, evidence_id, project_id, revision_id, materialization_digest, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                execution.execution_id, evidence.id, execution.project_id.as_str(),
+                execution.revision_id.as_str(), execution.materialization_digest.as_str(),
+                payload, execution_digest.as_str()
+            ],
+        )?;
+        for (role, digest, size) in output_objects {
+            let size_i64 = i64::try_from(size)
+                .map_err(|_| StoreError::InvalidInput("artifact is too large for SQLite metadata"))?;
+            let retiring: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM artifact_retirement_events WHERE digest = ?1)",
+                params![digest.as_str()], |row| row.get(0)
+            )?;
+            if retiring {
+                return Err(StoreError::InvalidInput(
+                    "verifier output artifact has retirement history",
+                ));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO artifact_objects(digest, size_bytes) VALUES (?1, ?2)",
+                params![digest.as_str(), size_i64],
+            )?;
+            let stored_size: i64 = tx.query_row(
+                "SELECT size_bytes FROM artifact_objects WHERE digest = ?1",
+                params![digest.as_str()], |row| row.get(0)
+            )?;
+            if stored_size != size_i64 {
+                return Err(StoreError::InvalidInput("artifact metadata size conflicts with object"));
+            }
+            tx.execute(
+                "INSERT INTO evidence_artifacts(evidence_id, digest, role) VALUES (?1, ?2, ?3)",
+                params![evidence.id, digest.as_str(), role],
+            )?;
+        }
+        tx.commit()?;
+        drop(lifecycle);
+        Ok(execution_digest)
+    }
+
+    /// Load and verify the immutable verifier execution associated with Evidence.
+    pub fn load_verifier_execution(
+        &self,
+        evidence_id: &str,
+    ) -> Result<Option<StoredVerifierExecution>, StoreError> {
+        validate_prefixed_uuid(evidence_id, "evd")?;
+        let row: Option<(String, String, String)> = self.connection.query_row(
+            "SELECT payload_json, payload_digest, id FROM verifier_executions WHERE evidence_id = ?1",
+            params![evidence_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional()?;
+        let Some((payload, digest_text, row_id)) = row else { return Ok(None); };
+        let execution: VerifierExecution = serde_json::from_str(&payload)?;
+        let canonical = String::from_utf8(canonical_json(&execution)?)
+            .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
+        let digest = canonical_digest(&execution)?;
+        if canonical != payload || digest.as_str() != digest_text {
+            return Err(StoreError::VerifierExecutionDigestMismatch(row_id));
+        }
+        if execution.execution_id != row_id {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "stored execution identifier does not match its row".to_owned(),
+            ));
+        }
+        let evidence: Evidence = {
+            let mut statement = self.connection.prepare(
+                "SELECT payload_json, payload_digest FROM evidence WHERE id = ?1"
+            )?;
+            let (json, digest): (String, String) = statement.query_row(
+                params![evidence_id], |row| Ok((row.get(0)?, row.get(1)?))
+            )?;
+            decode_verified_evidence(&json, &digest)?
+        };
+        if evidence.project_id != execution.project_id
+            || evidence.revision_id.as_ref() != Some(&execution.revision_id)
+        {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "stored execution and evidence identities differ".to_owned(),
+            ));
+        }
+        Ok(Some(StoredVerifierExecution {
+            execution,
+            evidence_id: evidence_id.to_owned(),
+            payload_digest: digest,
+        }))
+    }
+
     /// Persist an assessment only when every input evidence record already exists unchanged.
     /// Legacy compatibility path for assessments without a captured source identity.
     /// New CLI and integration workflows should use assess_and_store_materialized.
@@ -3319,7 +3550,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 10);
+        assert_eq!(store.schema_version().unwrap(), 11);
     }
 
     #[test]
