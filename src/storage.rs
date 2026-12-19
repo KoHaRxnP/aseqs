@@ -664,6 +664,65 @@ impl SqliteStore {
         })
     }
 
+    /// Atomically register a captured source and its verified immutable
+    /// materialization. No revision/source binding is committed unless all
+    /// three records can be inserted in one SQLite transaction.
+    pub fn register_captured_revision_materialized(
+        &mut self,
+        artifacts: &ArtifactStore,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        source: &SourceSnapshot,
+        manifest_digest: &ContentDigest,
+    ) -> Result<StoredRevisionSource, StoreError> {
+        let manifest = load_verified_materialization(artifacts, manifest_digest)
+            .map_err(|error| StoreError::InvalidInputOwned(error.to_string()))?;
+        if source.head_commit != manifest.head_commit
+            || source.workspace_digest != manifest.workspace_digest
+        {
+            return Err(StoreError::InvalidInput(
+                "materialization identity does not match the captured source",
+            ));
+        }
+
+        let payload_json = String::from_utf8(canonical_json(source)?)
+            .map_err(|_| StoreError::InvalidInput("canonical source JSON is not UTF-8"))?;
+        let payload_digest = canonical_digest(source)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO revisions(id, project_id) VALUES (?1, ?2)",
+            params![revision_id.as_str(), project_id.as_str()],
+        )?;
+        tx.execute(
+            "INSERT INTO revision_sources(project_id, revision_id, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                project_id.as_str(),
+                revision_id.as_str(),
+                payload_json,
+                payload_digest.as_str()
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO revision_materializations(project_id, revision_id, manifest_digest)
+             VALUES (?1, ?2, ?3)",
+            params![
+                project_id.as_str(),
+                revision_id.as_str(),
+                manifest_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(StoredRevisionSource {
+            project_id: project_id.clone(),
+            revision_id: revision_id.clone(),
+            source: source.clone(),
+            payload_digest,
+        })
+    }
+
     /// Bind an immutable Git/worktree snapshot to a registered revision.
     /// Repeating the exact same capture is idempotent; a different capture
     /// requires a new revision identity.
