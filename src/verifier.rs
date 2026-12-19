@@ -181,8 +181,10 @@ pub fn execute_verifier(
     };
     let stdout = child.stdout.take().ok_or(VerifierError::OutputThread)?;
     let stderr = child.stderr.take().ok_or(VerifierError::OutputThread)?;
-    let out_thread = thread::spawn(move || capture_stream(stdout, spec.max_stdout_bytes));
-    let err_thread = thread::spawn(move || capture_stream(stderr, spec.max_stderr_bytes));
+    let stdout_limit = spec.max_stdout_bytes;
+    let stderr_limit = spec.max_stderr_bytes;
+    let out_thread = thread::spawn(move || capture_stream(stdout, stdout_limit));
+    let err_thread = thread::spawn(move || capture_stream(stderr, stderr_limit));
     let deadline = started + Duration::from_millis(spec.timeout_ms);
     let (status, timed_out) = loop {
         if let Some(status) = child.try_wait()? { break (status, false); }
