@@ -6,6 +6,7 @@
 
 use std::{fs, path::PathBuf};
 
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::{
@@ -43,7 +44,7 @@ pub enum VerifierWorkflowError {
 }
 
 /// Result of a materialization-bound verifier invocation and its persisted Evidence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifierWorkflowResult {
     pub execution: VerifierExecution,
     pub evidence_id: String,
