@@ -341,10 +341,12 @@ mod tests {
 
         assert!(report.all_passed);
         assert_eq!(report.reports.len(), 2);
-        assert!(report.reports.iter().all(|item| matches!(
-            &item.state,
-            InvocationState::Completed { .. }
-        )));
+        assert!(
+            report
+                .reports
+                .iter()
+                .all(|item| matches!(&item.state, InvocationState::Completed { .. }))
+        );
         assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
 
         let fail_fast_plan = VerifierPlan {
