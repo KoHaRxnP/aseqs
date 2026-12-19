@@ -20,7 +20,10 @@ use crate::{
     },
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
-    source_materialization::{SourceMaterializationManifest, load_verified_materialization},
+    source_materialization::{
+        SOURCE_MATERIALIZATION_SCHEMA_VERSION, SourceMaterializationManifest,
+        load_verified_materialization,
+    },
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -3067,7 +3070,50 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 8);
+        assert_eq!(store.schema_version().unwrap(), 9);
+    }
+
+    #[test]
+    fn revision_materialization_binding_is_immutable_and_idempotent() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-revision-materialization-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        store.create_project(&project).unwrap();
+
+        let source = SourceSnapshot {
+            git_root: "/repo".to_owned(),
+            head_commit: "a".repeat(40),
+            dirty: false,
+            entry_count: 0,
+            unresolved_lfs_pointer_count: 0,
+            workspace_digest: canonical_digest(&serde_json::json!({"workspace": 1})).unwrap(),
+        };
+        store.register_captured_revision(&project, &revision, &source).unwrap();
+
+        let manifest = SourceMaterializationManifest {
+            schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+            head_commit: source.head_commit.clone(),
+            workspace_digest: source.workspace_digest.clone(),
+            entries: Vec::new(),
+        };
+        let manifest_bytes = manifest.canonical_bytes().unwrap();
+        let manifest_digest = artifacts.put(&manifest_bytes).unwrap();
+
+        store.bind_revision_materialization(&artifacts, &project, &revision, &manifest_digest).unwrap();
+        store.bind_revision_materialization(&artifacts, &project, &revision, &manifest_digest).unwrap();
+        assert_eq!(
+            store.load_revision_materialization_digest(&project, &revision).unwrap(),
+            Some(manifest_digest)
+        );
+
+        let different = artifacts.put(b"not a canonical manifest").unwrap();
+        assert!(store.bind_revision_materialization(&artifacts, &project, &revision, &different).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
