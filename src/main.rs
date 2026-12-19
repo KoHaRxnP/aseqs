@@ -203,26 +203,30 @@ fn capture_revision() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn materialize_revision(
-    revision_value: &str,
-    destination: &str,
-) -> Result<(), Box<dyn Error>> {
+fn materialize_revision(revision_value: &str, destination: &str) -> Result<(), Box<dyn Error>> {
     let config = load_project_config()?;
     let revision_id = RevisionId::parse(revision_value.to_owned())?;
     let store = open_store()?;
     let source = store
         .load_revision_source(&config.project_id, &revision_id)?
-        .ok_or_else(|| format!("revision {} has no captured source identity", revision_id.as_str()))?;
+        .ok_or_else(|| {
+            format!(
+                "revision {} has no captured source identity",
+                revision_id.as_str()
+            )
+        })?;
     let manifest_digest = store
         .load_revision_materialization_digest(&config.project_id, &revision_id)?
-        .ok_or_else(|| format!("revision {} has no immutable source materialization", revision_id.as_str()))?;
+        .ok_or_else(|| {
+            format!(
+                "revision {} has no immutable source materialization",
+                revision_id.as_str()
+            )
+        })?;
 
     let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
-    let report = reconstruct_source_materialization(
-        &artifacts,
-        &manifest_digest,
-        Path::new(destination),
-    )?;
+    let report =
+        reconstruct_source_materialization(&artifacts, &manifest_digest, Path::new(destination))?;
     print_json(&serde_json::json!({
         "project_id": config.project_id,
         "revision_id": revision_id,
