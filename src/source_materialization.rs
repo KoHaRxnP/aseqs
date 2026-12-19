@@ -183,6 +183,40 @@ impl SourceMaterializationManifest {
     }
 }
 
+/// Persist a canonical manifest after verifying every referenced CAS object.
+pub fn persist_source_materialization(
+    artifacts: &ArtifactStore,
+    manifest: &SourceMaterializationManifest,
+) -> Result<ContentDigest, SourceMaterializationError> {
+    manifest.validate()?;
+    for entry in &manifest.entries {
+        if let Some(digest) = &entry.content_digest {
+            let bytes = artifacts.get(digest)?;
+            if bytes.len() as u64 != entry.byte_length {
+                return Err(SourceMaterializationError::InvalidManifest(format!(
+                    "CAS size mismatch for {}",
+                    entry.path
+                )));
+            }
+        }
+        if let Some(child_digest) = &entry.child_manifest_digest {
+            let child = load_verified_materialization(artifacts, child_digest)?;
+            if entry.child_workspace_digest.as_ref() != Some(&child.workspace_digest)
+                || entry.gitlink_commit.as_deref() != Some(child.head_commit.as_str())
+            {
+                return Err(SourceMaterializationError::InvalidManifest(format!(
+                    "child materialization identity mismatch for {}",
+                    entry.path
+                )));
+            }
+        }
+    }
+    let bytes = manifest.canonical_bytes()?;
+    let digest = artifacts.put(&bytes)?;
+    load_verified_materialization(artifacts, &digest)?;
+    Ok(digest)
+}
+
 /// Load and fully verify a materialization using only its manifest and CAS.
 ///
 /// The caller must already know the manifest digest from a trusted revision
