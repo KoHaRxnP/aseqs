@@ -400,8 +400,16 @@ fn cli_runs_verifier_against_captured_materialization() {
     let plan_report: Value = serde_json::from_slice(&coordinated.stdout).unwrap();
     assert_eq!(plan_report["all_passed"], true);
     assert_eq!(plan_report["reports"].as_array().unwrap().len(), 2);
-    assert_eq!(plan_report["reports"][0]["state"], "completed");
-    assert_eq!(plan_report["reports"][1]["state"], "completed");
+    assert_eq!(plan_report["reports"][0]["state"]["state"], "completed");
+    assert_eq!(plan_report["reports"][1]["state"]["state"], "completed");
+    assert!(plan_report["reports"][0]["state"]["workflow"]["evidence_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("evd_"));
+    assert!(plan_report["reports"][1]["state"]["workflow"]["evidence_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("evd_"));
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
