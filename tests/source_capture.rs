@@ -174,7 +174,7 @@ fn materialized_capture_persists_exact_file_bytes_and_verifies_from_cas() {
     let directory = initialized_repository();
     fs::write(directory.join("tracked.txt"), b"exact source bytes\\0\\xff")
         .expect("binary source file should be written");
-    let artifacts_path = directory.join(".aseqs-test-artifacts");
+    let artifacts_path = directory.with_extension("aseqs-test-artifacts");
     let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
 
     let (snapshot, manifest_digest) =
@@ -241,7 +241,13 @@ fn materialized_capture_recurses_into_pinned_submodules_and_binds_revision() {
         .find(|entry| entry.path == "modules/child")
         .expect("parent manifest should contain gitlink");
     assert_eq!(gitlink.kind, aseqs::MaterializedEntryKind::Gitlink);
-    assert_eq!(gitlink.gitlink_commit.as_deref(), Some(snapshot.head_commit.as_str()).filter(|_| false).or(gitlink.gitlink_commit.as_deref()));
+    let child_head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&child)
+        .output()
+        .unwrap();
+    let child_head = String::from_utf8(child_head.stdout).unwrap();
+    assert_eq!(gitlink.gitlink_commit.as_deref(), Some(child_head.trim()));
     assert!(manifest.entries.iter().any(|entry| entry.path == "modules/child/tracked.txt"));
 
     let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
