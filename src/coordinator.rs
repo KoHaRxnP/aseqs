@@ -16,7 +16,7 @@ use crate::{
     storage::SqliteStore,
     verifier::{VerifierOutcome, VerifierSpec},
     verifier_workflow::{
-        VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
+        VerifierWorkflowResult, execute_verifier_for_revision,
     },
 };
 
@@ -342,7 +342,7 @@ mod tests {
         assert!(report.all_passed);
         assert_eq!(report.reports.len(), 2);
         assert!(report.reports.iter().all(|item| matches!(
-            item.state,
+            &item.state,
             InvocationState::Completed { .. }
         )));
         assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
