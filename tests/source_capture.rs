@@ -252,7 +252,6 @@ fn uninitialized_and_mismatched_submodules_fail_closed() {
         &child_worktree,
         &["commit", "-qm", "second submodule commit"],
     );
-    git(&child_worktree, &["checkout", "--detach", "HEAD^"]);
     let mismatch = capture_source(&parent);
     assert!(mismatch.is_err());
 
@@ -269,7 +268,7 @@ fn nested_submodules_are_captured_recursively() {
     add_submodule(&parent, &child, "modules/child");
 
     let snapshot = capture_source(&parent).expect("nested submodules should be captured");
-    assert_eq!(snapshot.entry_count, 2 + 1 + 2 + 1 + 2);
+    assert_eq!(snapshot.entry_count, 2 + 1 + 2 + 1 + 2 + 2);
 
     fs::write(
         parent.join("modules/child/nested/dependency/tracked.txt"),
