@@ -330,6 +330,7 @@ mod tests {
         };
         assert!(manifest.validate().is_err());
     }
+
     #[test]
     fn manifest_allows_nested_entries_only_beneath_gitlinks() {
         let manifest = SourceMaterializationManifest {
