@@ -67,7 +67,10 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Identify canonical Git LFS v1 pointer files as unresolved inputs in workspace manifest v3, without hydration or network access (ADR-0015).
 - [x] Import normalized domain-JSON evidence batches after validating them against the complete stored evidence history.
 - [ ] Support versioned external evidence interchange-envelope import and export.
-- [ ] Materialize captured source files and symlink targets into CAS from the same capture traversal; persist an immutable manifest and bind it to the revision (ADR-0016).
+- [x] Materialize captured source files and symlink targets into CAS from the same capture traversal; persist an immutable manifest and bind it to the revision (ADR-0016).
+- [x] Verify immutable materialization manifests and all recursively referenced CAS objects without consulting the original worktree.
+- [x] Reconstruct a source tree from the revision-bound manifest and CAS only, preserving file bytes, symlink targets, executable representation, unresolved LFS pointers, and recursively captured submodule content.
+- [x] Add a CLI command to reconstruct a captured revision into a new destination and require a verified materialization before CLI assessment.
 - [x] Implement initial assess and report CLI commands with persisted, integrity-checked report retrieval.
 - [x] Require a captured source identity for CLI assessments and bind its digest into the versioned assessment input digest and append-only assessment-source link.
 - [ ] Define stable machine-readable CLI exit codes and structured diagnostics.
