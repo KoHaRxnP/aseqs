@@ -2553,9 +2553,13 @@ impl SqliteStore {
                 (Some(digest), Some(output)) => {
                     artifacts.verify_with_lock(&lifecycle, digest)?;
                     let size = artifacts.size_with_lock(&lifecycle, digest)?;
-                    if size != output.retained_bytes as u64 || digest != output.digest {
+                    if size != output.retained_bytes as u64
+                        || digest != output.digest
+                        || output.size_bytes < output.retained_bytes as u64
+                        || output.truncated != (output.size_bytes > output.retained_bytes as u64)
+                    {
                         return Err(StoreError::VerifierEvidenceMismatch(
-                            "captured output size does not match its CAS object".to_owned(),
+                            "captured output metadata does not match its retained CAS bytes".to_owned(),
                         ));
                     }
                     output_objects.push((role, digest.clone(), size));
@@ -2735,6 +2739,64 @@ impl SqliteStore {
             evidence_id: evidence_id.to_owned(),
             payload_digest: digest,
         }))
+    }
+
+    /// Load a verifier execution and verify its CAS output objects and Evidence links.
+    pub fn load_verified_verifier_execution(
+        &self,
+        artifacts: &ArtifactStore,
+        evidence_id: &str,
+    ) -> Result<Option<StoredVerifierExecution>, StoreError> {
+        let Some(stored) = self.load_verifier_execution(evidence_id)? else {
+            return Ok(None);
+        };
+        let lifecycle = artifacts.lock_shared()?;
+        let links = self.load_artifact_links(evidence_id)?;
+        let mut expected = BTreeMap::new();
+        for (role, digest, output) in [
+            (
+                "verifier_stdout",
+                stored.execution.stdout_artifact.as_ref(),
+                stored.execution.stdout.as_ref(),
+            ),
+            (
+                "verifier_stderr",
+                stored.execution.stderr_artifact.as_ref(),
+                stored.execution.stderr.as_ref(),
+            ),
+        ] {
+            match (digest, output) {
+                (Some(digest), Some(output)) => {
+                    artifacts.verify_with_lock(&lifecycle, digest)?;
+                    let size = artifacts.size_with_lock(&lifecycle, digest)?;
+                    if size != output.retained_bytes as u64 || digest != &output.digest {
+                        return Err(StoreError::VerifierEvidenceMismatch(
+                            "verifier output CAS bytes do not match execution metadata".to_owned(),
+                        ));
+                    }
+                    expected.insert(role, (digest.clone(), size));
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(StoreError::VerifierEvidenceMismatch(
+                        "verifier output metadata and artifact reference differ".to_owned(),
+                    ));
+                }
+            }
+        }
+        let mut actual = BTreeMap::new();
+        for link in links {
+            if link.role.starts_with("verifier_") {
+                actual.insert(link.role, (link.digest, link.size_bytes));
+            }
+        }
+        if actual != expected {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "verifier output links do not match the execution record".to_owned(),
+            ));
+        }
+        drop(lifecycle);
+        Ok(Some(stored))
     }
 
     /// Persist an assessment only when every input evidence record already exists unchanged.
@@ -3721,7 +3783,10 @@ mod tests {
         );
         let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
         let digest = store.append_verifier_execution_evidence(&artifacts, &execution, &evidence).unwrap();
-        let loaded = store.load_verifier_execution(&evidence.id).unwrap().unwrap();
+        let loaded = store
+            .load_verified_verifier_execution(&artifacts, &evidence.id)
+            .unwrap()
+            .unwrap();
         assert_eq!(loaded.execution, execution);
         assert_eq!(loaded.evidence_id, evidence.id);
         assert_eq!(loaded.payload_digest, digest);
