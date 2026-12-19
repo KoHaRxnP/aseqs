@@ -15,7 +15,12 @@ use crate::{
     canonical::{canonical_json, ContentDigest, CanonicalizationError},
 };
 
-pub const SOURCE_MATERIALIZATION_SCHEMA_VERSION: u32 = 1;\n\nfn sha256_digest(bytes: &[u8]) -> ContentDigest {\n    let digest = Sha256::digest(bytes);\n    ContentDigest::parse(format!("sha256:{digest:x}")).expect("SHA-256 is canonical")\n}
+pub const SOURCE_MATERIALIZATION_SCHEMA_VERSION: u32 = 1;
+
+fn sha256_digest(bytes: &[u8]) -> ContentDigest {
+    let digest = Sha256::digest(bytes);
+    ContentDigest::parse(format!("sha256:{digest:x}")).expect("SHA-256 is canonical")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
