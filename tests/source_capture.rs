@@ -337,13 +337,19 @@ fn malformed_lfs_pointer_like_file_remains_an_ordinary_file() {
         "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 0123\n",
         "d".repeat(64)
     );
-    fs::write(directory.join("not-a-pointer.txt"), pointer_like)
+    fs::write(directory.join("not-a-pointer.txt"), &pointer_like)
         .expect("pointer-like text should be written");
+    let overflow_pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\\noid sha256:{}\\nsize 9223372036854775808\\n",
+        "e".repeat(64)
+    );
+    fs::write(directory.join("overflow-pointer.txt"), overflow_pointer)
+        .expect("overflow pointer-like text should be written");
 
     let snapshot = capture_source(&directory)
-        .expect("malformed pointer-like text should be captured as an ordinary file");
+        .expect("malformed pointer-like text should be captured as ordinary files");
     assert_eq!(snapshot.unresolved_lfs_pointer_count, 0);
-    assert_eq!(snapshot.entry_count, 3);
+    assert_eq!(snapshot.entry_count, 4);
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
