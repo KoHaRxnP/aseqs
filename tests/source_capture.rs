@@ -172,7 +172,7 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
 #[test]
 fn materialized_capture_persists_exact_file_bytes_and_verifies_from_cas() {
     let directory = initialized_repository();
-    fs::write(directory.join("tracked.txt"), b"exact source bytes\\0\\xff")
+    fs::write(directory.join("tracked.txt"), b"exact source bytes\0\xff")
         .expect("binary source file should be written");
     let artifacts_path = directory.with_extension("aseqs-test-artifacts");
     let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
@@ -192,14 +192,15 @@ fn materialized_capture_persists_exact_file_bytes_and_verifies_from_cas() {
     let content_digest = entry.content_digest.as_ref().unwrap();
     assert_eq!(
         artifacts.get(content_digest).unwrap(),
-        b"exact source bytes\\0\\xff"
+        b"exact source bytes\0\xff"
     );
     assert_eq!(
         entry.byte_length,
-        b"exact source bytes\\0\\xff".len() as u64
+        b"exact source bytes\0\xff".len() as u64
     );
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
+    fs::remove_dir_all(artifacts_path).expect("artifact store should be removed");
 }
 
 #[cfg(unix)]
@@ -229,6 +230,7 @@ fn materialized_capture_persists_symlink_target_bytes() {
     );
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
+    fs::remove_dir_all(artifacts_path).expect("artifact store should be removed");
 }
 
 #[test]
