@@ -2548,7 +2548,7 @@ impl SqliteStore {
                     artifacts.verify_with_lock(&lifecycle, digest)?;
                     let size = artifacts.size_with_lock(&lifecycle, digest)?;
                     if size != output.retained_bytes as u64
-                        || digest != output.digest
+                        || digest != &output.digest
                         || output.size_bytes < output.retained_bytes as u64
                         || output.truncated != (output.size_bytes > output.retained_bytes as u64)
                     {
