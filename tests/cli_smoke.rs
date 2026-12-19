@@ -414,6 +414,18 @@ fn cli_runs_verifier_against_captured_materialization() {
             .unwrap()
             .starts_with("evd_")
     );
+    let run_id = plan_report["run_id"].as_str().unwrap();
+    assert!(run_id.starts_with("vpr_"));
+    let history = run_cli(&directory, &["verifier", "history", "--run", run_id]);
+    assert!(
+        history.status.success(),
+        "verifier history failed: {}",
+        String::from_utf8_lossy(&history.stderr)
+    );
+    let stored_history: Value = serde_json::from_slice(&history.stdout).unwrap();
+    assert_eq!(stored_history["run_id"], run_id);
+    assert_eq!(stored_history["finalized"], true);
+    assert_eq!(stored_history["events"].as_array().unwrap().len(), 4);
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
