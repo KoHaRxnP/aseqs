@@ -2,8 +2,8 @@
 //!
 //! The snapshot covers non-ignored tracked and untracked files in the working
 //! tree. It deliberately excludes the repository's .git metadata and ASEQS's
-//! own .aseqs state directory. Submodules, special files, and non-UTF-8 paths
-//! are rejected rather than represented ambiguously.
+//! own .aseqs state directory. Initialized submodules are captured recursively;
+//! unresolved Git LFS pointers are identified without fetching their payloads.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,6 +27,9 @@ pub struct SourceSnapshot {
     pub dirty: bool,
     /// Number of file, symlink, and recursive submodule entries included.
     pub entry_count: u64,
+    /// Number of unresolved Git LFS pointer files represented in this snapshot.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unresolved_lfs_pointer_count: u64,
     /// Digest of the deterministic workspace manifest and file contents.
     pub workspace_digest: ContentDigest,
 }
@@ -74,6 +77,10 @@ fn git(root: &Path, args: &[&str], label: &'static str) -> Result<Vec<u8>, Sourc
     Ok(output.stdout)
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 fn append_field(hash: &mut Sha256, tag: u8, bytes: &[u8]) {
     hash.update([tag]);
     hash.update((bytes.len() as u64).to_be_bytes());
@@ -108,6 +115,81 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 /// bytes and the dirty flag. Initialized submodules must match their pinned
 /// gitlink commits and are recursively captured.
 const MAX_SUBMODULE_DEPTH: usize = 16;
+const LFS_POINTER_VERSION: &str = "version https://git-lfs.github.com/spec/v1";
+const MAX_LFS_POINTER_BYTES: usize = 1024;
+
+/// Return true only for a conservative, canonical Git LFS v1 pointer document.
+/// The exact original bytes remain the manifest payload; parsing is for typed
+/// classification only and never fetches or verifies the referenced object.
+fn is_lfs_pointer(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > MAX_LFS_POINTER_BYTES || !bytes.ends_with(b"\\n") {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    if !text.is_ascii() || text.contains('\\r') {
+        return false;
+    }
+    let mut lines = text[..text.len() - 1].split('\\n');
+    if lines.next() != Some(LFS_POINTER_VERSION) {
+        return false;
+    }
+
+    let mut oid_seen = false;
+    let mut size_seen = false;
+    let mut extension_keys = BTreeSet::new();
+    for line in lines {
+        if line.is_empty() {
+            return false;
+        }
+        if let Some(extension) = line.strip_prefix("ext-") {
+            if oid_seen || size_seen {
+                return false;
+            }
+            let mut fields = extension.splitn(3, ' ');
+            let name = fields.next().unwrap_or_default();
+            let priority = fields.next().unwrap_or_default();
+            let value = fields.next().unwrap_or_default();
+            if name.is_empty()
+                || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+                || priority.is_empty()
+                || !priority.bytes().all(|byte| byte.is_ascii_digit())
+                || value.is_empty()
+                || !extension_keys.insert((name.to_owned(), priority.to_owned()))
+            {
+                return false;
+            }
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("oid sha256:") {
+            if oid_seen
+                || size_seen
+                || value.len() != 64
+                || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return false;
+            }
+            oid_seen = true;
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("size ") {
+            if !oid_seen
+                || size_seen
+                || value.is_empty()
+                || (value.len() > 1 && value.starts_with('0'))
+                || !value.bytes().all(|byte| byte.is_ascii_digit())
+                || value.parse::<u64>().is_err()
+            {
+                return false;
+            }
+            size_seen = true;
+            continue;
+        }
+        return false;
+    }
+    oid_seen && size_seen
+}
 
 fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
     let index = git(
@@ -280,9 +362,10 @@ fn capture_source_once_at_depth(
     }
 
     let mut hash = Sha256::new();
-    append_field(&mut hash, 0, b"ASEQS-WORKSPACE-SNAPSHOT-v2");
+    append_field(&mut hash, 0, b"ASEQS-WORKSPACE-SNAPSHOT-v3");
     append_field(&mut hash, 1, head_commit.as_bytes());
     let mut entry_count = 0_u64;
+    let mut unresolved_lfs_pointer_count = 0_u64;
     let mut manifest_paths: BTreeSet<String> = paths.keys().cloned().collect();
     manifest_paths.extend(submodules.keys().cloned());
 
@@ -357,7 +440,15 @@ fn capture_source_once_at_depth(
                 path: normalized.clone(),
                 source,
             })?;
-            append_field(&mut hash, 3, b"file");
+            let is_pointer = is_lfs_pointer(&bytes);
+            append_field(
+                &mut hash,
+                3,
+                if is_pointer { b"lfs-pointer-unresolved" } else { b"file" },
+            );
+            if is_pointer {
+                unresolved_lfs_pointer_count += 1;
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -389,6 +480,7 @@ fn capture_source_once_at_depth(
         head_commit,
         dirty,
         entry_count,
+        unresolved_lfs_pointer_count,
         workspace_digest,
     })
 }
