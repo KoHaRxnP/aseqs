@@ -3828,21 +3828,32 @@ mod tests {
         let (project, revision, materialization) =
             register_materialized_test_revision(&mut store, &artifacts);
         let mut execution = verifier_execution(
-            &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
+            &artifacts,
+            &project,
+            &revision,
+            &materialization,
+            VerifierOutcome::Passed,
         );
         let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
         execution.materialization_digest =
             canonical_digest(&serde_json::json!({"wrong": "materialization"})).unwrap();
-        assert!(store.append_verifier_execution_evidence(&artifacts, &execution, &evidence).is_err());
+        assert!(
+            store
+                .append_verifier_execution_evidence(&artifacts, &execution, &evidence)
+                .is_err()
+        );
         execution.materialization_digest = materialization;
         let mut mismatched_evidence = evidence;
         mismatched_evidence.outcome = EvidenceOutcome::Failed;
-        assert!(store.append_verifier_execution_evidence(
-            &artifacts, &execution, &mismatched_evidence
-        ).is_err());
-        let count: i64 = store.connection.query_row(
-            "SELECT COUNT(*) FROM evidence", [], |row| row.get(0)
-        ).unwrap();
+        assert!(
+            store
+                .append_verifier_execution_evidence(&artifacts, &execution, &mismatched_evidence)
+                .is_err()
+        );
+        let count: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM evidence", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(count, 0);
         drop(store);
         drop(artifacts);
@@ -3861,15 +3872,25 @@ mod tests {
             &artifacts, &project, &revision, &materialization, VerifierOutcome::Passed
         );
         let first = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
-        store.append_verifier_execution_evidence(&artifacts, &execution, &first).unwrap();
+        store
+            .append_verifier_execution_evidence(&artifacts, &execution, &first)
+            .unwrap();
         let second = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
-        assert!(store.append_verifier_execution_evidence(&artifacts, &execution, &second).is_err());
-        let evidence_count: i64 = store.connection.query_row(
-            "SELECT COUNT(*) FROM evidence", [], |row| row.get(0)
-        ).unwrap();
-        let execution_count: i64 = store.connection.query_row(
-            "SELECT COUNT(*) FROM verifier_executions", [], |row| row.get(0)
-        ).unwrap();
+        assert!(
+            store
+                .append_verifier_execution_evidence(&artifacts, &execution, &second)
+                .is_err()
+        );
+        let evidence_count: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM evidence", [], |row| row.get(0))
+            .unwrap();
+        let execution_count: i64 = store
+            .connection
+            .query_row("SELECT COUNT(*) FROM verifier_executions", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(evidence_count, 1);
         assert_eq!(execution_count, 1);
         drop(store);
