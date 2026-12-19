@@ -158,11 +158,12 @@ bytes while child streams are drained. These conservative limits are currently
 fixed defaults.
 
 Each plan execution receives a unique `vpr_` run identifier. Migration 12
-persists the canonical plan, target materialization, a start event, each
-invocation result as it completes, and a final report event in append-only
-SQLite ledger tables. Completed invocation events bind to their persisted
-VerifierExecution and Evidence. An unfinished run remains inspectable after a
-crash and is not automatically replayed. A narrow crash window remains between
+persists a redacted plan audit summary, the full original plan digest, target
+materialization, a start event, each invocation result as it completes, and a
+final report event in append-only SQLite ledger tables. Argument values and
+environment values are not copied into the plan summary. Completed invocation
+events bind to their persisted VerifierExecution and Evidence. An unfinished
+run remains inspectable after a crash and is not automatically replayed. A narrow crash window remains between
 the atomic verifier Evidence commit and the subsequent plan-event append.
 Parallel execution remains deferred until cancellation, global deadlines,
 aggregate process-tree management, and deterministic scheduling have explicit
