@@ -311,11 +311,10 @@ fn git_lfs_pointer_is_counted_as_unresolved_without_hydration() {
     let pointer = format!(
         "version https://git-lfs.github.com/spec/v1\next-0-example sha256:{extension_oid}\noid sha256:{oid}\nsize 123\n"
     );
-    fs::write(directory.join("asset.bin"), &pointer)
-        .expect("LFS pointer should be written");
+    fs::write(directory.join("asset.bin"), &pointer).expect("LFS pointer should be written");
 
-    let snapshot = capture_source(&directory)
-        .expect("an unresolved LFS pointer should not require hydration");
+    let snapshot =
+        capture_source(&directory).expect("an unresolved LFS pointer should not require hydration");
     assert_eq!(snapshot.unresolved_lfs_pointer_count, 1);
     assert_eq!(snapshot.entry_count, 3);
     assert!(!directory.join(".git/lfs/objects").exists());
@@ -323,8 +322,8 @@ fn git_lfs_pointer_is_counted_as_unresolved_without_hydration() {
     let changed_pointer = pointer.replace(&extension_oid, &"c".repeat(64));
     fs::write(directory.join("asset.bin"), changed_pointer)
         .expect("changed LFS extension metadata should be written");
-    let changed = capture_source(&directory)
-        .expect("changed unresolved pointer should still be captured");
+    let changed =
+        capture_source(&directory).expect("changed unresolved pointer should still be captured");
     assert_eq!(changed.unresolved_lfs_pointer_count, 1);
     assert_ne!(snapshot.workspace_digest, changed.workspace_digest);
 
