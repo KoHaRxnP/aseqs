@@ -1,8 +1,8 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, capture_source, capture_source_materialized,
-    validate_evidence_set,
+    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, capture_source,
+    capture_source_materialized, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
