@@ -9,6 +9,12 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Hard ceilings for a single plan. These bound declared sequential work and
+/// retained CAS output before any verifier process is started.
+pub const MAX_PLAN_INVOCATIONS: usize = 64;
+pub const MAX_PLAN_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
+pub const MAX_PLAN_RETAINED_OUTPUT_BYTES: u128 = 64 * 1024 * 1024;
+
 use crate::{
     artifact_store::ArtifactStore,
     canonical::{CanonicalizationError, ContentDigest, canonical_digest},
@@ -40,9 +46,14 @@ pub struct VerifierPlan {
 
 impl VerifierPlan {
     pub fn validate(&self) -> Result<(), CoordinatorError> {
-        if validate_prefixed_uuid(&self.id, "vpl").is_err() || self.invocations.is_empty() {
+        if validate_prefixed_uuid(&self.id, "vpl").is_err()
+            || self.invocations.is_empty()
+            || self.invocations.len() > MAX_PLAN_INVOCATIONS
+        {
             return Err(CoordinatorError::InvalidPlan);
         }
+        let mut total_timeout_ms = 0_u128;
+        let mut total_retained_output_bytes = 0_u128;
         let mut invocation_ids = BTreeSet::new();
         for invocation in &self.invocations {
             if validate_prefixed_uuid(&invocation.id, "vin").is_err()
@@ -53,6 +64,15 @@ impl VerifierPlan {
                 return Err(CoordinatorError::InvalidInvocation(invocation.id.clone()));
             }
             invocation.spec.validate()?;
+            total_timeout_ms += u128::from(invocation.spec.timeout_ms);
+            total_retained_output_bytes +=
+                invocation.spec.max_stdout_bytes as u128
+                    + invocation.spec.max_stderr_bytes as u128;
+            if total_timeout_ms > MAX_PLAN_TIMEOUT_MS
+                || total_retained_output_bytes > MAX_PLAN_RETAINED_OUTPUT_BYTES
+            {
+                return Err(CoordinatorError::InvalidPlan);
+            }
             let mut obligations = BTreeSet::new();
             for obligation_id in &invocation.obligation_ids {
                 if !["req", "cst", "asm"]
@@ -249,6 +269,43 @@ mod tests {
             plan.validate(),
             Err(CoordinatorError::InvalidInvocation(_))
         ));
+    }
+
+    #[test]
+    fn plan_validation_rejects_aggregate_timeout_budget_overflow() {
+        let mut first = invocation();
+        let mut second = invocation();
+        first.spec.timeout_ms = (MAX_PLAN_TIMEOUT_MS / 2) as u64 + 1;
+        second.spec.timeout_ms = (MAX_PLAN_TIMEOUT_MS / 2) as u64 + 1;
+        let plan = VerifierPlan {
+            id: format!("vpl_{}", uuid::Uuid::now_v7()),
+            invocations: vec![first, second],
+            stop_on_non_pass: false,
+        };
+        assert!(matches!(plan.validate(), Err(CoordinatorError::InvalidPlan)));
+    }
+
+    #[test]
+    fn plan_validation_rejects_aggregate_output_budget_overflow() {
+        let mut item = invocation();
+        item.spec.max_stdout_bytes = MAX_PLAN_RETAINED_OUTPUT_BYTES as usize;
+        item.spec.max_stderr_bytes = 1;
+        let plan = VerifierPlan {
+            id: format!("vpl_{}", uuid::Uuid::now_v7()),
+            invocations: vec![item],
+            stop_on_non_pass: false,
+        };
+        assert!(matches!(plan.validate(), Err(CoordinatorError::InvalidPlan)));
+    }
+
+    #[test]
+    fn plan_validation_rejects_too_many_invocations() {
+        let plan = VerifierPlan {
+            id: format!("vpl_{}", uuid::Uuid::now_v7()),
+            invocations: (0..=MAX_PLAN_INVOCATIONS).map(|_| invocation()).collect(),
+            stop_on_non_pass: false,
+        };
+        assert!(matches!(plan.validate(), Err(CoordinatorError::InvalidPlan)));
     }
 
     #[test]
