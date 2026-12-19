@@ -12,7 +12,7 @@ pub mod source;
 pub mod source_materialization;
 pub mod storage;
 
-pub use source::{SourceCaptureError, SourceSnapshot, capture_source};
+pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
 
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
