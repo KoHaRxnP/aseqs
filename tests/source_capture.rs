@@ -195,10 +195,7 @@ fn materialized_capture_persists_exact_file_bytes_and_verifies_from_cas() {
         artifacts.get(content_digest).unwrap(),
         b"exact source bytes\0\xff"
     );
-    assert_eq!(
-        entry.byte_length,
-        b"exact source bytes\0\xff".len() as u64
-    );
+    assert_eq!(entry.byte_length, b"exact source bytes\0\xff".len() as u64);
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
     fs::remove_dir_all(artifacts_path).expect("artifact store should be removed");
