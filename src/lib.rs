@@ -46,4 +46,6 @@ pub use verifier::{
     VerifierExecution, VerifierOutcome, VerifierSpec, execute_verifier,
 };
 
-pub use verifier_workflow::{VerifierWorkflowError, execute_verifier_for_revision};
+pub use verifier_workflow::{
+    VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
+};
