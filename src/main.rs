@@ -483,13 +483,16 @@ USAGE:
   aseqs revision capture
   aseqs revision materialize --revision <revision-id> --destination <new-directory>
   aseqs verifier run --revision <revision-id> --spec <verifier.json> --activity <activity-id> --obligation <obligation-id>...
+  aseqs verifier plan --revision <revision-id> --plan <plan.json>
+  aseqs verifier history --run <plan-run-id>
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
 revision capture requires a Git repository root and records a workspace snapshot.
-verifier run executes only against the revision's CAS-reconstructed source materialization.
-Verifier specs are JSON files; verifier processes are not OS-sandboxed."#
+verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
+verifier history displays the append-only ledger for a plan run.
+Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
