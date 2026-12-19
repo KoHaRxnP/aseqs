@@ -19,9 +19,7 @@ use crate::{
     artifact_store::ArtifactStore,
     canonical::{CanonicalizationError, ContentDigest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
-    storage::{
-        SqliteStore, StoreError, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent,
-    },
+    storage::{SqliteStore, StoreError, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent},
     verifier::{VerifierOutcome, VerifierSpec},
     verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_revision},
 };
