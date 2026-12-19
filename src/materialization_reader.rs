@@ -71,7 +71,7 @@ pub fn reconstruct_source_materialization(
     let parent = destination
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
-        .ok_or(MaterializationReconstructionError::MissingParent)?;
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
 
     let name = destination
@@ -283,7 +283,7 @@ mod tests {
                     kind: MaterializedEntryKind::File,
                     content_digest: Some(file_digest),
                     byte_length: file_bytes.len() as u64,
-                    executable: false,
+                    executable: true,
                     gitlink_commit: None,
                     child_workspace_digest: None,
                     child_manifest_digest: None,
@@ -336,6 +336,15 @@ mod tests {
         assert_eq!(fs::read(destination.join("module/src/lib.rs")).unwrap(), file_bytes);
         assert_eq!(fs::read(destination.join("vendor/large.bin")).unwrap(), lfs_bytes);
         assert!(destination.join("module").is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(destination.join("module/src/lib.rs"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_ne!(mode & 0o111, 0, "executable representation is restored");
+        }
         assert!(matches!(
             reconstruct_source_materialization(&artifacts, &manifest_digest, &destination),
             Err(MaterializationReconstructionError::DestinationExists(_))
