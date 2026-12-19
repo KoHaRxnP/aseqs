@@ -204,7 +204,7 @@ fn materialized_capture_persists_symlink_target_bytes() {
     let directory = initialized_repository();
     symlink("tracked.txt", directory.join("tracked-link"))
         .expect("symlink should be created");
-    let artifacts_path = directory.join(".aseqs-test-artifacts");
+    let artifacts_path = directory.with_extension("aseqs-test-artifacts");
     let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
 
     let (_, manifest_digest) =
