@@ -330,4 +330,45 @@ mod tests {
         };
         assert!(manifest.validate().is_err());
     }
+    #[test]
+    fn manifest_allows_nested_entries_only_beneath_gitlinks() {
+        let manifest = SourceMaterializationManifest {
+            schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+            head_commit: "a".repeat(40),
+            workspace_digest: digest_bytes(b"parent workspace"),
+            entries: vec![
+                MaterializedSourceEntry {
+                    path: "modules/child".to_owned(),
+                    kind: MaterializedEntryKind::Gitlink,
+                    content_digest: None,
+                    byte_length: 0,
+                    executable: false,
+                    gitlink_commit: Some("b".repeat(40)),
+                    child_workspace_digest: Some(digest_bytes(b"child workspace")),
+                    child_manifest_digest: Some(digest_bytes(b"child manifest")),
+                },
+                MaterializedSourceEntry {
+                    path: "modules/child/src/lib.rs".to_owned(),
+                    kind: MaterializedEntryKind::File,
+                    content_digest: Some(digest_bytes(b"child source")),
+                    byte_length: 12,
+                    executable: false,
+                    gitlink_commit: None,
+                    child_workspace_digest: None,
+                    child_manifest_digest: None,
+                },
+            ],
+        };
+        assert!(manifest.validate().is_ok());
+
+        let mut invalid = manifest;
+        invalid.entries[0].kind = MaterializedEntryKind::File;
+        invalid.entries[0].content_digest = Some(digest_bytes(b"not a gitlink"));
+        invalid.entries[0].byte_length = 13;
+        invalid.entries[0].gitlink_commit = None;
+        invalid.entries[0].child_workspace_digest = None;
+        invalid.entries[0].child_manifest_digest = None;
+        assert!(invalid.validate().is_err());
+    }
+
 }
