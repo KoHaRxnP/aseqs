@@ -265,5 +265,27 @@ mod tests {
             .unwrap();
         assert_eq!(persisted_evidence.activity_id, loaded.execution.activity_id);
         assert_eq!(persisted_evidence.obligation_ids, loaded.execution.obligation_ids);
+        let mut relabeled_activity = persisted_evidence.clone();
+        relabeled_activity.id = format!("evd_{}", uuid::Uuid::now_v7());
+        relabeled_activity.activity_id = format!("act_{}", uuid::Uuid::now_v7());
+        assert!(matches!(
+            store.append_verifier_execution_evidence(
+                &artifacts,
+                &loaded.execution,
+                &relabeled_activity
+            ),
+            Err(StoreError::VerifierEvidenceMismatch(_))
+        ));
+        let mut relabeled_obligations = persisted_evidence.clone();
+        relabeled_obligations.id = format!("evd_{}", uuid::Uuid::now_v7());
+        relabeled_obligations.obligation_ids = vec![format!("req_{}", uuid::Uuid::now_v7())];
+        assert!(matches!(
+            store.append_verifier_execution_evidence(
+                &artifacts,
+                &loaded.execution,
+                &relabeled_obligations
+            ),
+            Err(StoreError::VerifierEvidenceMismatch(_))
+        ));
     }
 }
