@@ -107,7 +107,10 @@ pub fn execute_verifier_for_revision(
         return Err(VerifierWorkflowError::InvalidExecutable);
     }
 
-    if store.load_revision_source(project_id, revision_id)?.is_none() {
+    if store
+        .load_revision_source(project_id, revision_id)?
+        .is_none()
+    {
         return Err(VerifierWorkflowError::MissingSourceIdentity);
     }
     let materialization_digest = store
