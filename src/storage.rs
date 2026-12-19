@@ -4519,7 +4519,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 11);
+        assert_eq!(store.schema_version().unwrap(), 12);
     }
 
     #[test]
@@ -4733,7 +4733,7 @@ mod tests {
 
         {
             let store = SqliteStore::open(&path).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 11);
+            assert_eq!(store.schema_version().unwrap(), 12);
             assert_eq!(
                 store.load_evidence(&project_id).unwrap(),
                 vec![expected_evidence]
