@@ -61,7 +61,8 @@ This roadmap is outcome-driven. A checkbox means the artifact or behavior exists
 - [x] Specify the append-only retirement journal and crash-recovery state machine (ADR-0010).
 - [x] Implement local project initialization and logical revision registration.
 - [x] Implement Git HEAD and deterministic worktree source capture, append-only SQLite binding, and `revision capture` CLI command.
-- [x] Add two-pass capture stability checks that reject inconsistent observations (not an atomic filesystem snapshot).\n- [ ] Add recursive submodule identity.
+- [x] Add two-pass capture stability checks that reject inconsistent observations (not an atomic filesystem snapshot).\n- [ ] Implement recursive Git submodule identity with fail-closed validation (ADR-0014 defines the contract).
+- [x] Specify recursive submodule identity, nested-worktree coverage, v2 manifest semantics, race limitations, and acceptance tests (ADR-0014).
 - [x] Import normalized domain-JSON evidence batches after validating them against the complete stored evidence history.
 - [ ] Support versioned external evidence interchange-envelope import and export.
 - [x] Implement initial assess and report CLI commands with persisted, integrity-checked report retrieval.
