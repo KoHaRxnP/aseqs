@@ -42,10 +42,19 @@ The v1 coordinator runs sequentially in declaration order.
 
 With `stop_on_non_pass: true`, the first non-passing execution or workflow error marks all remaining invocations `not_run`. With it disabled, later invocations are attempted. Earlier successful persistence is never rolled back because a later invocation fails. `all_passed` is true only if every invocation completed with a passed execution.
 
-The report includes the plan identifier, canonical plan digest, target project and revision, and one ordered state for every declared invocation.
+The report includes a unique `vpr_` run identifier, plan identifier, canonical plan digest, target project and revision, and one ordered state for every declared invocation.
+
+## Durable run ledger
+
+Migration 12 adds two append-only tables:
+
+- `verifier_plan_runs` stores the canonical plan payload and digest, plan identity, target project/revision, and immutable materialization digest.
+- `verifier_plan_run_events` stores a `started` event, one ordered event per invocation, and a `finalized` event containing the final report and its digest.
+
+Each invocation event is committed immediately after its result is known. A completed event references the already-persisted verifier execution and Evidence; the database validates that both belong to the same project, revision, and materialization as the run. Event payloads are canonical JSON with SHA-256 digests. The ledger rejects duplicate ordinals, out-of-order invocation events, events for a different declared invocation, and finalization before every invocation has a result.
+
+A run is finalized only when every invocation has an event, including explicit `not_run` entries. A run without a finalization event is an interrupted/incomplete run; its existing events remain available for inspection. The ledger does not automatically resume or replay an interrupted run. There remains a narrow crash window between an individual verifier workflow's atomic Evidence persistence and the subsequent plan-event append; an orphan execution can therefore exist without its invocation event. The run remains visibly incomplete rather than being reported as successful.
 
 ## Trust boundaries and limitations
 
-A plan is not a sandbox. Verifier processes retain the host user's filesystem and network permissions; the reconstructed source tree is writable. Do not run untrusted verifier executables. The coordinator is not a transaction across all invocations, and a crash can leave a prefix of invocation Evidence persisted without a durable plan-run record.
-
-The current report is returned to the caller but a separate append-only plan ledger, durable start/finalization events, and plan/invocation-to-execution binding are not yet implemented. Parallel execution is intentionally deferred until cancellation, global wall-clock deadlines, aggregate process-tree management, and deterministic scheduling semantics are specified.
+A plan is not a sandbox. Verifier processes retain the host user's filesystem and network permissions; the reconstructed source tree is writable. Do not run untrusted verifier executables. The ledger records orchestration history but does not make the whole plan an atomic transaction. Parallel execution is intentionally deferred until cancellation, global wall-clock deadlines, aggregate process-tree management, and deterministic scheduling semantics are specified.
