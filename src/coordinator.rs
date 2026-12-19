@@ -141,6 +141,43 @@ pub enum CoordinatorError {
     Json(#[from] serde_json::Error),
 }
 
+
+fn persist_invocation_report(
+    store: &mut SqliteStore,
+    run_id: &str,
+    ordinal: u64,
+    invocation_report: &InvocationReport,
+) -> Result<(), CoordinatorError> {
+    let payload = serde_json::to_value(&invocation_report.state)?;
+    let (event_type, execution_id, evidence_id) = match &invocation_report.state {
+        InvocationState::Completed { workflow } => (
+            VerifierPlanRunEventType::Completed,
+            Some(workflow.execution.execution_id.as_str()),
+            Some(workflow.evidence_id.as_str()),
+        ),
+        InvocationState::WorkflowError { .. } => (
+            VerifierPlanRunEventType::WorkflowError,
+            None,
+            None,
+        ),
+        InvocationState::NotRun { .. } => (
+            VerifierPlanRunEventType::NotRun,
+            None,
+            None,
+        ),
+    };
+    store.append_verifier_plan_run_invocation(
+        run_id,
+        ordinal,
+        &invocation_report.invocation_id,
+        event_type,
+        &payload,
+        execution_id,
+        evidence_id,
+    )?;
+    Ok(())
+}
+
 /// Execute a validated plan in declared order and persist each result as it
 /// completes. A later failure never rolls back already persisted Evidence.
 /// When stop_on_non_pass is true, remaining invocations are explicitly marked
@@ -180,6 +217,12 @@ pub fn execute_verifier_plan(
                 },
             });
             all_passed = false;
+            persist_invocation_report(
+                store,
+                &run_id,
+                (reports.len() - 1) as u64,
+                reports.last().expect("report was just appended"),
+            )?;
             continue;
         }
 
@@ -223,6 +266,12 @@ pub fn execute_verifier_plan(
                 }
             }
         }
+        persist_invocation_report(
+            store,
+            &run_id,
+            (reports.len() - 1) as u64,
+            reports.last().expect("report was just appended"),
+        )?;
     }
 
     let report = VerifierPlanReport {
@@ -234,35 +283,6 @@ pub fn execute_verifier_plan(
         reports,
         all_passed,
     };
-    for (ordinal, invocation_report) in report.reports.iter().enumerate() {
-        let payload = serde_json::to_value(&invocation_report.state)?;
-        let (event_type, execution_id, evidence_id) = match &invocation_report.state {
-            InvocationState::Completed { workflow } => (
-                VerifierPlanRunEventType::Completed,
-                Some(workflow.execution.execution_id.as_str()),
-                Some(workflow.evidence_id.as_str()),
-            ),
-            InvocationState::WorkflowError { .. } => (
-                VerifierPlanRunEventType::WorkflowError,
-                None,
-                None,
-            ),
-            InvocationState::NotRun { .. } => (
-                VerifierPlanRunEventType::NotRun,
-                None,
-                None,
-            ),
-        };
-        store.append_verifier_plan_run_invocation(
-            &run_id,
-            ordinal as u64,
-            &invocation_report.invocation_id,
-            event_type,
-            &payload,
-            execution_id,
-            evidence_id,
-        )?;
-    }
     store.finalize_verifier_plan_run(&run_id, &serde_json::to_value(&report)?)?;
     Ok(report)
 }
