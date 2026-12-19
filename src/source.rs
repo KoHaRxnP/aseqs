@@ -6,7 +6,7 @@
 //! are rejected rather than represented ambiguously.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
@@ -46,6 +46,8 @@ pub enum SourceCaptureError {
     UnsafePath(String),
     #[error("worktree changed while source capture was running")]
     UnstableCapture,
+    #[error("invalid or unsupported submodule at {path}: {reason}")]
+    Submodule { path: String, reason: String },
     #[error("failed to read source entry {path}: {source}")]
     Io {
         path: String,
@@ -105,7 +107,74 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 /// from the workspace snapshot; staged/unstaged changes are reflected in file
 /// bytes and the dirty flag. Git submodules are rejected until recursive,
 /// pinned submodule capture is implemented.
+const MAX_SUBMODULE_DEPTH: usize = 16;
+
+fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
+    let index = git(root, &["ls-files", "--stage", "-z"], "list staged source entries")?;
+    let mut result = BTreeMap::new();
+    for record in index.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
+        let (metadata, raw_path) = record.split_once(|byte| *byte == b'\\t').ok_or_else(|| {
+            SourceCaptureError::Git {
+                command: "parse staged source entries",
+                stderr: "Git returned a malformed index record".to_owned(),
+            }
+        })?;
+        let metadata = std::str::from_utf8(metadata).map_err(|error| {
+            SourceCaptureError::NonUtf8Path(error.to_string())
+        })?;
+        let mut fields = metadata.split_ascii_whitespace();
+        let mode = fields.next().unwrap_or_default();
+        let object_id = fields.next().unwrap_or_default();
+        let stage = fields.next().unwrap_or_default();
+        if fields.next().is_some() || object_id.is_empty() || stage != "0" {
+            return Err(SourceCaptureError::Git {
+                command: "parse staged source entries",
+                stderr: "unmerged or malformed index entry".to_owned(),
+            });
+        }
+        if mode == "160000" {
+            let raw_path = std::str::from_utf8(raw_path).map_err(|error| {
+                SourceCaptureError::NonUtf8Path(error.to_string())
+            })?;
+            let relative = PathBuf::from(raw_path);
+            let normalized = validate_relative_path(&relative)?;
+            if object_id.len() != 40 && object_id.len() != 64 {
+                return Err(SourceCaptureError::Submodule {
+                    path: normalized,
+                    reason: "gitlink has an invalid object ID".to_owned(),
+                });
+            }
+            if !object_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(SourceCaptureError::Submodule {
+                    path: normalized,
+                    reason: "gitlink has a non-hexadecimal object ID".to_owned(),
+                });
+            }
+            if result.insert(normalized.clone(), (relative, object_id.to_owned())).is_some() {
+                return Err(SourceCaptureError::Submodule {
+                    path: normalized,
+                    reason: "duplicate gitlink path".to_owned(),
+                });
+            }
+        }
+    }
+    Ok(result)
+}
+
 fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError> {
+    capture_source_once_at_depth(root, 0)
+}
+
+fn capture_source_once_at_depth(
+    root: &Path,
+    depth: usize,
+) -> Result<SourceSnapshot, SourceCaptureError> {
+    if depth > MAX_SUBMODULE_DEPTH {
+        return Err(SourceCaptureError::Submodule {
+            path: root.display().to_string(),
+            reason: format!("maximum nesting depth ({MAX_SUBMODULE_DEPTH}) exceeded"),
+        });
+    }
     let requested_root = root;
     let top = git(
         requested_root,
@@ -154,6 +223,7 @@ fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError
     )?;
     let dirty = !status.is_empty();
 
+    let submodules = gitlinks(&root)?;
     let listing = git(
         &root,
         &[
@@ -177,11 +247,11 @@ fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError
         }
         let path = PathBuf::from(raw_path);
         let normalized = validate_relative_path(&path)?;
-        paths.insert((normalized, path));
+        if !submodules.contains_key(&normalized) {\n            paths.insert((normalized, path));\n        }
     }
 
     let mut hash = Sha256::new();
-    append_field(&mut hash, 0, b"ASEQS-WORKSPACE-SNAPSHOT-v1");
+    append_field(&mut hash, 0, b"ASEQS-WORKSPACE-SNAPSHOT-v2");
     append_field(&mut hash, 1, head_commit.as_bytes());
     let mut entry_count = 0_u64;
 
@@ -238,13 +308,52 @@ fn capture_source_once(root: &Path) -> Result<SourceSnapshot, SourceCaptureError
         entry_count += 1;
     }
 
+    // Gitlinks are distinct manifest records. Their child digest recursively
+    // commits to the initialized submodule worktree rather than merely its
+    // pinned commit.
+    for (normalized, (relative, expected_commit)) in &submodules {
+        let expected_path = root.join(relative);
+        let actual_path = expected_path.canonicalize().map_err(|source| {
+            SourceCaptureError::Submodule {
+                path: normalized.clone(),
+                reason: format!("submodule is not initialized or accessible: {source}"),
+            }
+        })?;
+        if actual_path != expected_path {
+            return Err(SourceCaptureError::Submodule {
+                path: normalized.clone(),
+                reason: "submodule resolves outside its expected worktree path".to_owned(),
+            });
+        }
+        let child = capture_source_once_at_depth(&actual_path, depth + 1).map_err(|error| {
+            SourceCaptureError::Submodule {
+                path: normalized.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+        if child.head_commit != *expected_commit {
+            return Err(SourceCaptureError::Submodule {
+                path: normalized.clone(),
+                reason: format!(
+                    "checked-out HEAD {} does not match pinned gitlink {}",
+                    child.head_commit, expected_commit
+                ),
+            });
+        }
+        append_field(&mut hash, 7, normalized.as_bytes());
+        append_field(&mut hash, 8, expected_commit.as_bytes());
+        append_field(&mut hash, 9, child.head_commit.as_bytes());
+        append_field(&mut hash, 10, child.workspace_digest.as_str().as_bytes());
+        entry_count += 1 + child.entry_count;
+    }
+
     let digest = format!("sha256:{:x}", hash.finalize());
     let workspace_digest =
         ContentDigest::parse(digest).expect("SHA-256 output always has the canonical digest form");
     Ok(SourceSnapshot {
         git_root,
         head_commit,
-        dirty,
+        dirty: dirty || !submodules.is_empty() && submodules.values().any(|(path, _)| {\n            // The recursive capture above validated each child; status is\n            // queried again here to preserve nested dirty state in the parent.\n            git(&root.join(path), &[\"status\", \"--porcelain=v2\", \"--untracked-files=all\", \"--ignore-submodules=none\"], \"inspect submodule status\")\n                .map(|status| !status.is_empty())\n                .unwrap_or(true)\n        }),
         entry_count,
         workspace_digest,
     })
