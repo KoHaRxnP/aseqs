@@ -20,6 +20,7 @@ The captured record contains:
 - `head_commit`: full Git object ID resolved from `HEAD`;
 - `dirty`: whether Git reports staged, unstaged, or non-ignored untracked changes outside the top-level `.aseqs` state directory;
 - `entry_count`: number of included regular files, symlinks, and recursive submodule records/entries;
+- `unresolved_lfs_pointer_count`: number of canonical Git LFS v1 pointers captured without resolving their payloads;
 - `workspace_digest`: SHA-256 over the versioned deterministic workspace manifest.
 
 The workspace digest uses a domain separator (`ASEQS-WORKSPACE-SNAPSHOT-v3`), the HEAD object ID, and length-prefixed records. Canonical Git LFS v1 pointer files are classified as `lfs-pointer-unresolved` records; their exact bytes are hashed and `unresolved_lfs_pointer_count` reports how many were observed. This does not verify or fetch the referenced payload. Ordinary file entries include their normalized relative path, entry kind, and content or symlink target. Submodule records include the normalized path, expected gitlink commit, observed child HEAD, and child workspace digest. On Unix, the executable bit is included. On non-Unix platforms, executable mode is currently normalized to regular-file mode. Historical v1/v2 source records remain immutable and are not reinterpreted as v3.
