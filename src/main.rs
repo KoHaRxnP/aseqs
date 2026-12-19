@@ -1,11 +1,10 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore, VerifierPlan,
-    StoredRevisionSource, VerifierSpec, capture_source, capture_source_materialized,
+    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
+    StoredRevisionSource, VerifierPlan, VerifierSpec, capture_source, capture_source_materialized,
     domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,
-    load_verified_materialization,
-    reconstruct_source_materialization, validate_evidence_set,
+    load_verified_materialization, reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
