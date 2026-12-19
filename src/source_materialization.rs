@@ -308,14 +308,14 @@ mod tests {
             head_commit: "a".repeat(40),
             workspace_digest: digest_bytes(b"workspace"),
             entries: vec![MaterializedSourceEntry {
-                    path: "../escape".to_owned(),
-                    kind: MaterializedEntryKind::File,
-                    content_digest: Some(digest_bytes(b"x")),
-                    byte_length: 1,
-                    executable: false,
-                    gitlink_commit: None,
-                    child_workspace_digest: None,
-                    child_manifest_digest: None,
+                path: "../escape".to_owned(),
+                kind: MaterializedEntryKind::File,
+                content_digest: Some(digest_bytes(b"x")),
+                byte_length: 1,
+                executable: false,
+                gitlink_commit: None,
+                child_workspace_digest: None,
+                child_manifest_digest: None,
             }],
         };
         assert!(manifest.validate().is_err());
