@@ -433,8 +433,11 @@ END;
         r#"
 ALTER TABLE verifier_plan_runs
 ADD COLUMN plan_payload_digest TEXT NOT NULL DEFAULT '';
+DROP TRIGGER verifier_plan_runs_no_update;
 UPDATE verifier_plan_runs SET plan_payload_digest = plan_digest
 WHERE plan_payload_digest = '';
+CREATE TRIGGER verifier_plan_runs_no_update BEFORE UPDATE ON verifier_plan_runs
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan runs'); END;
 CREATE TRIGGER verifier_plan_run_events_validate_execution
 BEFORE INSERT ON verifier_plan_run_events
 WHEN NEW.event_type = 'completed'
