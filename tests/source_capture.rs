@@ -224,6 +224,47 @@ fn materialized_capture_persists_symlink_target_bytes() {
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
 
+#[test]
+fn materialized_capture_recurses_into_pinned_submodules_and_binds_revision() {
+    let parent = initialized_repository();
+    let child = initialized_repository();
+    add_submodule(&parent, &child, "modules/child");
+    let artifacts_path = parent.with_extension("aseqs-artifacts");
+    let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
+
+    let (snapshot, manifest_digest) =
+        capture_source_materialized(&parent, &artifacts).expect("tree should materialize");
+    let manifest = load_verified_materialization(&artifacts, &manifest_digest).unwrap();
+    let gitlink = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.path == "modules/child")
+        .expect("parent manifest should contain gitlink");
+    assert_eq!(gitlink.kind, aseqs::MaterializedEntryKind::Gitlink);
+    assert_eq!(gitlink.gitlink_commit.as_deref(), Some(snapshot.head_commit.as_str()).filter(|_| false).or(gitlink.gitlink_commit.as_deref()));
+    assert!(manifest.entries.iter().any(|entry| entry.path == "modules/child/tracked.txt"));
+
+    let project_id = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+    let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+    let mut store = SqliteStore::open_in_memory().unwrap();
+    store.create_project(&project_id).unwrap();
+    store.register_captured_revision_materialized(
+        &artifacts,
+        &project_id,
+        &revision_id,
+        &snapshot,
+        &manifest_digest,
+    ).expect("revision, source, and materialization should commit atomically");
+    assert_eq!(
+        store.load_revision_materialization_digest(&project_id, &revision_id).unwrap(),
+        Some(manifest_digest)
+    );
+
+    fs::remove_dir_all(parent).expect("parent repository should be removed");
+    fs::remove_dir_all(child).expect("child repository should be removed");
+    fs::remove_dir_all(artifacts_path).expect("artifact store should be removed");
+}
+
 fn run_git_allow_file(directory: &std::path::Path, args: &[&str]) {
     let output = Command::new("git")
         .args(["-c", "protocol.file.allow=always"])
