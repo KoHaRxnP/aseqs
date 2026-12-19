@@ -3613,8 +3613,10 @@ fn migration_checksum(sql: &str) -> String {
 
 fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), StoreError> {
     validate_prefixed_uuid(&execution.execution_id, "vex")?;
-    if !matches!(execution.contract_version, 1 | DETERMINISTIC_VERIFIER_CONTRACT_VERSION)
-        || execution.verifier_id.trim().is_empty()
+    if !matches!(
+        execution.contract_version,
+        1 | DETERMINISTIC_VERIFIER_CONTRACT_VERSION
+    ) || execution.verifier_id.trim().is_empty()
         || execution.verifier_version.trim().is_empty()
         || execution.scope.trim().is_empty()
     {
