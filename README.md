@@ -21,7 +21,8 @@ Implemented capabilities include:
 - Read-only SQLite/CAS integrity audits and deterministic dry-run garbage-collection plans.
 - Append-only artifact-retirement and GC approval/revocation ledgers.
 - Durable deletion authorization committed before filesystem unlink, plus recovery for interrupted retirement.
-- CLI commands for project initialization, opaque revision registration, Git-backed source revision capture, assessment, and report retrieval.
+- CLI commands for project initialization, opaque revision registration, Git-backed source revision capture, CAS-only source reconstruction, assessment, and report retrieval.
+- Immutable source materialization manifests bound to captured revisions, with recursive CAS verification for submodules, file bytes, symlink targets, executable representation, and unresolved LFS pointers.
 - CI checks for formatting, Clippy, unit tests, and CLI integration tests.
 
 The CLI is an initial local vertical slice, not yet a complete operator-facing product. The initial `init` revision and `revision add` are opaque logical IDs; `revision capture` now binds a new revision to a Git HEAD and deterministic worktree digest. The capture contract's limitations (including submodules, ignored inputs, LFS objects, and non-atomic filesystem observation) are documented. Evidence and policy inputs use the current Rust domain JSON representation; the external versioned interchange envelopes and adapter protocol are not yet wired into CLI import. Adapter execution, authenticated approval authority, automatic maintenance scheduling, and controlled merge/release integrations remain future work.
@@ -37,6 +38,16 @@ cargo build --release
 ```
 
 Initialization creates `.aseqs/project.json`, `.aseqs/state.sqlite`, and `.aseqs/artifacts/`. The capture command creates a new source-bound revision containing the Git HEAD and a deterministic worktree digest. **Use this captured revision for assessment.** The initial revision created by `init` and revisions created by `revision add` are intentionally opaque and cannot be assessed by the CLI because they do not identify source content.
+
+To reconstruct the exact captured source tree without consulting the original worktree, use the revision ID printed by `revision capture`:
+
+```sh
+./target/release/aseqs revision materialize \
+  --revision <revision-id> \
+  --destination ./aseqs-verified-source
+```
+
+The destination must not already exist. Reconstruction reads only the revision-bound manifest and CAS objects. Unresolved Git LFS pointers remain pointer files; they are never hydrated. The command emits the manifest digest and reconstruction counts as JSON.
 
 Prepare a policy JSON document using the current Rust `Policy` representation:
 
@@ -69,7 +80,7 @@ Prepare an evidence JSON file as an array of current `Evidence` records. An empt
   --out assessment.json
 ```
 
-The command requires an integrity-checked source identity for the selected revision. It validates the complete incoming evidence batch against the project's existing evidence history before appending it, then evaluates and stores an immutable assessment snapshot. The assessment input digest includes the captured source digest, and an append-only database link records the exact source identity used. Retrieve and re-verify a stored report with:
+The command requires both an integrity-checked source identity and a verified immutable source materialization for the selected revision. It validates the manifest and every referenced CAS object before accepting evidence. It then validates the complete incoming evidence batch against the project's existing evidence history before appending it, and evaluates and stores an immutable assessment snapshot. The assessment input digest includes the captured source digest, and an append-only database link records the exact source identity used. Retrieve and re-verify a stored report with:
 
 ```sh
 ./target/release/aseqs report <assessment-id>
