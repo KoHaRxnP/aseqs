@@ -354,6 +354,80 @@ CREATE TRIGGER verifier_executions_no_delete BEFORE DELETE ON verifier_execution
 BEGIN SELECT RAISE(ABORT, 'append-only verifier executions'); END;
 "#,
     ),
+    (
+        12,
+        r#"
+CREATE TABLE verifier_plan_runs (
+    run_id TEXT NOT NULL UNIQUE,
+    plan_id TEXT NOT NULL,
+    plan_digest TEXT NOT NULL,
+    plan_json TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    materialization_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(project_id, revision_id)
+        REFERENCES revision_materializations(project_id, revision_id)
+);
+CREATE TABLE verifier_plan_run_events (
+    event_id TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL,
+    ordinal INTEGER,
+    invocation_id TEXT,
+    event_type TEXT NOT NULL CHECK(event_type IN (
+        'started', 'completed', 'workflow_error', 'not_run', 'finalized'
+    )),
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    execution_id TEXT,
+    evidence_id TEXT,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(run_id) REFERENCES verifier_plan_runs(run_id),
+    FOREIGN KEY(execution_id) REFERENCES verifier_executions(id),
+    FOREIGN KEY(evidence_id) REFERENCES evidence(id),
+    CHECK (
+        (event_type IN ('completed', 'workflow_error', 'not_run')
+            AND ordinal IS NOT NULL AND invocation_id IS NOT NULL)
+        OR
+        (event_type IN ('started', 'finalized')
+            AND ordinal IS NULL AND invocation_id IS NULL)
+    ),
+    CHECK (
+        (event_type = 'completed' AND execution_id IS NOT NULL AND evidence_id IS NOT NULL)
+        OR
+        (event_type <> 'completed' AND execution_id IS NULL AND evidence_id IS NULL)
+    )
+);
+CREATE UNIQUE INDEX verifier_plan_run_event_ordinal
+    ON verifier_plan_run_events(run_id, ordinal)
+    WHERE ordinal IS NOT NULL;
+CREATE INDEX verifier_plan_run_event_sequence
+    ON verifier_plan_run_events(run_id, inserted_sequence);
+CREATE TRIGGER verifier_plan_runs_no_update BEFORE UPDATE ON verifier_plan_runs
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan runs'); END;
+CREATE TRIGGER verifier_plan_runs_no_delete BEFORE DELETE ON verifier_plan_runs
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan runs'); END;
+CREATE TRIGGER verifier_plan_run_events_no_update BEFORE UPDATE ON verifier_plan_run_events
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan run events'); END;
+CREATE TRIGGER verifier_plan_run_events_no_delete BEFORE DELETE ON verifier_plan_run_events
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan run events'); END;
+CREATE TRIGGER verifier_plan_run_events_validate_insert
+BEFORE INSERT ON verifier_plan_run_events
+BEGIN
+    SELECT CASE WHEN NEW.event_type = 'started' AND EXISTS (
+        SELECT 1 FROM verifier_plan_run_events WHERE run_id = NEW.run_id
+    ) THEN RAISE(ABORT, 'verifier plan run already started') END;
+    SELECT CASE WHEN NEW.event_type <> 'started' AND NOT EXISTS (
+        SELECT 1 FROM verifier_plan_run_events
+        WHERE run_id = NEW.run_id AND event_type = 'started'
+    ) THEN RAISE(ABORT, 'verifier plan run has not started') END;
+    SELECT CASE WHEN NEW.event_type <> 'started' AND EXISTS (
+        SELECT 1 FROM verifier_plan_run_events
+        WHERE run_id = NEW.run_id AND event_type = 'finalized'
+    ) THEN RAISE(ABORT, 'verifier plan run is already finalized') END;
+END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
