@@ -120,6 +120,13 @@ pub fn execute_verifier_for_revision(
 
     let mut resolved_spec = spec.clone();
     resolved_spec.executable = executable;
+    resolved_spec.limitations.push(
+        "verifier process is not sandboxed and retains host-user filesystem and network permissions"
+            .to_owned(),
+    );
+    resolved_spec
+        .limitations
+        .push("reconstructed source tree is writable during verifier execution".to_owned());
     let execution = execute_verifier(
         artifacts,
         &resolved_spec,
