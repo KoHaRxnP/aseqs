@@ -20,6 +20,7 @@ use crate::{
     },
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
+    source_materialization::{SourceMaterializationManifest, load_verified_materialization},
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -255,6 +256,23 @@ BEGIN SELECT RAISE(ABORT, 'append-only assessment source bindings'); END;
 ALTER TABLE assessments
 ADD COLUMN source_binding_required INTEGER NOT NULL DEFAULT 0
 CHECK(source_binding_required IN (0, 1));
+"#,
+    ),
+    (
+        9,
+        r#"
+CREATE TABLE revision_materializations (
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    manifest_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(project_id, revision_id),
+    FOREIGN KEY(project_id, revision_id) REFERENCES revisions(project_id, id)
+);
+CREATE TRIGGER revision_materializations_no_update BEFORE UPDATE ON revision_materializations
+BEGIN SELECT RAISE(ABORT, 'append-only revision materialization binding'); END;
+CREATE TRIGGER revision_materializations_no_delete BEFORE DELETE ON revision_materializations
+BEGIN SELECT RAISE(ABORT, 'append-only revision materialization binding'); END;
 "#,
     ),
 ];
@@ -697,6 +715,65 @@ impl SqliteStore {
             source: source.clone(),
             payload_digest,
         })
+    }
+
+
+    /// Bind a fully verified CAS materialization to a registered revision.
+    /// A revision may be bound once; repeating the same digest is idempotent.
+    pub fn bind_revision_materialization(
+        &mut self,
+        artifacts: &ArtifactStore,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        manifest_digest: &ContentDigest,
+    ) -> Result<SourceMaterializationManifest, StoreError> {
+        let manifest = load_verified_materialization(artifacts, manifest_digest)
+            .map_err(|error| StoreError::InvalidInputOwned(error.to_string()))?;
+        let source = self.load_revision_source(project_id, revision_id)?
+            .ok_or(StoreError::InvalidInput("materialization requires a captured revision source"))?;
+        if source.source.head_commit != manifest.head_commit
+            || source.source.workspace_digest != manifest.workspace_digest
+        {
+            return Err(StoreError::InvalidInput(
+                "materialization identity does not match the captured revision source",
+            ));
+        }
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<String> = tx.query_row(
+            "SELECT manifest_digest FROM revision_materializations
+             WHERE project_id = ?1 AND revision_id = ?2",
+            params![project_id.as_str(), revision_id.as_str()],
+            |row| row.get(0),
+        ).optional()?;
+        if let Some(existing) = existing {
+            if existing != manifest_digest.as_str() {
+                return Err(StoreError::RevisionMaterializationConflict(revision_id.as_str().to_owned()));
+            }
+        } else {
+            tx.execute(
+                "INSERT INTO revision_materializations(project_id, revision_id, manifest_digest)
+                 VALUES (?1, ?2, ?3)",
+                params![project_id.as_str(), revision_id.as_str(), manifest_digest.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(manifest)
+    }
+
+    /// Retrieve a revision's immutable materialization digest, if present.
+    pub fn load_revision_materialization_digest(
+        &self,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+    ) -> Result<Option<ContentDigest>, StoreError> {
+        let value: Option<String> = self.connection.query_row(
+            "SELECT manifest_digest FROM revision_materializations
+             WHERE project_id = ?1 AND revision_id = ?2",
+            params![project_id.as_str(), revision_id.as_str()],
+            |row| row.get(0),
+        ).optional()?;
+        value.map(ContentDigest::parse).transpose()
+            .map_err(|_| StoreError::InvalidInput("stored materialization digest is invalid"))
     }
 
     /// Load and integrity-check the immutable source identity for a revision.
