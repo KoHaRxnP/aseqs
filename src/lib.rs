@@ -10,12 +10,12 @@ pub mod source;
 pub mod source_materialization;
 pub mod storage;
 pub mod verifier;
-pub use canonical::*;
-pub use domain::*;
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
     ArtifactStoreError, StagingRecoveryDisposition, StagingRecoveryEntry, StagingRecoveryReport,
 };
+pub use canonical::*;
+pub use domain::*;
 pub use evaluator::{
     ASSESSMENT_INPUT_DIGEST_CONTRACT, Assessment, EvaluationError, GateDecision, GateState,
     ObligationResult, ReasonCode, assessment_digest, assessment_input_digest,
@@ -26,7 +26,9 @@ pub use materialization_reader::{
     reconstruct_source_materialization,
 };
 pub use policy::*;
-pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
+pub use source::{
+    SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized,
+};
 pub use source_materialization::{
     MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,
     SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,
