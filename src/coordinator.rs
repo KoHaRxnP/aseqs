@@ -77,7 +77,7 @@ impl VerifierPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum InvocationState {
     Completed { workflow: VerifierWorkflowResult },
@@ -85,13 +85,13 @@ pub enum InvocationState {
     NotRun { reason: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InvocationReport {
     pub invocation_id: String,
     pub state: InvocationState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifierPlanReport {
     pub plan_id: String,
     pub plan_digest: ContentDigest,
