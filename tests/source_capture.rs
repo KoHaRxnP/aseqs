@@ -1,8 +1,9 @@
 use std::{fs, process::Command};
 
 use aseqs::{
-    ArtifactStore, GatePolicy, IndependenceLevel, ObligationPolicy, Policy, ProjectId, RevisionId, SqliteStore,
-    StoreError, assessment_input_digest_with_source, canonical_digest, capture_source, capture_source_materialized, load_verified_materialization,
+    ArtifactStore, GatePolicy, IndependenceLevel, ObligationPolicy, Policy, ProjectId, RevisionId,
+    SqliteStore, StoreError, assessment_input_digest_with_source, canonical_digest, capture_source,
+    capture_source_materialized, load_verified_materialization,
 };
 
 fn git(directory: &std::path::Path, args: &[&str]) {
