@@ -169,7 +169,6 @@ fn assessments_are_bound_to_the_exact_captured_source_digest() {
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
 
-
 fn run_git_allow_file(directory: &std::path::Path, args: &[&str]) {
     let output = Command::new("git")
         .args(["-c", "protocol.file.allow=always"])
@@ -201,15 +200,22 @@ fn initialized_submodule_is_captured_and_nested_changes_are_visible() {
     let clean = capture_source(&parent).expect("initialized clean submodule should be captured");
     assert!(!clean.dirty);
 
-    fs::write(parent.join("modules/child/tracked.txt"), "changed in submodule\n")
-        .expect("submodule tracked file should change");
+    fs::write(
+        parent.join("modules/child/tracked.txt"),
+        "changed in submodule\n",
+    )
+    .expect("submodule tracked file should change");
     let modified = capture_source(&parent).expect("dirty submodule should be captured");
     assert!(modified.dirty);
     assert_ne!(clean.workspace_digest, modified.workspace_digest);
 
-    fs::write(parent.join("modules/child/new.txt"), "untracked nested input\n")
-        .expect("submodule untracked file should be written");
-    let with_untracked = capture_source(&parent).expect("untracked submodule file should be captured");
+    fs::write(
+        parent.join("modules/child/new.txt"),
+        "untracked nested input\n",
+    )
+    .expect("submodule untracked file should be written");
+    let with_untracked =
+        capture_source(&parent).expect("untracked submodule file should be captured");
     assert!(with_untracked.dirty);
     assert_ne!(modified.workspace_digest, with_untracked.workspace_digest);
 
@@ -228,14 +234,23 @@ fn uninitialized_and_mismatched_submodules_fail_closed() {
     let uninitialized = capture_source(&parent);
     assert!(uninitialized.is_err());
 
-    run_git_allow_file(&parent, &["submodule", "update", "--init", "--", "modules/child"]);
+    run_git_allow_file(
+        &parent,
+        &["submodule", "update", "--init", "--", "modules/child"],
+    );
     let child_worktree = parent.join("modules/child");
     git(&child_worktree, &["config", "user.name", "ASEQS Test"]);
-    git(&child_worktree, &["config", "user.email", "aseqs-test@example.invalid"]);
+    git(
+        &child_worktree,
+        &["config", "user.email", "aseqs-test@example.invalid"],
+    );
     fs::write(child_worktree.join("second.txt"), "second commit\\n")
         .expect("second submodule commit should be prepared");
     git(&child_worktree, &["add", "second.txt"]);
-    git(&child_worktree, &["commit", "-qm", "second submodule commit"]);
+    git(
+        &child_worktree,
+        &["commit", "-qm", "second submodule commit"],
+    );
     git(&child_worktree, &["checkout", "--detach", "HEAD^"]);
     let mismatch = capture_source(&parent);
     assert!(mismatch.is_err());
