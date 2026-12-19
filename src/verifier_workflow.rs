@@ -4,7 +4,7 @@
 //! directory and invokes the verifier there. It does not provide OS sandboxing:
 //! verifier processes retain the host user's filesystem and network permissions.
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use serde::Serialize;
 use thiserror::Error;
@@ -12,7 +12,9 @@ use thiserror::Error;
 use crate::{
     artifact_store::ArtifactStore,
     canonical::ContentDigest,
-    domain::{Evidence, EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId},
+    domain::{
+        Evidence, EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId, validate_prefixed_uuid,
+    },
     materialization_reader::{
         MaterializationReconstructionError, reconstruct_source_materialization,
     },
@@ -39,6 +41,8 @@ pub enum VerifierWorkflowError {
     SourceMaterialization(#[from] SourceMaterializationError),
     #[error("verifier executable must be an absolute path to an existing file")]
     InvalidExecutable,
+    #[error("verifier invocation activity, obligation, or supersession scope is invalid")]
+    InvalidInvocationScope,
     #[error("temporary verifier workspace could not be created: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -102,6 +106,26 @@ pub fn execute_verifier_for_revision(
     supersession_reason: Option<String>,
 ) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
     spec.validate()?;
+    let activity_id = activity_id.into();
+    if validate_prefixed_uuid(&activity_id, "act").is_err() {
+        return Err(VerifierWorkflowError::InvalidInvocationScope);
+    }
+    let mut unique_obligations = BTreeSet::new();
+    for obligation_id in &obligation_ids {
+        if !["req", "cst", "asm"]
+            .iter()
+            .any(|prefix| validate_prefixed_uuid(obligation_id, prefix).is_ok())
+            || !unique_obligations.insert(obligation_id)
+        {
+            return Err(VerifierWorkflowError::InvalidInvocationScope);
+        }
+    }
+    match (&supersedes, &supersession_reason) {
+        (None, None) => {}
+        (Some(previous), Some(reason))
+            if validate_prefixed_uuid(previous, "evd").is_ok() && !reason.trim().is_empty() => {}
+        _ => return Err(VerifierWorkflowError::InvalidInvocationScope),
+    }
     if !spec.executable.is_absolute() {
         return Err(VerifierWorkflowError::InvalidExecutable);
     }
@@ -150,8 +174,7 @@ pub fn execute_verifier_for_revision(
     // Bind the exact activity and obligation scope into the canonical execution
     // payload before it is persisted and hashed. Evidence is derived from these
     // fields below, so the normal workflow cannot silently relabel an execution.
-    let activity_id = activity_id.into();
-    execution.activity_id = activity_id.clone();
+    execution.activity_id = activity_id;
     execution.obligation_ids = obligation_ids.clone();
 
     // The source tree is no longer needed after the child exits.
