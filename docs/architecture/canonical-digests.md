@@ -32,6 +32,7 @@ The normalized input digest uses explicit contract identifiers:
 
 - `aseqs-assessment-input/v1` commits to project ID, revision ID, the full normalized policy, and evidence records sorted by evidence ID. It is retained for legacy library-level assessments that predate source binding.
 - `aseqs-assessment-input/v2` commits to the same fields plus the captured revision source payload digest. The CLI uses v2 exclusively and refuses to assess a revision without a verified source identity.
+- `aseqs-assessment-input/v3` commits to the same fields plus both the captured revision source payload digest and the immutable source materialization manifest digest. The CLI uses v3 exclusively and refuses to assess a revision without a verified source identity and verified materialization.
 
 The source payload digest is computed over the canonical serialized SourceSnapshot, including its Git root locator, HEAD commit, dirty flag, entry count, and workspace digest. The workspace digest itself excludes the absolute root path, but the full source payload digest deliberately identifies the exact capture record used by the assessment. The source digest is also recorded in an append-only assessment-to-source relation and revalidated when loading a report.
 
@@ -45,3 +46,6 @@ Both output and input digests are computed externally and are not embedded into 
 4. A change to digest scope requires a versioned contract and new test vectors.
 5. Known-answer tests must verify canonical bytes and SHA-256 output independently.
 6. Evidence records are sorted by canonical evidence ID before input hashing and before evaluation, so evidence arrival order cannot change the assessment.
+
+
+For v3, the materialization digest identifies the canonical source manifest whose referenced content-addressed objects are verified before assessment. The assessment stores an append-only relation to that exact digest; report loading verifies the relation against the revision's immutable materialization binding and recomputes v3. A v3 digest therefore cannot be substituted with a different manifest while retaining the same assessment input digest.
