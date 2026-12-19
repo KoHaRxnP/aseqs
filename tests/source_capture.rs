@@ -353,4 +353,3 @@ fn malformed_lfs_pointer_like_file_remains_an_ordinary_file() {
 
     fs::remove_dir_all(directory).expect("temporary repository should be removed");
 }
-
