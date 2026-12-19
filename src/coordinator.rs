@@ -17,7 +17,7 @@ pub const MAX_PLAN_RETAINED_OUTPUT_BYTES: u128 = 64 * 1024 * 1024;
 
 use crate::{
     artifact_store::ArtifactStore,
-    canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
+    canonical::{CanonicalizationError, ContentDigest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
     storage::{SqliteStore, StoreError, VerifierPlanRunEventType},
     verifier::{VerifierOutcome, VerifierSpec},
