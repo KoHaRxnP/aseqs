@@ -17,9 +17,9 @@ pub const MAX_PLAN_RETAINED_OUTPUT_BYTES: u128 = 64 * 1024 * 1024;
 
 use crate::{
     artifact_store::ArtifactStore,
-    canonical::{CanonicalizationError, ContentDigest, canonical_digest},
+    canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
-    storage::SqliteStore,
+    storage::{SqliteStore, StoreError, VerifierPlanRunEventType},
     verifier::{VerifierOutcome, VerifierSpec},
     verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_revision},
 };
@@ -116,6 +116,7 @@ pub struct InvocationReport {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifierPlanReport {
+    pub run_id: String,
     pub plan_id: String,
     pub plan_digest: ContentDigest,
     pub project_id: ProjectId,
@@ -134,6 +135,10 @@ pub enum CoordinatorError {
     Verifier(#[from] crate::verifier::VerifierError),
     #[error(transparent)]
     Digest(#[from] CanonicalizationError),
+    #[error(transparent)]
+    Storage(#[from] StoreError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
 }
 
 /// Execute a validated plan in declared order and persist each result as it
@@ -148,7 +153,20 @@ pub fn execute_verifier_plan(
     revision_id: &RevisionId,
 ) -> Result<VerifierPlanReport, CoordinatorError> {
     plan.validate()?;
-    let plan_digest = canonical_digest(plan)?;
+    let plan_bytes = canonical_json(plan)?;
+    let plan_json = String::from_utf8(plan_bytes)
+        .map_err(|_| CoordinatorError::InvalidPlan)?;
+    let run_id = format!("vpr_{}", uuid::Uuid::now_v7());
+    let materialization_digest = store
+        .load_revision_materialization_digest(project_id, revision_id)?
+        .ok_or(CoordinatorError::InvalidPlan)?;
+    let plan_digest = store.start_verifier_plan_run(
+        &run_id,
+        &plan_json,
+        project_id,
+        revision_id,
+        &materialization_digest,
+    )?;
     let mut reports = Vec::with_capacity(plan.invocations.len());
     let mut stopped_reason: Option<String> = None;
     let mut all_passed = true;
@@ -207,14 +225,46 @@ pub fn execute_verifier_plan(
         }
     }
 
-    Ok(VerifierPlanReport {
+    let report = VerifierPlanReport {
+        run_id: run_id.clone(),
         plan_id: plan.id.clone(),
         plan_digest,
         project_id: project_id.clone(),
         revision_id: revision_id.clone(),
         reports,
         all_passed,
-    })
+    };
+    for (ordinal, invocation_report) in report.reports.iter().enumerate() {
+        let payload = serde_json::to_value(&invocation_report.state)?;
+        let (event_type, execution_id, evidence_id) = match &invocation_report.state {
+            InvocationState::Completed { workflow } => (
+                VerifierPlanRunEventType::Completed,
+                Some(workflow.execution.execution_id.as_str()),
+                Some(workflow.evidence_id.as_str()),
+            ),
+            InvocationState::WorkflowError { .. } => (
+                VerifierPlanRunEventType::WorkflowError,
+                None,
+                None,
+            ),
+            InvocationState::NotRun { .. } => (
+                VerifierPlanRunEventType::NotRun,
+                None,
+                None,
+            ),
+        };
+        store.append_verifier_plan_run_invocation(
+            &run_id,
+            ordinal as u64,
+            &invocation_report.invocation_id,
+            event_type,
+            &payload,
+            execution_id,
+            evidence_id,
+        )?;
+    }
+    store.finalize_verifier_plan_run(&run_id, &serde_json::to_value(&report)?)?;
+    Ok(report)
 }
 
 #[cfg(test)]
