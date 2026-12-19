@@ -160,7 +160,9 @@ mod tests {
     use crate::{
         canonical::canonical_digest,
         source::SourceSnapshot,
-        source_materialization::{SOURCE_MATERIALIZATION_SCHEMA_VERSION, SourceMaterializationManifest},
+        source_materialization::{
+            SOURCE_MATERIALIZATION_SCHEMA_VERSION, SourceMaterializationManifest,
+        },
         storage::SqliteStore,
     };
 
@@ -190,7 +192,9 @@ mod tests {
             workspace_digest: source.workspace_digest.clone(),
             entries: Vec::new(),
         };
-        let manifest_digest = artifacts.put(&manifest.canonical_bytes().unwrap()).unwrap();
+        let manifest_digest = artifacts
+            .put(&manifest.canonical_bytes().unwrap())
+            .unwrap();
         store
             .register_captured_revision_materialized(
                 &artifacts,
