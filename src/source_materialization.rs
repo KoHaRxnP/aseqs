@@ -293,8 +293,7 @@ mod tests {
                 child_manifest_digest: None,
             }],
         };
-        let bytes = manifest.canonical_bytes().unwrap();
-        let digest = artifacts.put(&bytes).unwrap();
+        let digest = persist_source_materialization(&artifacts, &manifest).unwrap();
         assert_eq!(
             load_verified_materialization(&artifacts, &digest).unwrap(),
             manifest
