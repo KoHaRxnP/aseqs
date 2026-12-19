@@ -3630,8 +3630,7 @@ fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), Stor
             || !obligation_ids.insert(obligation_id)
         {
             return Err(StoreError::VerifierEvidenceMismatch(
-                "verifier execution has an invalid or duplicate obligation identifier"
-                    .to_owned(),
+                "verifier execution has an invalid or duplicate obligation identifier".to_owned(),
             ));
         }
     }
