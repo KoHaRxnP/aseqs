@@ -312,7 +312,7 @@ mod tests {
                 kind: MaterializedEntryKind::File,
                 content_digest: Some(artifacts.put(file_bytes).unwrap()),
                 byte_length: file_bytes.len() as u64,
-                executable: false,
+                executable: true,
                 gitlink_commit: None,
                 child_workspace_digest: None,
                 child_manifest_digest: None,
