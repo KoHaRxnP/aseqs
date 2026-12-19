@@ -22,7 +22,9 @@ use crate::{
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
     source_materialization::{SourceMaterializationManifest, load_verified_materialization},
-    verifier::{VerifierExecution, VerifierOutcome},
+    verifier::{
+        DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierExecution, VerifierOutcome,
+    },
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -2507,7 +2509,7 @@ impl SqliteStore {
         execution: &VerifierExecution,
         evidence: &Evidence,
     ) -> Result<ContentDigest, StoreError> {
-        validate_prefixed_uuid(&execution.execution_id, "vex")?;
+        validate_verifier_execution(execution)?;
         validate_prefixed_uuid(&evidence.id, "evd")?;
         if evidence.project_id != execution.project_id
             || evidence.revision_id.as_ref() != Some(&execution.revision_id)
@@ -2528,11 +2530,6 @@ impl SqliteStore {
         if evidence.outcome != expected_outcome {
             return Err(StoreError::VerifierEvidenceMismatch(
                 "evidence outcome is inconsistent with verifier outcome".to_owned(),
-            ));
-        }
-        if execution.timed_out != matches!(execution.outcome, VerifierOutcome::TimedOut) {
-            return Err(StoreError::VerifierEvidenceMismatch(
-                "timeout flag is inconsistent with verifier outcome".to_owned(),
             ));
         }
         let lifecycle = artifacts.lock_shared()?;
@@ -2689,6 +2686,7 @@ impl SqliteStore {
             return Ok(None);
         };
         let execution: VerifierExecution = serde_json::from_str(&payload)?;
+        validate_verifier_execution(&execution)?;
         let canonical = String::from_utf8(canonical_json(&execution)?)
             .map_err(|_| StoreError::InvalidInput("canonical JSON must be UTF-8"))?;
         let digest = canonical_digest(&execution)?;
@@ -3601,6 +3599,62 @@ fn load_gc_approval_events(
 fn migration_checksum(sql: &str) -> String {
     let digest = Sha256::digest(sql.as_bytes());
     format!("sha256:{digest:x}")
+}
+
+fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), StoreError> {
+    validate_prefixed_uuid(&execution.execution_id, "vex")?;
+    if execution.contract_version != DETERMINISTIC_VERIFIER_CONTRACT_VERSION
+        || execution.verifier_id.trim().is_empty()
+        || execution.verifier_version.trim().is_empty()
+        || execution.scope.trim().is_empty()
+    {
+        return Err(StoreError::VerifierEvidenceMismatch(
+            "verifier execution has invalid contract or identity metadata".to_owned(),
+        ));
+    }
+    match execution.outcome {
+        VerifierOutcome::Passed
+            if execution.exit_code == Some(0)
+                && !execution.timed_out
+                && execution.error.is_none() => {}
+        VerifierOutcome::Failed
+            if execution.exit_code.is_some_and(|code| code != 0)
+                && !execution.timed_out
+                && execution.error.is_none() => {}
+        VerifierOutcome::TimedOut if execution.timed_out && execution.error.is_none() => {}
+        VerifierOutcome::SpawnError
+            if !execution.timed_out
+                && execution.exit_code.is_none()
+                && execution.error.as_ref().is_some_and(|error| !error.trim().is_empty())
+                && execution.stdout.is_none()
+                && execution.stderr.is_none()
+                && execution.stdout_artifact.is_none()
+                && execution.stderr_artifact.is_none() => {}
+        _ => {
+            return Err(StoreError::VerifierEvidenceMismatch(
+                "verifier outcome conflicts with process status metadata".to_owned(),
+            ));
+        }
+    }
+    for (output, artifact) in [
+        (&execution.stdout, &execution.stdout_artifact),
+        (&execution.stderr, &execution.stderr_artifact),
+    ] {
+        match (output, artifact) {
+            (Some(output), Some(digest))
+                if output.digest == *digest
+                    && output.size_bytes >= output.retained_bytes as u64
+                    && output.truncated
+                        == (output.size_bytes > output.retained_bytes as u64) => {}
+            (None, None) => {}
+            _ => {
+                return Err(StoreError::VerifierEvidenceMismatch(
+                    "verifier output metadata and artifact identity are inconsistent".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn decode_verified_evidence(payload: &str, expected_digest: &str) -> Result<Evidence, StoreError> {
