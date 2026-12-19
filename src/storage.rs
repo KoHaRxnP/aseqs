@@ -3110,7 +3110,9 @@ mod tests {
             unresolved_lfs_pointer_count: 0,
             workspace_digest: canonical_digest(&serde_json::json!({"workspace": 1})).unwrap(),
         };
-        store.register_captured_revision(&project, &revision, &source).unwrap();
+        store
+            .register_captured_revision(&project, &revision, &source)
+            .unwrap();
 
         let manifest = SourceMaterializationManifest {
             schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
@@ -3121,15 +3123,25 @@ mod tests {
         let manifest_bytes = manifest.canonical_bytes().unwrap();
         let manifest_digest = artifacts.put(&manifest_bytes).unwrap();
 
-        store.bind_revision_materialization(&artifacts, &project, &revision, &manifest_digest).unwrap();
-        store.bind_revision_materialization(&artifacts, &project, &revision, &manifest_digest).unwrap();
+        store
+            .bind_revision_materialization(&artifacts, &project, &revision, &manifest_digest)
+            .unwrap();
+        store
+            .bind_revision_materialization(&artifacts, &project, &revision, &manifest_digest)
+            .unwrap();
         assert_eq!(
-            store.load_revision_materialization_digest(&project, &revision).unwrap(),
+            store
+                .load_revision_materialization_digest(&project, &revision)
+                .unwrap(),
             Some(manifest_digest)
         );
 
         let different = artifacts.put(b"not a canonical manifest").unwrap();
-        assert!(store.bind_revision_materialization(&artifacts, &project, &revision, &different).is_err());
+        assert!(
+            store
+                .bind_revision_materialization(&artifacts, &project, &revision, &different)
+                .is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
