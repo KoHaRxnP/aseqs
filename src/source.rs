@@ -424,16 +424,12 @@ fn capture_source_once_at_depth_with_artifacts(
                     reason: "submodule resolves outside its expected worktree path".to_owned(),
                 });
             }
-            let (child, child_materialization) = capture_source_once_at_depth_with_artifacts(
-                &actual_path,
-                depth + 1,
-                artifacts,
-            ).map_err(|error| {
-                SourceCaptureError::Submodule {
-                    path: normalized.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
+            let (child, child_materialization) =
+                capture_source_once_at_depth_with_artifacts(&actual_path, depth + 1, artifacts)
+                    .map_err(|error| SourceCaptureError::Submodule {
+                        path: normalized.clone(),
+                        reason: error.to_string(),
+                    })?;
             if child.head_commit != *expected_commit {
                 return Err(SourceCaptureError::Submodule {
                     path: normalized.clone(),
@@ -497,7 +493,8 @@ fn capture_source_once_at_depth_with_artifacts(
             append_field(&mut hash, 3, b"symlink");
             append_field(&mut hash, 4, target_text.as_bytes());
             if let Some(artifacts) = artifacts {
-                let digest = artifacts.put(target_text.as_bytes())
+                let digest = artifacts
+                    .put(target_text.as_bytes())
                     .map_err(|error| SourceCaptureError::Materialization(error.to_string()))?;
                 materialized_entries.push(MaterializedSourceEntry {
                     path: normalized.clone(),
@@ -546,7 +543,8 @@ fn capture_source_once_at_depth_with_artifacts(
             append_field(&mut hash, 5, b"regular");
             append_field(&mut hash, 6, &bytes);
             if let Some(artifacts) = artifacts {
-                let digest = artifacts.put(&bytes)
+                let digest = artifacts
+                    .put(&bytes)
                     .map_err(|error| SourceCaptureError::Materialization(error.to_string()))?;
                 materialized_entries.push(MaterializedSourceEntry {
                     path: normalized.clone(),
@@ -596,8 +594,11 @@ fn capture_source_once_at_depth_with_artifacts(
             workspace_digest,
             entries: materialized_entries,
         };
-        let digest = persist_source_materialization(artifacts, &manifest)
-            .map_err(|error: SourceMaterializationError| SourceCaptureError::Materialization(error.to_string()))?;
+        let digest = persist_source_materialization(artifacts, &manifest).map_err(
+            |error: SourceMaterializationError| {
+                SourceCaptureError::Materialization(error.to_string())
+            },
+        )?;
         Some((manifest, digest))
     } else {
         None
