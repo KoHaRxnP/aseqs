@@ -3338,12 +3338,40 @@ mod tests {
             Some(manifest_digest)
         );
 
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+        let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
+        let saved = store
+            .assess_and_store_materialized(
+                &assessment_id,
+                &policy,
+                &project,
+                &revision,
+                &manifest_digest,
+                &[item],
+            )
+            .unwrap();
+        assert_eq!(saved.materialization_digest, Some(manifest_digest.clone()));
+        assert_eq!(store.load_assessment(&assessment_id).unwrap(), saved);
+
         let different = artifacts.put(b"not a canonical manifest").unwrap();
         assert!(
             store
                 .bind_revision_materialization(&artifacts, &project, &revision, &different)
                 .is_err()
         );
+        let mismatched_assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
+        assert!(store
+            .assess_and_store_materialized(
+                &mismatched_assessment_id,
+                &policy,
+                &project,
+                &revision,
+                &different,
+                &[],
+            )
+            .is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
