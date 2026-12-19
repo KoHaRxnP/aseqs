@@ -13,6 +13,7 @@ pub mod verifier;
 pub use canonical::*;
 pub use domain::*;
 pub use policy::*;
+pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
     ArtifactStoreError, StagingRecoveryDisposition, StagingRecoveryEntry, StagingRecoveryReport,

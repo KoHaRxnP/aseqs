@@ -1,6 +1,7 @@
 //! Bounded execution of explicitly declared verification commands.
 //! This is not a sandbox: OS-level filesystem, network, credential, and
-//! process-tree isolation must be provided separately.
+//! process-tree isolation must be provided separately. Unix timeout handling uses a
+//! dedicated process group; Windows currently terminates only the direct child.
 use crate::{
     artifact_store::{ArtifactStore, ArtifactStoreError},
     canonical::{ContentDigest, canonical_digest},
@@ -16,9 +17,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use thiserror::Error;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+use thiserror::Error;
 
 pub const DETERMINISTIC_VERIFIER_CONTRACT_VERSION: u32 = 1;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -424,8 +425,6 @@ mod tests {
     #[test]
     fn rejects_missing_working_directory() {
         let (dir, cas, project, revision, digest) = setup();
-    }
-}
         let verifier = VerifierSpec {
             id: "test".into(),
             version: "1".into(),
@@ -449,3 +448,5 @@ mod tests {
             ),
             Err(VerifierError::InvalidWorkingDirectory)
         ));
+    }
+}
