@@ -6,6 +6,7 @@
 //! by a verifier without reopening the original repository.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
 
@@ -14,7 +15,7 @@ use crate::{
     canonical::{canonical_json, ContentDigest, CanonicalizationError},
 };
 
-pub const SOURCE_MATERIALIZATION_SCHEMA_VERSION: u32 = 1;
+pub const SOURCE_MATERIALIZATION_SCHEMA_VERSION: u32 = 1;\n\nfn sha256_digest(bytes: &[u8]) -> ContentDigest {\n    let digest = Sha256::digest(bytes);\n    ContentDigest::parse(format!("sha256:{digest:x}")).expect("SHA-256 is canonical")\n}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -182,7 +183,7 @@ pub fn load_verified_materialization(
     if manifest.canonical_bytes()? != bytes {
         return Err(SourceMaterializationError::NonCanonicalManifest);
     }
-    if crate::canonical::digest_bytes(&bytes) != *manifest_digest {
+    if sha256_digest(&bytes) != *manifest_digest {
         return Err(SourceMaterializationError::ManifestDigestMismatch);
     }
 
@@ -207,7 +208,7 @@ pub fn load_verified_materialization(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canonical::digest_bytes;
+    fn digest_bytes(bytes: &[u8]) -> ContentDigest {\n        sha256_digest(bytes)\n    }
 
     #[test]
     fn manifest_round_trips_from_cas_and_verifies_referenced_content() {
