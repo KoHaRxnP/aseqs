@@ -650,7 +650,6 @@ pub struct StoredAssessment {
     pub assessment: Assessment,
 }
 
-
 /// Immutable verifier execution record loaded from SQLite after digest verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredVerifierExecution {
