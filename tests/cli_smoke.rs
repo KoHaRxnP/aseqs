@@ -226,5 +226,36 @@ fn cli_captures_and_persists_git_worktree_revision() {
             .starts_with("sha256:")
     );
 
+    // The reader must reconstruct from CAS, not from the current worktree.
+    fs::remove_file(directory.join("tracked.txt"))
+        .expect("original source file should be removed before reconstruction");
+    let destination = directory.join("reconstructed-source");
+    let materialized = run_cli(
+        &directory,
+        &[
+            "revision",
+            "materialize",
+            "--revision",
+            record["revision_id"].as_str().unwrap(),
+            "--destination",
+            destination.to_str().expect("destination should be UTF-8"),
+        ],
+    );
+    assert!(
+        materialized.status.success(),
+        "revision materialize failed: {}",
+        String::from_utf8_lossy(&materialized.stderr)
+    );
+    let materialized_json: Value =
+        serde_json::from_slice(&materialized.stdout).expect("materialize should emit JSON");
+    assert_eq!(
+        materialized_json["materialization_digest"],
+        record["materialization_digest"]
+    );
+    assert_eq!(
+        fs::read(destination.join("tracked.txt")).unwrap(),
+        b"initial\n"
+    );
+
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
