@@ -18,7 +18,7 @@ The captured record contains:
 
 - `git_root`: canonical absolute worktree root, retained as a locator only;
 - `head_commit`: full Git object ID resolved from `HEAD`;
-- `dirty`: whether Git reports staged, unstaged, or non-ignored untracked changes outside `.aseqs`;
+- `dirty`: whether Git reports staged, unstaged, or non-ignored untracked changes outside the top-level `.aseqs` state directory;
 - `entry_count`: number of included regular files, symlinks, and recursive submodule records/entries;
 - `workspace_digest`: SHA-256 over the versioned deterministic workspace manifest.
 
@@ -32,7 +32,9 @@ The workspace digest uses a domain separator (`ASEQS-WORKSPACE-SNAPSHOT-v2`), th
 - `.git` metadata and the top-level `.aseqs` state directory are excluded.
 - Symlinks are represented by their link target text; their targets are not followed.
 - File paths and symlink targets must be UTF-8.
-- Initialized Git submodules are discovered from index gitlinks (mode `160000`), must have a worktree at the expected path, and must have `HEAD` equal to the pinned gitlink object ID. Their recursive workspace digests are included as distinct manifest records.\n- Nested submodules are captured recursively, with a maximum nesting depth of 16. Uninitialized, mismatched, inaccessible, or escaping submodules fail closed.\n- Directories encountered as ordinary tracked entries, special files, and non-UTF-8 paths are rejected.
+- Initialized Git submodules are discovered from index gitlinks (mode `160000`), must have a worktree at the expected path, and must have `HEAD` equal to the pinned gitlink object ID. Their recursive workspace digests are included as distinct manifest records.
+- Nested submodules are captured recursively, with a maximum nesting depth of 16. Uninitialized, mismatched, inaccessible, or escaping submodules fail closed.
+- Directories encountered as ordinary tracked entries, special files, and non-UTF-8 paths are rejected.
 
 ## Persistence and immutability
 
