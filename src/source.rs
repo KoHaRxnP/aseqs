@@ -129,8 +129,8 @@ fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCa
             })?;
         let (metadata, raw_path_with_tab) = record.split_at(separator);
         let raw_path = &raw_path_with_tab[1..];
-        let metadata =
-            std::str::from_utf8(metadata).map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
+        let metadata = std::str::from_utf8(metadata)
+            .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
         let mut fields = metadata.split_ascii_whitespace();
         let mode = fields.next().unwrap_or_default();
         let object_id = fields.next().unwrap_or_default();
