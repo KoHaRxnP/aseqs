@@ -112,9 +112,7 @@ pub fn reconstruct_source_materialization(
         match entry.kind {
             MaterializedEntryKind::File => report.regular_file_count += 1,
             MaterializedEntryKind::Symlink => report.symlink_count += 1,
-            MaterializedEntryKind::UnresolvedLfsPointer => {
-                report.unresolved_lfs_pointer_count += 1
-            }
+            MaterializedEntryKind::UnresolvedLfsPointer => report.unresolved_lfs_pointer_count += 1,
             MaterializedEntryKind::Gitlink => report.gitlink_count += 1,
         }
     }
@@ -324,17 +322,19 @@ mod tests {
         let manifest_digest = persist_source_materialization(&artifacts, &manifest).unwrap();
 
         let destination = root.join("reconstructed");
-        let report = reconstruct_source_materialization(
-            &artifacts,
-            &manifest_digest,
-            &destination,
-        )
-        .unwrap();
+        let report =
+            reconstruct_source_materialization(&artifacts, &manifest_digest, &destination).unwrap();
         assert_eq!(report.regular_file_count, 1);
         assert_eq!(report.unresolved_lfs_pointer_count, 1);
         assert_eq!(report.gitlink_count, 1);
-        assert_eq!(fs::read(destination.join("module/src/lib.rs")).unwrap(), file_bytes);
-        assert_eq!(fs::read(destination.join("vendor/large.bin")).unwrap(), lfs_bytes);
+        assert_eq!(
+            fs::read(destination.join("module/src/lib.rs")).unwrap(),
+            file_bytes
+        );
+        assert_eq!(
+            fs::read(destination.join("vendor/large.bin")).unwrap(),
+            lfs_bytes
+        );
         assert!(destination.join("module").is_dir());
         #[cfg(unix)]
         {
