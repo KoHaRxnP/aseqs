@@ -16,7 +16,7 @@ use crate::{
     },
     evaluator::{
         Assessment, EvaluationError, assessment_digest, assessment_input_digest,
-        assessment_input_digest_with_source, evaluate,
+        assessment_input_digest_with_materialization, assessment_input_digest_with_source, evaluate,
     },
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
@@ -273,6 +273,46 @@ CREATE TRIGGER revision_materializations_no_update BEFORE UPDATE ON revision_mat
 BEGIN SELECT RAISE(ABORT, 'append-only revision materialization binding'); END;
 CREATE TRIGGER revision_materializations_no_delete BEFORE DELETE ON revision_materializations
 BEGIN SELECT RAISE(ABORT, 'append-only revision materialization binding'); END;
+"#,
+    ),
+    (
+        10,
+        r#"
+ALTER TABLE assessments
+ADD COLUMN materialization_binding_required INTEGER NOT NULL DEFAULT 0
+CHECK(materialization_binding_required IN (0, 1));
+CREATE TABLE assessment_revision_materializations (
+    assessment_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    manifest_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(assessment_id) REFERENCES assessments(id),
+    FOREIGN KEY(project_id, revision_id)
+        REFERENCES revision_materializations(project_id, revision_id)
+);
+CREATE TRIGGER assessment_revision_materializations_validate_insert
+BEFORE INSERT ON assessment_revision_materializations
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1
+        FROM assessments a
+        JOIN revision_materializations rm
+          ON rm.project_id = NEW.project_id
+         AND rm.revision_id = NEW.revision_id
+        WHERE a.id = NEW.assessment_id
+          AND a.project_id = NEW.project_id
+          AND a.revision_id = NEW.revision_id
+          AND rm.manifest_digest = NEW.manifest_digest
+          AND a.materialization_binding_required = 1
+    ) THEN RAISE(ABORT, 'assessment materialization binding mismatch') END;
+END;
+CREATE TRIGGER assessment_revision_materializations_no_update
+BEFORE UPDATE ON assessment_revision_materializations
+BEGIN SELECT RAISE(ABORT, 'append-only assessment materialization bindings'); END;
+CREATE TRIGGER assessment_revision_materializations_no_delete
+BEFORE DELETE ON assessment_revision_materializations
+BEGIN SELECT RAISE(ABORT, 'append-only assessment materialization bindings'); END;
 "#,
     ),
 ];
@@ -557,6 +597,8 @@ pub struct StoredRevisionSource {
 pub struct StoredAssessment {
     pub id: String,
     pub source_digest: Option<ContentDigest>,
+    #[serde(default)]
+    pub materialization_digest: Option<ContentDigest>,
     pub policy_digest: ContentDigest,
     pub input_digest: ContentDigest,
     pub output_digest: ContentDigest,
@@ -2421,6 +2463,7 @@ impl SqliteStore {
             revision_id,
             evidence,
             None,
+            None,
         )
     }
 
@@ -2445,6 +2488,44 @@ impl SqliteStore {
             revision_id,
             evidence,
             Some(source.payload_digest),
+            None,
+        )
+    }
+
+    /// Persist an assessment bound to the revision's immutable source materialization.
+    /// The supplied digest must match the append-only revision binding in SQLite.
+    pub fn assess_and_store_materialized(
+        &mut self,
+        assessment_id: &str,
+        policy: &Policy,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        materialization_digest: &ContentDigest,
+        evidence: &[Evidence],
+    ) -> Result<StoredAssessment, StoreError> {
+        let source = self
+            .load_revision_source(project_id, revision_id)?
+            .ok_or(StoreError::InvalidInput(
+                "assessment revision has no captured source identity",
+            ))?;
+        let stored_materialization = self
+            .load_revision_materialization_digest(project_id, revision_id)?
+            .ok_or(StoreError::InvalidInput(
+                "assessment revision has no immutable source materialization",
+            ))?;
+        if &stored_materialization != materialization_digest {
+            return Err(StoreError::InvalidInput(
+                "assessment materialization digest does not match the revision binding",
+            ));
+        }
+        self.assess_and_store_inner(
+            assessment_id,
+            policy,
+            project_id,
+            revision_id,
+            evidence,
+            Some(source.payload_digest),
+            Some(stored_materialization),
         )
     }
 
@@ -2456,20 +2537,27 @@ impl SqliteStore {
         revision_id: &RevisionId,
         evidence: &[Evidence],
         source_digest: Option<ContentDigest>,
+        materialization_digest: Option<ContentDigest>,
     ) -> Result<StoredAssessment, StoreError> {
         validate_prefixed_uuid(assessment_id, "ast")?;
         policy.validate()?;
         let assessment = evaluate(policy, project_id, revision_id, evidence)?;
         let policy_digest = canonical_digest(policy)?;
-        let input_digest = match &source_digest {
-            Some(digest) => assessment_input_digest_with_source(
-                policy,
-                project_id,
-                revision_id,
-                digest,
-                evidence,
+        if materialization_digest.is_some() && source_digest.is_none() {
+            return Err(StoreError::InvalidInput(
+                "materialization-bound assessment requires a source identity",
+            ));
+        }
+        let input_digest = match (&source_digest, &materialization_digest) {
+            (Some(source), Some(materialization)) =>
+                assessment_input_digest_with_materialization(
+                    policy, project_id, revision_id, source, materialization, evidence,
+                )?,
+            (Some(source), None) => assessment_input_digest_with_source(
+                policy, project_id, revision_id, source, evidence,
             )?,
-            None => assessment_input_digest(policy, project_id, revision_id, evidence)?,
+            (None, None) => assessment_input_digest(policy, project_id, revision_id, evidence)?,
+            (None, Some(_)) => unreachable!("validated above"),
         };
         let output_digest = assessment_digest(&assessment)?;
         let policy_json = String::from_utf8(canonical_json(policy)?)
@@ -2515,12 +2603,13 @@ impl SqliteStore {
         }
         tx.execute(
             "INSERT INTO assessments
-             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, source_binding_required)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, source_binding_required, materialization_binding_required)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 assessment_id, project_id.as_str(), revision_id.as_str(), policy.id,
                 policy_digest.as_str(), input_digest.as_str(), output_digest.as_str(), assessment_json,
                 if source_digest.is_some() { 1_i64 } else { 0_i64 },
+                if materialization_digest.is_some() { 1_i64 } else { 0_i64 },
             ],
         )?;
         for item in evidence {
@@ -2553,11 +2642,36 @@ impl SqliteStore {
                 ],
             )?;
         }
+        if let Some(materialization_digest) = &materialization_digest {
+            let persisted_manifest_digest: String = tx.query_row(
+                "SELECT manifest_digest FROM revision_materializations
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| row.get(0),
+            )?;
+            if persisted_manifest_digest != materialization_digest.as_str() {
+                return Err(StoreError::InvalidInput(
+                    "revision materialization changed during assessment",
+                ));
+            }
+            tx.execute(
+                "INSERT INTO assessment_revision_materializations
+                 (assessment_id, project_id, revision_id, manifest_digest)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    assessment_id,
+                    project_id.as_str(),
+                    revision_id.as_str(),
+                    materialization_digest.as_str()
+                ],
+            )?;
+        }
         tx.commit()?;
 
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
             source_digest,
+            materialization_digest,
             policy_digest,
             input_digest,
             output_digest,
@@ -2571,10 +2685,12 @@ impl SqliteStore {
             .query_row(
                 "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
                     a.payload_json, p.payload_json, a.project_id, a.revision_id,
-                    ars.source_digest, a.source_binding_required
+                    ars.source_digest, a.source_binding_required,
+                    arm.manifest_digest, a.materialization_binding_required
              FROM assessments a
              JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
              LEFT JOIN assessment_revision_sources ars ON ars.assessment_id = a.id
+             LEFT JOIN assessment_revision_materializations arm ON arm.assessment_id = a.id
              WHERE a.id = ?1",
                 params![assessment_id],
                 |row| {
@@ -2589,6 +2705,8 @@ impl SqliteStore {
                         row.get::<_, String>(7)?,
                         row.get::<_, Option<String>>(8)?,
                         row.get::<_, bool>(9)?,
+                        row.get::<_, Option<String>>(10)?,
+                        row.get::<_, bool>(11)?,
                     ))
                 },
             )
@@ -2609,6 +2727,28 @@ impl SqliteStore {
             return Err(StoreError::InvalidInput(
                 "assessment source-binding requirement and binding record disagree",
             ));
+        }
+        if row.11 != row.10.is_some() {
+            return Err(StoreError::InvalidInput(
+                "assessment materialization-binding requirement and binding record disagree",
+            ));
+        }
+        if row.11 && row.8.is_none() {
+            return Err(StoreError::InvalidInput(
+                "materialization-bound assessment is missing its source binding",
+            ));
+        }
+        if let Some(materialization_digest) = &row.10 {
+            let stored_materialization = self
+                .load_revision_materialization_digest(&assessment.project_id, &assessment.revision_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "assessment materialization binding references a missing revision materialization",
+                ))?;
+            if stored_materialization.as_str() != materialization_digest {
+                return Err(StoreError::InvalidInput(
+                    "assessment materialization binding digest mismatch",
+                ));
+            }
         }
         if let Some(source_digest) = &row.8 {
             let stored_source = self
@@ -2643,25 +2783,31 @@ impl SqliteStore {
             evidence.push(decode_verified_evidence(&payload, &digest)?);
         }
         validate_evidence_set(&evidence)?;
-        let actual_input_digest = match &row.8 {
-            Some(source_digest) => {
-                let source_digest = ContentDigest::parse(source_digest.clone()).map_err(|_| {
-                    StoreError::InvalidInput("stored assessment source digest is invalid")
-                })?;
-                assessment_input_digest_with_source(
-                    &policy,
-                    &assessment.project_id,
-                    &assessment.revision_id,
-                    &source_digest,
-                    &evidence,
-                )?
-            }
-            None => assessment_input_digest(
-                &policy,
-                &assessment.project_id,
-                &assessment.revision_id,
-                &evidence,
+        let parsed_source_digest = row.8.as_ref().map(|value| {
+            ContentDigest::parse(value.clone()).map_err(|_| {
+                StoreError::InvalidInput("stored assessment source digest is invalid")
+            })
+        }).transpose()?;
+        let parsed_materialization_digest = row.10.as_ref().map(|value| {
+            ContentDigest::parse(value.clone()).map_err(|_| {
+                StoreError::InvalidInput("stored assessment materialization digest is invalid")
+            })
+        }).transpose()?;
+        let actual_input_digest = match (&parsed_source_digest, &parsed_materialization_digest) {
+            (Some(source), Some(materialization)) =>
+                assessment_input_digest_with_materialization(
+                    &policy, &assessment.project_id, &assessment.revision_id,
+                    source, materialization, &evidence,
+                )?,
+            (Some(source), None) => assessment_input_digest_with_source(
+                &policy, &assessment.project_id, &assessment.revision_id, source, &evidence,
             )?,
+            (None, None) => assessment_input_digest(
+                &policy, &assessment.project_id, &assessment.revision_id, &evidence,
+            )?,
+            (None, Some(_)) => return Err(StoreError::InvalidInput(
+                "assessment materialization binding has no source binding",
+            )),
         };
         if actual_input_digest.as_str() != row.2 {
             return Err(StoreError::InputDigestMismatch(assessment_id.to_owned()));
@@ -2675,9 +2821,8 @@ impl SqliteStore {
         }
         Ok(StoredAssessment {
             id: assessment_id.to_owned(),
-            source_digest: row.8.map(ContentDigest::parse).transpose().map_err(|_| {
-                StoreError::InvalidInput("stored assessment source digest is invalid")
-            })?,
+            source_digest: parsed_source_digest,
+            materialization_digest: parsed_materialization_digest,
             policy_digest: ContentDigest::parse(row.1)
                 .map_err(|_| StoreError::InvalidInput("stored policy digest is invalid"))?,
             input_digest: ContentDigest::parse(row.2)
@@ -3144,7 +3289,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 9);
+        assert_eq!(store.schema_version().unwrap(), 10);
     }
 
     #[test]
