@@ -284,6 +284,7 @@ pub fn execute_verifier_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canonical::canonical_digest;
 
     fn invocation() -> VerifierInvocation {
         VerifierInvocation {
