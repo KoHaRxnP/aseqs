@@ -562,7 +562,9 @@ fn capture_source_once_at_depth_with_artifacts(
                             metadata.permissions().mode() & 0o111 != 0
                         }
                         #[cfg(not(unix))]
-                        { false }
+                        {
+                            false
+                        }
                     },
                     gitlink_commit: None,
                     child_workspace_digest: None,
