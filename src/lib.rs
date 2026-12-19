@@ -24,7 +24,7 @@ pub use domain::*;
 pub use evaluator::{
     ASSESSMENT_INPUT_DIGEST_CONTRACT, Assessment, EvaluationError, GateDecision, GateState,
     ObligationResult, ReasonCode, assessment_digest, assessment_input_digest,
-    assessment_input_digest_with_source, evaluate,
+    assessment_input_digest_with_materialization, assessment_input_digest_with_source, evaluate,
 };
 pub use policy::*;
 
