@@ -356,7 +356,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn reconstructs_symlink_without_following_it() {
-        use std::os::unix::fs::read_link;
+        use std::fs::read_link;
 
         let root = std::env::temp_dir().join(format!(
             "aseqs-materialization-symlink-{}",
