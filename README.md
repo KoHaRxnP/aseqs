@@ -21,7 +21,8 @@ Implemented capabilities include:
 - Read-only SQLite/CAS integrity audits and deterministic dry-run garbage-collection plans.
 - Append-only artifact-retirement and GC approval/revocation ledgers.
 - Durable deletion authorization committed before filesystem unlink, plus recovery for interrupted retirement.
-- CLI commands for project initialization, opaque revision registration, Git-backed source revision capture, CAS-only source reconstruction, assessment, and report retrieval.
+- CLI commands for project initialization, opaque revision registration, Git-backed source revision capture, CAS-only source reconstruction, bounded verifier execution against reconstructed revisions, assessment, and report retrieval.
+- Deterministic verifier execution records bound to activity and obligation scope, with stdout/stderr CAS artifacts and append-only Evidence persistence.
 - Immutable source materialization manifests bound to captured revisions, with recursive CAS verification for submodules, file bytes, symlink targets, executable representation, and unresolved LFS pointers.
 - CI checks for formatting, Clippy, unit tests, and CLI integration tests.
 
@@ -48,6 +49,50 @@ To reconstruct the exact captured source tree without consulting the original wo
 ```
 
 The destination must not already exist. Reconstruction reads only the revision-bound manifest and CAS objects. Unresolved Git LFS pointers remain pointer files; they are never hydrated. The command emits the manifest digest and reconstruction counts as JSON.
+
+### Run a verifier against a captured revision
+
+Create a verifier specification JSON file. The executable must be an absolute path;
+arguments are passed directly (not interpreted by a shell), and only explicitly
+listed environment variables are provided to the child process:
+
+```json
+{
+  "id": "project.unit-tests",
+  "version": "1.0.0",
+  "executable": "/absolute/path/to/test-runner",
+  "arguments": ["--all"],
+  "environment": {},
+  "timeout_ms": 120000,
+  "max_stdout_bytes": 1048576,
+  "max_stderr_bytes": 1048576,
+  "scope": "Run the project's unit test suite",
+  "limitations": ["Does not establish production runtime behavior"]
+}
+```
+
+Invoke it with the captured revision and explicit traceability scope:
+
+```sh
+./target/release/aseqs verifier run \
+  --revision <revision-id> \
+  --spec verifier.json \
+  --activity <activity-id> \
+  --obligation <requirement-or-constraint-or-assumption-id>
+```
+
+Repeat `--obligation` to bind one execution to multiple obligations. Optional
+`--supersedes` and `--supersession-reason` must be supplied together when
+correcting an earlier Evidence record. The command reconstructs the source from
+the immutable CAS materialization into a temporary workspace; it does not execute
+against the caller's current worktree. The resulting execution and Evidence are
+persisted together, and the JSON result includes their identifiers and digests.
+
+This process runner is bounded but is **not an OS sandbox**: the verifier retains
+the host user's filesystem and network permissions, and the reconstructed source
+tree is writable during execution. Use only trusted verifier executables until
+platform-specific isolation is implemented. A timeout or process launch failure
+is recorded as inconclusive, never as a pass.
 
 Prepare a policy JSON document using the current Rust `Policy` representation:
 
