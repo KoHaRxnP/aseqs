@@ -284,7 +284,6 @@ fn nested_submodules_are_captured_recursively() {
     fs::remove_dir_all(nested).expect("nested repository should be removed");
 }
 
-
 #[cfg(unix)]
 #[test]
 fn submodule_worktree_symlink_cannot_escape_its_pinned_path() {
