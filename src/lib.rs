@@ -7,6 +7,7 @@ pub mod artifact_store;
 pub mod canonical;
 pub mod domain;
 pub mod evaluator;
+pub mod materialization_reader;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
@@ -26,6 +27,11 @@ pub use evaluator::{
     assessment_input_digest_with_source, evaluate,
 };
 pub use policy::*;
+
+pub use materialization_reader::{
+    MaterializationReconstruction, MaterializationReconstructionError,
+    reconstruct_source_materialization,
+};
 pub use storage::{
     ArtifactAuditFinding, ArtifactAuditReport, ArtifactAuditStatus, ArtifactGcApprovalAction,
     ArtifactGcApprovalEvent, ArtifactGcBlockedEntry, ArtifactGcBlocker, ArtifactGcCandidate,
