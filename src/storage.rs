@@ -22,9 +22,7 @@ use crate::{
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
     source_materialization::{SourceMaterializationManifest, load_verified_materialization},
-    verifier::{
-        DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierExecution, VerifierOutcome,
-    },
+    verifier::{DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierExecution, VerifierOutcome},
 };
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -3624,7 +3622,10 @@ fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), Stor
         VerifierOutcome::SpawnError
             if !execution.timed_out
                 && execution.exit_code.is_none()
-                && execution.error.as_ref().is_some_and(|error| !error.trim().is_empty())
+                && execution
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| !error.trim().is_empty())
                 && execution.stdout.is_none()
                 && execution.stderr.is_none()
                 && execution.stdout_artifact.is_none()
@@ -3643,8 +3644,7 @@ fn validate_verifier_execution(execution: &VerifierExecution) -> Result<(), Stor
             (Some(output), Some(digest))
                 if output.digest == *digest
                     && output.size_bytes >= output.retained_bytes as u64
-                    && output.truncated
-                        == (output.size_bytes > output.retained_bytes as u64) => {}
+                    && output.truncated == (output.size_bytes > output.retained_bytes as u64) => {}
             (None, None) => {}
             _ => {
                 return Err(StoreError::VerifierEvidenceMismatch(
