@@ -106,6 +106,7 @@ impl SourceMaterializationManifest {
             }
             if previous.is_some_and(|path| path >= entry.path.as_str())
                 || !paths.insert(entry.path.as_str())
+                || entry.path.split_once('/').is_some_and(|(parent, _)| paths.contains(parent))
             {
                 return Err(SourceMaterializationError::InvalidManifest(
                     "entries must have unique paths in strict lexical order".to_owned(),
@@ -197,9 +198,18 @@ pub fn load_verified_materialization(
                 )));
             }
         }
-        if let Some(child) = &entry.child_manifest_digest {
-            // Verify the child manifest recursively, not merely its address.
-            load_verified_materialization(artifacts, child)?;
+        if let Some(child_digest) = &entry.child_manifest_digest {
+            // Verify the child manifest recursively, not merely its address,
+            // and bind its captured identity to the parent gitlink record.
+            let child = load_verified_materialization(artifacts, child_digest)?;
+            if entry.child_workspace_digest.as_ref() != Some(&child.workspace_digest)
+                || entry.gitlink_commit.as_deref() != Some(child.head_commit.as_str())
+            {
+                return Err(SourceMaterializationError::InvalidManifest(format!(
+                    "child materialization identity mismatch for {}",
+                    entry.path
+                )));
+            }
         }
     }
     Ok(manifest)
