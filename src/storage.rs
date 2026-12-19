@@ -2530,6 +2530,7 @@ impl SqliteStore {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assess_and_store_inner(
         &mut self,
         assessment_id: &str,
@@ -3364,7 +3365,7 @@ mod tests {
             store
                 .load_revision_materialization_digest(&project, &revision)
                 .unwrap(),
-            Some(manifest_digest)
+            Some(manifest_digest.clone())
         );
 
         let policy = policy();
