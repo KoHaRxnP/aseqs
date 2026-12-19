@@ -151,8 +151,7 @@ fn capture_revision() -> Result<(), Box<dyn Error>> {
     let config = load_project_config()?;
     let working_directory = env::current_dir()?.canonicalize()?;
     let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
-    let (source, manifest_digest) =
-        capture_source_materialized(&working_directory, &artifacts)?;
+    let (source, manifest_digest) = capture_source_materialized(&working_directory, &artifacts)?;
     let working_directory_text = working_directory.to_string_lossy().into_owned();
     if source.git_root != working_directory_text {
         return Err(format!(
