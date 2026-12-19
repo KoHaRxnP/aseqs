@@ -25,7 +25,7 @@ pub struct SourceSnapshot {
     pub head_commit: String,
     /// Whether Git reports any staged, unstaged, or untracked changes.
     pub dirty: bool,
-    /// Number of regular-file and symlink entries included in the snapshot.
+    /// Number of file, symlink, and recursive submodule entries included.
     pub entry_count: u64,
     /// Digest of the deterministic workspace manifest and file contents.
     pub workspace_digest: ContentDigest,
@@ -95,7 +95,7 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
         .to_str()
         .ok_or_else(|| SourceCaptureError::NonUtf8Path(path.display().to_string()))?
         .replace('\\', "/");
-    if text.is_empty() || text == ".aseqs" || text.starts_with(".aseqs/") {
+    if text.is_empty() {
         return Err(SourceCaptureError::UnsafePath(text));
     }
     Ok(text)
@@ -233,7 +233,10 @@ fn capture_source_once_at_depth(
     };
     let dirty = !status.is_empty();
 
-    let submodules = gitlinks(&root)?;
+    let mut submodules = gitlinks(&root)?;
+    if depth == 0 {
+        submodules.retain(|path, _| path != ".aseqs" && !path.starts_with(".aseqs/"));
+    }
     let listing = git(
         &root,
         &[
