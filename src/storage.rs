@@ -4071,6 +4071,7 @@ mod tests {
             recovery.completed[0].state,
             ArtifactRetirementState::DeletionCompleted
         );
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -4557,6 +4558,7 @@ mod tests {
                 .len(),
             3
         );
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -4729,6 +4731,7 @@ mod tests {
             report.completed[0].state,
             ArtifactRetirementState::DeletionCompleted
         );
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
