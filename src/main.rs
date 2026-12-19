@@ -1,12 +1,11 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
+    domain::validate_prefixed_uuid, ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
     StoredRevisionSource, VerifierSpec, capture_source, capture_source_materialized,
     execute_verifier_for_revision, load_verified_materialization,
     reconstruct_source_materialization, validate_evidence_set,
 };
-use aseqs::domain::validate_prefixed_uuid;
 use serde::{Deserialize, Serialize};
 
 const STATE_DIR: &str = ".aseqs";
