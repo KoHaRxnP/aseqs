@@ -730,6 +730,64 @@ pub struct StoredVerifierExecution {
     pub payload_digest: ContentDigest,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifierPlanRunEventType {
+    Started,
+    Completed,
+    WorkflowError,
+    NotRun,
+    Finalized,
+}
+
+impl VerifierPlanRunEventType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Completed => "completed",
+            Self::WorkflowError => "workflow_error",
+            Self::NotRun => "not_run",
+            Self::Finalized => "finalized",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, StoreError> {
+        match value {
+            "started" => Ok(Self::Started),
+            "completed" => Ok(Self::Completed),
+            "workflow_error" => Ok(Self::WorkflowError),
+            "not_run" => Ok(Self::NotRun),
+            "finalized" => Ok(Self::Finalized),
+            _ => Err(StoreError::InvalidInput("unknown verifier plan run event type")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredVerifierPlanRunEvent {
+    pub event_id: String,
+    pub ordinal: Option<u64>,
+    pub invocation_id: Option<String>,
+    pub event_type: VerifierPlanRunEventType,
+    pub payload: serde_json::Value,
+    pub payload_digest: ContentDigest,
+    pub execution_id: Option<String>,
+    pub evidence_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredVerifierPlanRun {
+    pub run_id: String,
+    pub plan_id: String,
+    pub plan_digest: ContentDigest,
+    pub plan: serde_json::Value,
+    pub project_id: ProjectId,
+    pub revision_id: RevisionId,
+    pub materialization_digest: ContentDigest,
+    pub events: Vec<StoredVerifierPlanRunEvent>,
+    pub finalized: bool,
+}
+
 /// Local transactional persistence. Domain records are append-only; corrections
 /// are represented by new evidence rows linked through supersedes.
 pub struct SqliteStore {
@@ -2568,6 +2626,386 @@ impl SqliteStore {
         }
         validate_evidence_set(&evidence)?;
         Ok(evidence)
+    }
+
+
+    /// Start an immutable plan run and append its first ledger event.
+    pub fn start_verifier_plan_run(
+        &mut self,
+        run_id: &str,
+        plan_json: &str,
+        project_id: &ProjectId,
+        revision_id: &RevisionId,
+        materialization_digest: &ContentDigest,
+    ) -> Result<ContentDigest, StoreError> {
+        validate_prefixed_uuid(run_id, "vpr")?;
+        let plan: serde_json::Value = serde_json::from_str(plan_json)?;
+        let canonical = canonical_json(&plan)?;
+        if canonical.as_slice() != plan_json.as_bytes() {
+            return Err(StoreError::InvalidInput("verifier plan JSON must be canonical"));
+        }
+        let plan_id = plan
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(StoreError::InvalidInput("verifier plan has no identifier"))?;
+        validate_prefixed_uuid(plan_id, "vpl")?;
+        let invocations = plan
+            .get("invocations")
+            .and_then(serde_json::Value::as_array)
+            .filter(|items| !items.is_empty())
+            .ok_or(StoreError::InvalidInput("verifier plan has no invocations"))?;
+        let plan_digest = canonical_digest(&plan)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let stored_materialization: Option<String> = tx
+            .query_row(
+                "SELECT manifest_digest FROM revision_materializations
+                 WHERE project_id = ?1 AND revision_id = ?2",
+                params![project_id.as_str(), revision_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if stored_materialization.as_deref() != Some(materialization_digest.as_str()) {
+            return Err(StoreError::InvalidInput(
+                "plan run materialization does not match the revision binding",
+            ));
+        }
+        tx.execute(
+            "INSERT INTO verifier_plan_runs
+             (run_id, plan_id, plan_digest, plan_json, project_id, revision_id, materialization_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                run_id,
+                plan_id,
+                plan_digest.as_str(),
+                plan_json,
+                project_id.as_str(),
+                revision_id.as_str(),
+                materialization_digest.as_str()
+            ],
+        )?;
+        let payload = serde_json::json!({
+            "plan_id": plan_id,
+            "plan_digest": plan_digest.as_str(),
+            "invocation_count": invocations.len()
+        });
+        let payload_json = String::from_utf8(canonical_json(&payload)?)
+            .map_err(|_| StoreError::InvalidInput("plan event JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(&payload)?;
+        tx.execute(
+            "INSERT INTO verifier_plan_run_events
+             (event_id, run_id, event_type, payload_json, payload_digest)
+             VALUES (?1, ?2, 'started', ?3, ?4)",
+            params![
+                format!("pev_{}", uuid::Uuid::now_v7()),
+                run_id,
+                payload_json,
+                payload_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(plan_digest)
+    }
+
+    /// Append one ordered invocation result. Completed events must bind an
+    /// already-persisted verifier execution and its Evidence.
+    pub fn append_verifier_plan_run_invocation(
+        &mut self,
+        run_id: &str,
+        ordinal: u64,
+        invocation_id: &str,
+        event_type: VerifierPlanRunEventType,
+        payload: &serde_json::Value,
+        execution_id: Option<&str>,
+        evidence_id: Option<&str>,
+    ) -> Result<StoredVerifierPlanRunEvent, StoreError> {
+        validate_prefixed_uuid(run_id, "vpr")?;
+        validate_prefixed_uuid(invocation_id, "vin")?;
+        if !matches!(
+            event_type,
+            VerifierPlanRunEventType::Completed
+                | VerifierPlanRunEventType::WorkflowError
+                | VerifierPlanRunEventType::NotRun
+        ) {
+            return Err(StoreError::InvalidInput("invalid invocation event type"));
+        }
+        match (event_type, execution_id, evidence_id) {
+            (VerifierPlanRunEventType::Completed, Some(execution), Some(evidence)) => {
+                validate_prefixed_uuid(execution, "vex")?;
+                validate_prefixed_uuid(evidence, "evd")?;
+            }
+            (VerifierPlanRunEventType::Completed, _, _)
+            | (_, Some(_), _)
+            | (_, _, Some(_)) => {
+                return Err(StoreError::InvalidInput(
+                    "only completed events may reference an execution and Evidence",
+                ));
+            }
+            _ => {}
+        }
+        let payload_json = String::from_utf8(canonical_json(payload)?)
+            .map_err(|_| StoreError::InvalidInput("plan event JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(payload)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let run: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT plan_json, project_id, revision_id FROM verifier_plan_runs WHERE run_id = ?1",
+                params![run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((plan_json, project_id, revision_id)) = run else {
+            return Err(StoreError::InvalidInput("unknown verifier plan run"));
+        };
+        let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+        let invocations = plan
+            .get("invocations")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+        let ordinal_index = usize::try_from(ordinal)
+            .map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds platform range"))?;
+        if invocations.get(ordinal_index).and_then(|item| item.get("id"))
+            .and_then(serde_json::Value::as_str) != Some(invocation_id)
+        {
+            return Err(StoreError::InvalidInput(
+                "invocation event does not match the declared plan order",
+            ));
+        }
+        let existing_count: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND ordinal IS NOT NULL",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        if ordinal != existing_count {
+            return Err(StoreError::InvalidInput(
+                "invocation events must be appended in declared order",
+            ));
+        }
+        let finalized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND event_type = 'finalized')",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        if finalized {
+            return Err(StoreError::InvalidInput("verifier plan run is finalized"));
+        }
+        if let (Some(execution), Some(evidence)) = (execution_id, evidence_id) {
+            let matching: bool = tx.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM verifier_executions v
+                    JOIN verifier_plan_runs r ON r.run_id = ?1
+                    WHERE v.id = ?2 AND v.evidence_id = ?3
+                      AND v.project_id = r.project_id AND v.revision_id = r.revision_id
+                      AND v.materialization_digest = r.materialization_digest
+                )",
+                params![run_id, execution, evidence],
+                |row| row.get(0),
+            )?;
+            if !matching {
+                return Err(StoreError::InvalidInput(
+                    "execution and Evidence do not belong to this plan run revision",
+                ));
+            }
+        }
+        let event_id = format!("pev_{}", uuid::Uuid::now_v7());
+        tx.execute(
+            "INSERT INTO verifier_plan_run_events
+             (event_id, run_id, ordinal, invocation_id, event_type, payload_json,
+              payload_digest, execution_id, evidence_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                event_id,
+                run_id,
+                i64::try_from(ordinal).map_err(|_| StoreError::InvalidInput(
+                    "invocation ordinal exceeds SQLite range"
+                ))?,
+                invocation_id,
+                event_type.as_str(),
+                payload_json,
+                payload_digest.as_str(),
+                execution_id,
+                evidence_id
+            ],
+        )?;
+        tx.commit()?;
+        Ok(StoredVerifierPlanRunEvent {
+            event_id,
+            ordinal: Some(ordinal),
+            invocation_id: Some(invocation_id.to_owned()),
+            event_type,
+            payload: payload.clone(),
+            payload_digest,
+            execution_id: execution_id.map(str::to_owned),
+            evidence_id: evidence_id.map(str::to_owned),
+        })
+    }
+
+    /// Append the final report only after every declared invocation has an event.
+    pub fn finalize_verifier_plan_run(
+        &mut self,
+        run_id: &str,
+        report: &serde_json::Value,
+    ) -> Result<StoredVerifierPlanRunEvent, StoreError> {
+        validate_prefixed_uuid(run_id, "vpr")?;
+        let payload_json = String::from_utf8(canonical_json(report)?)
+            .map_err(|_| StoreError::InvalidInput("plan report JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(report)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let plan_json: String = tx.query_row(
+            "SELECT plan_json FROM verifier_plan_runs WHERE run_id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+        let expected = plan
+            .get("invocations")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len)
+            .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+        let actual: usize = tx.query_row(
+            "SELECT COUNT(*) FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND ordinal IS NOT NULL",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        let finalized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND event_type = 'finalized')",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        if actual != expected || finalized {
+            return Err(StoreError::InvalidInput(
+                "plan run cannot be finalized before all invocation results are recorded",
+            ));
+        }
+        let event_id = format!("pev_{}", uuid::Uuid::now_v7());
+        tx.execute(
+            "INSERT INTO verifier_plan_run_events
+             (event_id, run_id, event_type, payload_json, payload_digest)
+             VALUES (?1, ?2, 'finalized', ?3, ?4)",
+            params![event_id, run_id, payload_json, payload_digest.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(StoredVerifierPlanRunEvent {
+            event_id,
+            ordinal: None,
+            invocation_id: None,
+            event_type: VerifierPlanRunEventType::Finalized,
+            payload: report.clone(),
+            payload_digest,
+            execution_id: None,
+            evidence_id: None,
+        })
+    }
+
+    /// Load a plan run and verify every immutable payload digest and event order.
+    pub fn load_verifier_plan_run(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<StoredVerifierPlanRun>, StoreError> {
+        validate_prefixed_uuid(run_id, "vpr")?;
+        let row: Option<(String, String, String, String, String, String)> = self
+            .connection
+            .query_row(
+                "SELECT plan_id, plan_digest, plan_json, project_id, revision_id,
+                        materialization_digest
+                 FROM verifier_plan_runs WHERE run_id = ?1",
+                params![run_id],
+                |row| {
+                    Ok((
+                        row.get(0)?, row.get(1)?, row.get(2)?,
+                        row.get(3)?, row.get(4)?, row.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((plan_id, digest, plan_json, project, revision, materialization)) = row else {
+            return Ok(None);
+        };
+        let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+        let plan_digest = canonical_digest(&plan)?;
+        if plan_digest.as_str() != digest
+            || plan.get("id").and_then(serde_json::Value::as_str) != Some(plan_id.as_str())
+        {
+            return Err(StoreError::InvalidInput("stored verifier plan digest or identity mismatch"));
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT event_id, ordinal, invocation_id, event_type, payload_json,
+                    payload_digest, execution_id, evidence_id
+             FROM verifier_plan_run_events WHERE run_id = ?1 ORDER BY inserted_sequence",
+        )?;
+        let rows = statement.query_map(params![run_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+            ))
+        })?;
+        let mut events = Vec::new();
+        let mut expected_ordinal = 0_u64;
+        for row in rows {
+            let (event_id, ordinal, invocation_id, event_type, payload_json,
+                 stored_payload_digest, execution_id, evidence_id) = row?;
+            validate_prefixed_uuid(&event_id, "pev")?;
+            let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+            let payload_digest = canonical_digest(&payload)?;
+            if payload_digest.as_str() != stored_payload_digest {
+                return Err(StoreError::InvalidInput("stored plan event digest mismatch"));
+            }
+            let event_type = VerifierPlanRunEventType::parse(&event_type)?;
+            let ordinal = ordinal
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| StoreError::InvalidInput("stored plan ordinal is invalid"))?;
+            if let Some(value) = ordinal {
+                if value != expected_ordinal {
+                    return Err(StoreError::InvalidInput("stored plan event order is invalid"));
+                }
+                expected_ordinal += 1;
+            }
+            events.push(StoredVerifierPlanRunEvent {
+                event_id,
+                ordinal,
+                invocation_id,
+                event_type,
+                payload,
+                payload_digest,
+                execution_id,
+                evidence_id,
+            });
+        }
+        if events.first().map(|event| event.event_type)
+            != Some(VerifierPlanRunEventType::Started)
+        {
+            return Err(StoreError::InvalidInput("verifier plan run has no start event"));
+        }
+        let finalized = events.last().map(|event| event.event_type)
+            == Some(VerifierPlanRunEventType::Finalized);
+        Ok(Some(StoredVerifierPlanRun {
+            run_id: run_id.to_owned(),
+            plan_id,
+            plan_digest,
+            plan,
+            project_id: ProjectId::parse(project)?,
+            revision_id: RevisionId::parse(revision)?,
+            materialization_digest: ContentDigest::parse(materialization)
+                .map_err(|_| StoreError::InvalidInput("stored plan materialization digest is invalid"))?,
+            events,
+            finalized,
+        }))
     }
 
     /// Atomically persist a source-bound verifier execution, its Evidence, and output links.
