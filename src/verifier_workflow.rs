@@ -15,6 +15,7 @@ use crate::{
     materialization_reader::{
         MaterializationReconstructionError, reconstruct_source_materialization,
     },
+    source_materialization::{SourceMaterializationError, load_verified_materialization},
     storage::{SqliteStore, StoreError},
     verifier::{VerifierError, VerifierExecution, VerifierOutcome, VerifierSpec, execute_verifier},
 };
@@ -31,6 +32,10 @@ pub enum VerifierWorkflowError {
     MissingSourceIdentity,
     #[error("revision has no immutable source materialization")]
     MissingMaterialization,
+    #[error("immutable source materialization does not match the captured source identity")]
+    SourceMaterializationMismatch,
+    #[error(transparent)]
+    SourceMaterialization(#[from] SourceMaterializationError),
     #[error("verifier executable must be an absolute path to an existing file")]
     InvalidExecutable,
     #[error("temporary verifier workspace could not be created: {0}")]
@@ -107,15 +112,18 @@ pub fn execute_verifier_for_revision(
         return Err(VerifierWorkflowError::InvalidExecutable);
     }
 
-    if store
+    let captured_source = store
         .load_revision_source(project_id, revision_id)?
-        .is_none()
-    {
-        return Err(VerifierWorkflowError::MissingSourceIdentity);
-    }
+        .ok_or(VerifierWorkflowError::MissingSourceIdentity)?;
     let materialization_digest = store
         .load_revision_materialization_digest(project_id, revision_id)?
         .ok_or(VerifierWorkflowError::MissingMaterialization)?;
+    let manifest = load_verified_materialization(artifacts, &materialization_digest)?;
+    if manifest.head_commit != captured_source.source.head_commit
+        || manifest.workspace_digest != captured_source.source.workspace_digest
+    {
+        return Err(VerifierWorkflowError::SourceMaterializationMismatch);
+    }
 
     let workspace = TemporaryVerifierWorkspace::create()?;
     let source_path = workspace.source_path();
