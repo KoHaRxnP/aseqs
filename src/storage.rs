@@ -2447,7 +2447,7 @@ impl SqliteStore {
 
     /// Persist an assessment only when every input evidence record already exists unchanged.
     /// Legacy compatibility path for assessments without a captured source identity.
-    /// New CLI and integration workflows should use assess_and_store_bound.
+    /// New CLI and integration workflows should use assess_and_store_materialized.
     pub fn assess_and_store(
         &mut self,
         assessment_id: &str,
@@ -2467,7 +2467,7 @@ impl SqliteStore {
         )
     }
 
-    /// Persist an assessment only when its revision has an integrity-checked source identity.
+    /// Legacy source-bound assessment path; new workflows should bind a materialization too.
     pub fn assess_and_store_bound(
         &mut self,
         assessment_id: &str,
@@ -3356,6 +3356,26 @@ mod tests {
         assert_eq!(store.load_assessment(&assessment_id).unwrap(), saved);
 
         let different = artifacts.put(b"not a canonical manifest").unwrap();
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE assessment_revision_materializations
+                     SET manifest_digest = ?1 WHERE assessment_id = ?2",
+                    params![different.as_str(), assessment_id],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM assessment_revision_materializations WHERE assessment_id = ?1",
+                    params![assessment_id],
+                )
+                .is_err()
+        );
+        assert_eq!(store.load_assessment(&assessment_id).unwrap(), saved);
         assert!(
             store
                 .bind_revision_materialization(&artifacts, &project, &revision, &different)
