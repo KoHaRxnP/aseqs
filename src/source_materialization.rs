@@ -218,7 +218,9 @@ pub fn load_verified_materialization(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn digest_bytes(bytes: &[u8]) -> ContentDigest {\n        sha256_digest(bytes)\n    }
+    fn digest_bytes(bytes: &[u8]) -> ContentDigest {
+        sha256_digest(bytes)
+    }
 
     #[test]
     fn manifest_round_trips_from_cas_and_verifies_referenced_content() {
