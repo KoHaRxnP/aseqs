@@ -349,5 +349,59 @@ fn cli_runs_verifier_against_captured_materialization() {
     assert_eq!(result["execution"]["obligation_ids"][0], obligation_id);
     assert!(result["evidence_id"].as_str().unwrap().starts_with("evd_"));
 
+    let make_invocation = || {
+        json!({
+            "id": format!("vin_{}", uuid::Uuid::now_v7()),
+            "spec": {
+                "id": "test.cli.plan",
+                "version": "1.0.0",
+                "executable": "/bin/sh",
+                "arguments": ["-c", "test -f tracked.txt"],
+                "environment": {},
+                "timeout_ms": 5000,
+                "max_stdout_bytes": 1024,
+                "max_stderr_bytes": 1024,
+                "scope": "confirm reconstructed source contains tracked.txt",
+                "limitations": ["CLI coordinator integration test"]
+            },
+            "activity_id": format!("act_{}", uuid::Uuid::now_v7()),
+            "obligation_ids": [format!("req_{}", uuid::Uuid::now_v7())],
+            "supersedes": null,
+            "supersession_reason": null
+        })
+    };
+    let plan_path = directory.join("verifier-plan.json");
+    fs::write(
+        &plan_path,
+        serde_json::to_vec(&json!({
+            "id": format!("vpl_{}", uuid::Uuid::now_v7()),
+            "invocations": [make_invocation(), make_invocation()],
+            "stop_on_non_pass": true
+        }))
+        .unwrap(),
+    )
+    .expect("verifier plan should be written");
+    let coordinated = run_cli(
+        &directory,
+        &[
+            "verifier",
+            "plan",
+            "--revision",
+            revision_id,
+            "--plan",
+            plan_path.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        coordinated.status.success(),
+        "verifier plan failed: {}",
+        String::from_utf8_lossy(&coordinated.stderr)
+    );
+    let plan_report: Value = serde_json::from_slice(&coordinated.stdout).unwrap();
+    assert_eq!(plan_report["all_passed"], true);
+    assert_eq!(plan_report["reports"].as_array().unwrap().len(), 2);
+    assert_eq!(plan_report["reports"][0]["state"], "completed");
+    assert_eq!(plan_report["reports"][1]["state"], "completed");
+
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
