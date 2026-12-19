@@ -23,6 +23,7 @@ Implemented capabilities include:
 - Durable deletion authorization committed before filesystem unlink, plus recovery for interrupted retirement.
 - CLI commands for project initialization, opaque revision registration, Git-backed source revision capture, CAS-only source reconstruction, bounded verifier execution against reconstructed revisions, assessment, and report retrieval.
 - Deterministic verifier execution records bound to activity and obligation scope, with stdout/stderr CAS artifacts and append-only Evidence persistence.
+- Sequential verifier plans with canonical plan digests, fail-fast or continue-on-error behavior, explicit `not_run` entries, and per-invocation Evidence persistence.
 - Immutable source materialization manifests bound to captured revisions, with recursive CAS verification for submodules, file bytes, symlink targets, executable representation, and unresolved LFS pointers.
 - CI checks for formatting, Clippy, unit tests, and CLI integration tests.
 
