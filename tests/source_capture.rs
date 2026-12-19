@@ -283,3 +283,23 @@ fn nested_submodules_are_captured_recursively() {
     fs::remove_dir_all(child).expect("child repository should be removed");
     fs::remove_dir_all(nested).expect("nested repository should be removed");
 }
+
+
+#[cfg(unix)]
+#[test]
+fn submodule_worktree_symlink_cannot_escape_its_pinned_path() {
+    use std::os::unix::fs::symlink;
+
+    let parent = initialized_repository();
+    let child = initialized_repository();
+    add_submodule(&parent, &child, "modules/child");
+
+    let submodule_path = parent.join("modules/child");
+    fs::remove_dir_all(&submodule_path).expect("submodule worktree should be removed");
+    symlink(&child, &submodule_path).expect("external worktree symlink should be created");
+
+    assert!(capture_source(&parent).is_err());
+
+    fs::remove_dir_all(parent).expect("parent repository should be removed");
+    fs::remove_dir_all(child).expect("child repository should be removed");
+}
