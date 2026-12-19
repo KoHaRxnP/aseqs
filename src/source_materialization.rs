@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 use crate::{
@@ -99,7 +99,7 @@ impl SourceMaterializationManifest {
             ));
         }
 
-        let mut paths = BTreeSet::new();
+        let mut paths = BTreeMap::new();
         let mut previous: Option<&str> = None;
         for entry in &self.entries {
             if entry.path.is_empty()
@@ -116,15 +116,24 @@ impl SourceMaterializationManifest {
                 )));
             }
             if previous.is_some_and(|path| path >= entry.path.as_str())
-                || !paths.insert(entry.path.as_str())
-                || entry
-                    .path
-                    .split_once('/')
-                    .is_some_and(|(parent, _)| paths.contains(parent))
+                || paths.contains_key(entry.path.as_str())
             {
                 return Err(SourceMaterializationError::InvalidManifest(
                     "entries must have unique paths in strict lexical order".to_owned(),
                 ));
+            }
+            let mut parent = entry.path.as_str();
+            while let Some((ancestor, _)) = parent.rsplit_once('/') {
+                if paths
+                    .get(ancestor)
+                    .is_some_and(|kind| *kind != MaterializedEntryKind::Gitlink)
+                {
+                    return Err(SourceMaterializationError::InvalidManifest(format!(
+                        "entry {} is nested beneath a non-directory entry",
+                        entry.path
+                    )));
+                }
+                parent = ancestor;
             }
             previous = Some(&entry.path);
 
@@ -173,6 +182,7 @@ impl SourceMaterializationManifest {
                     }
                 }
             }
+            paths.insert(entry.path.as_str(), entry.kind);
         }
         Ok(())
     }
