@@ -1,7 +1,7 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, capture_source_materialized,
+    ArtifactStore, Evidence, Policy, ProjectId, RevisionId, SqliteStore, capture_source, capture_source_materialized,
     validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
@@ -150,16 +150,21 @@ fn add_revision() -> Result<(), Box<dyn Error>> {
 fn capture_revision() -> Result<(), Box<dyn Error>> {
     let config = load_project_config()?;
     let working_directory = env::current_dir()?.canonicalize()?;
-    let artifacts = ArtifactStore::open(Path::new(STATE_DIR).join(ARTIFACT_DIR))?;
-    let (source, manifest_digest) = capture_source_materialized(&working_directory, &artifacts)?;
+    let initial_source = capture_source(&working_directory)?;
     let working_directory_text = working_directory.to_string_lossy().into_owned();
-    if source.git_root != working_directory_text {
+    if initial_source.git_root != working_directory_text {
         return Err(format!(
             "run 'aseqs revision capture' from the Git repository root (detected {})",
-            source.git_root
+            initial_source.git_root
         )
         .into());
     }
+    let artifacts = ArtifactStore::open(
+        Path::new(&initial_source.git_root)
+            .join(STATE_DIR)
+            .join(ARTIFACT_DIR),
+    )?;
+    let (source, manifest_digest) = capture_source_materialized(&working_directory, &artifacts)?;
 
     let revision_id = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7()))?;
     let mut store = open_store()?;
