@@ -31,10 +31,13 @@ This establishes the normal workflow invariant:
 
 ## Contract evolution
 
-The deterministic verifier contract version is now 2. The new fields have
-deserialization defaults for reading older stored payloads, but old payloads
-remain contract v1 and do not acquire an invocation binding retroactively.
-New workflow executions populate both fields.
+The deterministic verifier contract version is now 2. The new fields have deserialization defaults and are omitted during
+serialization when empty. This preserves the canonical JSON representation and
+digest of pre-v2 payloads that did not contain these fields. Old payloads remain
+contract v1 and do not acquire an invocation binding retroactively; they remain
+readable, but contract v1 executions cannot be appended as new verifier Evidence.
+New workflow executions populate the activity field and the declared obligation
+scope under contract v2.
 
 ## Remaining boundary
 
