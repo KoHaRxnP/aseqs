@@ -1,9 +1,9 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    domain::validate_prefixed_uuid, ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
+    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
     StoredRevisionSource, VerifierSpec, capture_source, capture_source_materialized,
-    execute_verifier_for_revision, load_verified_materialization,
+    domain::validate_prefixed_uuid, execute_verifier_for_revision, load_verified_materialization,
     reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
