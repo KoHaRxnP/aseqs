@@ -758,7 +758,9 @@ impl VerifierPlanRunEventType {
             "workflow_error" => Ok(Self::WorkflowError),
             "not_run" => Ok(Self::NotRun),
             "finalized" => Ok(Self::Finalized),
-            _ => Err(StoreError::InvalidInput("unknown verifier plan run event type")),
+            _ => Err(StoreError::InvalidInput(
+                "unknown verifier plan run event type",
+            )),
         }
     }
 }
@@ -2642,7 +2644,9 @@ impl SqliteStore {
         let plan: serde_json::Value = serde_json::from_str(plan_json)?;
         let canonical = canonical_json(&plan)?;
         if canonical.as_slice() != plan_json.as_bytes() {
-            return Err(StoreError::InvalidInput("verifier plan JSON must be canonical"));
+            return Err(StoreError::InvalidInput(
+                "verifier plan JSON must be canonical",
+            ));
         }
         let plan_id = plan
             .get("id")
@@ -2735,9 +2739,7 @@ impl SqliteStore {
                 validate_prefixed_uuid(execution, "vex")?;
                 validate_prefixed_uuid(evidence, "evd")?;
             }
-            (VerifierPlanRunEventType::Completed, _, _)
-            | (_, Some(_), _)
-            | (_, _, Some(_)) => {
+            (VerifierPlanRunEventType::Completed, _, _) | (_, Some(_), _) | (_, _, Some(_)) => {
                 return Err(StoreError::InvalidInput(
                     "only completed events may reference an execution and Evidence",
                 ));
@@ -2767,8 +2769,11 @@ impl SqliteStore {
             .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
         let ordinal_index = usize::try_from(ordinal)
             .map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds platform range"))?;
-        if invocations.get(ordinal_index).and_then(|item| item.get("id"))
-            .and_then(serde_json::Value::as_str) != Some(invocation_id)
+        if invocations
+            .get(ordinal_index)
+            .and_then(|item| item.get("id"))
+            .and_then(serde_json::Value::as_str)
+            != Some(invocation_id)
         {
             return Err(StoreError::InvalidInput(
                 "invocation event does not match the declared plan order",
@@ -2921,8 +2926,12 @@ impl SqliteStore {
                 params![run_id],
                 |row| {
                     Ok((
-                        row.get(0)?, row.get(1)?, row.get(2)?,
-                        row.get(3)?, row.get(4)?, row.get(5)?,
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
                     ))
                 },
             )
@@ -2935,7 +2944,9 @@ impl SqliteStore {
         if plan_digest.as_str() != digest
             || plan.get("id").and_then(serde_json::Value::as_str) != Some(plan_id.as_str())
         {
-            return Err(StoreError::InvalidInput("stored verifier plan digest or identity mismatch"));
+            return Err(StoreError::InvalidInput(
+                "stored verifier plan digest or identity mismatch",
+            ));
         }
         let mut statement = self.connection.prepare(
             "SELECT event_id, ordinal, invocation_id, event_type, payload_json,
@@ -2957,13 +2968,23 @@ impl SqliteStore {
         let mut events = Vec::new();
         let mut expected_ordinal = 0_u64;
         for row in rows {
-            let (event_id, ordinal, invocation_id, event_type, payload_json,
-                 stored_payload_digest, execution_id, evidence_id) = row?;
+            let (
+                event_id,
+                ordinal,
+                invocation_id,
+                event_type,
+                payload_json,
+                stored_payload_digest,
+                execution_id,
+                evidence_id,
+            ) = row?;
             validate_prefixed_uuid(&event_id, "pev")?;
             let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
             let payload_digest = canonical_digest(&payload)?;
             if payload_digest.as_str() != stored_payload_digest {
-                return Err(StoreError::InvalidInput("stored plan event digest mismatch"));
+                return Err(StoreError::InvalidInput(
+                    "stored plan event digest mismatch",
+                ));
             }
             let event_type = VerifierPlanRunEventType::parse(&event_type)?;
             let ordinal = ordinal
@@ -2972,7 +2993,9 @@ impl SqliteStore {
                 .map_err(|_| StoreError::InvalidInput("stored plan ordinal is invalid"))?;
             if let Some(value) = ordinal {
                 if value != expected_ordinal {
-                    return Err(StoreError::InvalidInput("stored plan event order is invalid"));
+                    return Err(StoreError::InvalidInput(
+                        "stored plan event order is invalid",
+                    ));
                 }
                 expected_ordinal += 1;
             }
@@ -2987,10 +3010,10 @@ impl SqliteStore {
                 evidence_id,
             });
         }
-        if events.first().map(|event| event.event_type)
-            != Some(VerifierPlanRunEventType::Started)
-        {
-            return Err(StoreError::InvalidInput("verifier plan run has no start event"));
+        if events.first().map(|event| event.event_type) != Some(VerifierPlanRunEventType::Started) {
+            return Err(StoreError::InvalidInput(
+                "verifier plan run has no start event",
+            ));
         }
         let finalized = events.last().map(|event| event.event_type)
             == Some(VerifierPlanRunEventType::Finalized);
@@ -3001,8 +3024,9 @@ impl SqliteStore {
             plan,
             project_id: ProjectId::parse(project)?,
             revision_id: RevisionId::parse(revision)?,
-            materialization_digest: ContentDigest::parse(materialization)
-                .map_err(|_| StoreError::InvalidInput("stored plan materialization digest is invalid"))?,
+            materialization_digest: ContentDigest::parse(materialization).map_err(|_| {
+                StoreError::InvalidInput("stored plan materialization digest is invalid")
+            })?,
             events,
             finalized,
         }))
