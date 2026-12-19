@@ -105,8 +105,8 @@ fn validate_relative_path(path: &Path) -> Result<String, SourceCaptureError> {
 ///
 /// Git's standard ignore rules are honored. Deleted tracked files are absent
 /// from the workspace snapshot; staged/unstaged changes are reflected in file
-/// bytes and the dirty flag. Git submodules are rejected until recursive,
-/// pinned submodule capture is implemented.
+/// bytes and the dirty flag. Initialized submodules must match their pinned
+/// gitlink commits and are recursively captured.
 const MAX_SUBMODULE_DEPTH: usize = 16;
 
 fn gitlinks(root: &Path) -> Result<BTreeMap<String, (PathBuf, String)>, SourceCaptureError> {
@@ -210,19 +210,27 @@ fn capture_source_once_at_depth(
         });
     }
 
-    let status = git(
-        &root,
-        &[
-            "status",
-            "--porcelain=v2",
-            "--untracked-files=all",
-            "--ignore-submodules=none",
-            "--",
-            ".",
-            ":(exclude).aseqs/**",
-        ],
-        "inspect worktree status",
-    )?;
+    let status = if depth == 0 {
+        git(
+            &root,
+            &[
+                "status",
+                "--porcelain=v2",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+                "--",
+                ".",
+                ":(exclude).aseqs/**",
+            ],
+            "inspect worktree status",
+        )?
+    } else {
+        git(
+            &root,
+            &["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"],
+            "inspect worktree status",
+        )?
+    };
     let dirty = !status.is_empty();
 
     let submodules = gitlinks(&root)?;
@@ -244,7 +252,7 @@ fn capture_source_once_at_depth(
     {
         let raw_path = std::str::from_utf8(raw)
             .map_err(|error| SourceCaptureError::NonUtf8Path(error.to_string()))?;
-        if raw_path == ".aseqs" || raw_path.starts_with(".aseqs/") {
+        if depth == 0 && (raw_path == ".aseqs" || raw_path.starts_with(".aseqs/")) {
             continue;
         }
         let path = PathBuf::from(raw_path);
@@ -355,8 +363,7 @@ fn capture_source_once_at_depth(
     Ok(SourceSnapshot {
         git_root,
         head_commit,
-        dirty: dirty || !submodules.is_empty() && submodules.values().any(|(path, _)| {\n            // The recursive capture above validated each child; status is\n            // queried again here to preserve nested dirty state in the parent.\n            git(&root.join(path), &[\"status\", \"--porcelain=v2\", \"--untracked-files=all\", \"--ignore-submodules=none\"], \"inspect submodule status\")\n                .map(|status| !status.is_empty())\n                .unwrap_or(true)\n        }),
-        entry_count,
+        dirty,\n        entry_count,
         workspace_digest,
     })
 }
