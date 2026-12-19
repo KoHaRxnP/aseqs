@@ -21,8 +21,7 @@ use crate::{
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
     source_materialization::{
-        SOURCE_MATERIALIZATION_SCHEMA_VERSION, SourceMaterializationManifest,
-        load_verified_materialization,
+        SourceMaterializationManifest, load_verified_materialization,
     },
 };
 
