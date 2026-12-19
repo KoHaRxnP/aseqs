@@ -3092,6 +3092,7 @@ fn load_all_evidence_tx(tx: &Transaction<'_>) -> Result<Vec<Evidence>, StoreErro
 mod tests {
     use super::*;
     use crate::{
+        source_materialization::SOURCE_MATERIALIZATION_SCHEMA_VERSION,
         domain::{EvidenceOutcome, IndependenceLevel},
         evaluator::GateState,
         policy::{GatePolicy, ObligationPolicy},
