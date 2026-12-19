@@ -151,12 +151,16 @@ deadline; setup and persistence add overhead. Output limits bound retained CAS
 bytes while child streams are drained. These conservative limits are currently
 fixed defaults.
 
-The coordinator is not a transaction across all invocations and does not yet
-persist a separate append-only plan ledger. A crash may leave a prefix of
-invocation Evidence persisted without a durable plan-run record. Parallel
-execution remains deferred until cancellation, global deadlines, aggregate
-process-tree management, and deterministic scheduling have explicit contracts.
-See [the verifier coordinator contract](docs/architecture/verifier-coordinator.md).
+Each plan execution receives a unique `vpr_` run identifier. Migration 12
+persists the canonical plan, target materialization, a start event, each
+invocation result as it completes, and a final report event in append-only
+SQLite ledger tables. Completed invocation events bind to their persisted
+VerifierExecution and Evidence. An unfinished run remains inspectable after a
+crash and is not automatically replayed. A narrow crash window remains between
+the atomic verifier Evidence commit and the subsequent plan-event append.
+Parallel execution remains deferred until cancellation, global deadlines,
+aggregate process-tree management, and deterministic scheduling have explicit
+contracts. See [the verifier coordinator contract](docs/architecture/verifier-coordinator.md).
 
 Prepare a policy JSON document using the current Rust `Policy` representation:
 
