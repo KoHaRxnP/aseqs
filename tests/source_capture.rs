@@ -465,8 +465,8 @@ fn git_lfs_pointer_is_counted_as_unresolved_without_hydration() {
 
     let artifacts_path = directory.with_extension("aseqs-lfs-artifacts");
     let artifacts = ArtifactStore::open(&artifacts_path).unwrap();
-    let (_, materialization_digest) =
-        capture_source_materialized(&directory, &artifacts).expect("LFS pointer should materialize");
+    let (_, materialization_digest) = capture_source_materialized(&directory, &artifacts)
+        .expect("LFS pointer should materialize");
     let materialization =
         load_verified_materialization(&artifacts, &materialization_digest).unwrap();
     let pointer_entry = materialization
