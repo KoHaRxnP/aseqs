@@ -91,6 +91,8 @@ pub struct VerifierEnvironment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifierExecution {
+    /// Stable UUIDv7 identity for this individual process invocation.
+    pub execution_id: String,
     pub contract_version: u32,
     pub verifier_id: String,
     pub verifier_version: String,
@@ -242,6 +244,7 @@ pub fn execute_verifier(
         Ok(child) => child,
         Err(error) => {
             return Ok(VerifierExecution {
+                execution_id: format!("vex_{}", uuid::Uuid::now_v7()),
                 contract_version: DETERMINISTIC_VERIFIER_CONTRACT_VERSION,
                 verifier_id: spec.id.clone(),
                 verifier_version: spec.version.clone(),
@@ -307,6 +310,7 @@ pub fn execute_verifier(
         VerifierOutcome::Failed
     };
     Ok(VerifierExecution {
+        execution_id: format!("vex_{}", uuid::Uuid::now_v7()),
         contract_version: DETERMINISTIC_VERIFIER_CONTRACT_VERSION,
         verifier_id: spec.id.clone(),
         verifier_version: spec.version.clone(),
