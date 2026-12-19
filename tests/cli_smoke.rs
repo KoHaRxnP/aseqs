@@ -259,3 +259,91 @@ fn cli_captures_and_persists_git_worktree_revision() {
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
+
+
+#[cfg(unix)]
+#[test]
+fn cli_runs_verifier_against_captured_materialization() {
+    let directory = std::env::temp_dir().join(format!("aseqs-cli-verifier-{}", uuid::Uuid::now_v7()));
+    fs::create_dir_all(&directory).expect("temporary project directory should be created");
+
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .args(arguments)
+            .current_dir(&directory)
+            .output()
+            .expect("Git should be available in CI");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            arguments,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "ASEQS CLI Test"]);
+    git(&["config", "user.email", "aseqs-cli-test@example.invalid"]);
+    fs::write(directory.join("tracked.txt"), "captured source\n")
+        .expect("tracked source should be written");
+    git(&["add", "tracked.txt"]);
+    git(&["commit", "-qm", "initial"]);
+
+    let initialized = run_cli(&directory, &["init"]);
+    assert!(initialized.status.success());
+    let spec_path = directory.join("verifier.json");
+    fs::write(
+        &spec_path,
+        serde_json::to_vec(&json!({
+            "id": "test.cli",
+            "version": "1.0.0",
+            "executable": "/bin/sh",
+            "arguments": ["-c", "test -f tracked.txt"],
+            "environment": {},
+            "timeout_ms": 5000,
+            "max_stdout_bytes": 1024,
+            "max_stderr_bytes": 1024,
+            "scope": "confirm captured source contains tracked.txt",
+            "limitations": ["CLI integration test only"]
+        }))
+        .unwrap(),
+    )
+    .expect("verifier spec should be written");
+
+    let captured = run_cli(&directory, &["revision", "capture"]);
+    assert!(
+        captured.status.success(),
+        "revision capture failed: {}",
+        String::from_utf8_lossy(&captured.stderr)
+    );
+    let captured_json: Value = serde_json::from_slice(&captured.stdout).unwrap();
+    let revision_id = captured_json["revision_id"].as_str().unwrap();
+    let activity_id = format!("act_{}", uuid::Uuid::now_v7());
+    let obligation_id = format!("req_{}", uuid::Uuid::now_v7());
+    let verifier = run_cli(
+        &directory,
+        &[
+            "verifier",
+            "run",
+            "--revision",
+            revision_id,
+            "--spec",
+            spec_path.to_str().unwrap(),
+            "--activity",
+            &activity_id,
+            "--obligation",
+            &obligation_id,
+        ],
+    );
+    assert!(
+        verifier.status.success(),
+        "verifier run failed: {}",
+        String::from_utf8_lossy(&verifier.stderr)
+    );
+    let result: Value = serde_json::from_slice(&verifier.stdout).unwrap();
+    assert_eq!(result["execution"]["outcome"], "passed");
+    assert_eq!(result["execution"]["activity_id"], activity_id);
+    assert_eq!(result["execution"]["obligation_ids"][0], obligation_id);
+    assert!(result["evidence_id"].as_str().unwrap().starts_with("evd_"));
+
+    fs::remove_dir_all(directory).expect("temporary project directory should be removed");
+}
