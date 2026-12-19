@@ -12,7 +12,7 @@ use std::{
 use thiserror::Error;
 
 use crate::{
-    artifact_store::{ArtifactStore, ArtifactStoreError},
+    artifact_store::ArtifactStore,
     domain::{Evidence, EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId},
     materialization_reader::{MaterializationReconstructionError, reconstruct_source_materialization},
     storage::{SqliteStore, StoreError},
@@ -50,9 +50,12 @@ impl TemporaryVerifierWorkspace {
         ));
         fs::create_dir(&root)?;
         #[cfg(unix)]
-        {
+        if let Err(error) = {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
+        } {
+            let _ = fs::remove_dir_all(&root);
+            return Err(error);
         }
         Ok(Self { root })
     }
@@ -140,4 +143,96 @@ pub fn execute_verifier_for_revision(
     };
     store.append_verifier_execution_evidence(artifacts, &execution, &evidence)?;
     Ok(execution)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use crate::{
+        canonical::canonical_digest,
+        source::SourceSnapshot,
+        source_materialization::{SOURCE_MATERIALIZATION_SCHEMA_VERSION, SourceMaterializationManifest},
+        storage::SqliteStore,
+    };
+
+    use super::*;
+
+    #[test]
+    fn workflow_executes_against_registered_cas_materialization_and_persists_evidence() {
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+        let revision = RevisionId::parse(format!("rev_{}", uuid::Uuid::now_v7())).unwrap();
+        store.create_project(&project).unwrap();
+
+        let source = SourceSnapshot {
+            git_root: directory.path().display().to_string(),
+            head_commit: "c".repeat(40),
+            dirty: false,
+            entry_count: 0,
+            unresolved_lfs_pointer_count: 0,
+            workspace_digest: canonical_digest(&serde_json::json!({"source": "workflow-test"}))
+                .unwrap(),
+        };
+        let manifest = SourceMaterializationManifest {
+            schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+            head_commit: source.head_commit.clone(),
+            workspace_digest: source.workspace_digest.clone(),
+            entries: Vec::new(),
+        };
+        let manifest_digest = artifacts.put(&manifest.canonical_bytes().unwrap()).unwrap();
+        store
+            .register_captured_revision_materialized(
+                &artifacts,
+                &project,
+                &revision,
+                &source,
+                &manifest_digest,
+            )
+            .unwrap();
+
+        let spec = VerifierSpec {
+            id: "test.materialized".to_owned(),
+            version: "1.0.0".to_owned(),
+            executable: PathBuf::from("/bin/sh"),
+            arguments: vec!["-c".to_owned(), "test -d .".to_owned()],
+            environment: BTreeMap::new(),
+            timeout_ms: 5_000,
+            max_stdout_bytes: 1024,
+            max_stderr_bytes: 1024,
+            scope: "verify reconstructed source directory".to_owned(),
+            limitations: vec!["workflow integration test".to_owned()],
+        };
+        let execution = execute_verifier_for_revision(
+            &mut store,
+            &artifacts,
+            &spec,
+            &project,
+            &revision,
+            format!("act_{}", uuid::Uuid::now_v7()),
+            vec![format!("req_{}", uuid::Uuid::now_v7())],
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(execution.outcome, VerifierOutcome::Passed);
+        let loaded = store
+            .load_verified_verifier_execution(&artifacts, &find_evidence_id(&store, &execution.execution_id))
+            .unwrap();
+        assert!(loaded.is_some());
+    }
+
+    fn find_evidence_id(store: &SqliteStore, execution_id: &str) -> String {
+        store
+            .connection
+            .query_row(
+                "SELECT evidence_id FROM verifier_executions WHERE id = ?1",
+                rusqlite::params![execution_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
 }
