@@ -141,7 +141,6 @@ pub enum CoordinatorError {
     Json(#[from] serde_json::Error),
 }
 
-
 fn persist_invocation_report(
     store: &mut SqliteStore,
     run_id: &str,
@@ -155,16 +154,10 @@ fn persist_invocation_report(
             Some(workflow.execution.execution_id.as_str()),
             Some(workflow.evidence_id.as_str()),
         ),
-        InvocationState::WorkflowError { .. } => (
-            VerifierPlanRunEventType::WorkflowError,
-            None,
-            None,
-        ),
-        InvocationState::NotRun { .. } => (
-            VerifierPlanRunEventType::NotRun,
-            None,
-            None,
-        ),
+        InvocationState::WorkflowError { .. } => {
+            (VerifierPlanRunEventType::WorkflowError, None, None)
+        }
+        InvocationState::NotRun { .. } => (VerifierPlanRunEventType::NotRun, None, None),
     };
     store.append_verifier_plan_run_invocation(
         run_id,
@@ -191,8 +184,7 @@ pub fn execute_verifier_plan(
 ) -> Result<VerifierPlanReport, CoordinatorError> {
     plan.validate()?;
     let plan_bytes = canonical_json(plan)?;
-    let plan_json = String::from_utf8(plan_bytes)
-        .map_err(|_| CoordinatorError::InvalidPlan)?;
+    let plan_json = String::from_utf8(plan_bytes).map_err(|_| CoordinatorError::InvalidPlan)?;
     let run_id = format!("vpr_{}", uuid::Uuid::now_v7());
     let materialization_digest = store
         .load_revision_materialization_digest(project_id, revision_id)?
