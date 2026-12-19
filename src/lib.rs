@@ -35,4 +35,7 @@ pub use storage::{
     StoredAssessment, StoredRevisionSource,
 };
 
-pub use source_materialization::{\n    MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,\n    SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,\n};\n
+pub use source_materialization::{
+    MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,
+    SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,
+};
