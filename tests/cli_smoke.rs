@@ -317,6 +317,10 @@ fn cli_runs_verifier_against_captured_materialization() {
     );
     let captured_json: Value = serde_json::from_slice(&captured.stdout).unwrap();
     let revision_id = captured_json["revision_id"].as_str().unwrap();
+    // Remove the current worktree input after capture. A successful verifier
+    // must therefore read the CAS-reconstructed revision, not the live checkout.
+    fs::remove_file(directory.join("tracked.txt"))
+        .expect("live worktree source should be removed after capture");
     let activity_id = format!("act_{}", uuid::Uuid::now_v7());
     let obligation_id = format!("req_{}", uuid::Uuid::now_v7());
     let verifier = run_cli(
