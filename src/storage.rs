@@ -3822,13 +3822,15 @@ mod tests {
         let stderr_artifact = artifacts.put(stderr_bytes).unwrap();
         VerifierExecution {
             execution_id: format!("vex_{}", uuid::Uuid::now_v7()),
-            contract_version: 1,
+            contract_version: DETERMINISTIC_VERIFIER_CONTRACT_VERSION,
             verifier_id: "test.verifier".to_owned(),
             verifier_version: "1.0.0".to_owned(),
             specification_digest: canonical_digest(&serde_json::json!({"spec": 1})).unwrap(),
             project_id: project.clone(),
             revision_id: revision.clone(),
             materialization_digest: materialization.clone(),
+            activity_id: format!("act_{}", uuid::Uuid::now_v7()),
+            obligation_ids: vec![format!("req_{}", uuid::Uuid::now_v7())],
             environment: crate::verifier::VerifierEnvironment {
                 operating_system: std::env::consts::OS.to_owned(),
                 architecture: std::env::consts::ARCH.to_owned(),
@@ -3868,15 +3870,16 @@ mod tests {
         project: &ProjectId,
         revision: &RevisionId,
         outcome: EvidenceOutcome,
+        execution: &VerifierExecution,
     ) -> Evidence {
         Evidence {
             id: format!("evd_{}", uuid::Uuid::now_v7()),
             project_id: project.clone(),
             revision_id: Some(revision.clone()),
-            activity_id: format!("act_{}", uuid::Uuid::now_v7()),
+            activity_id: execution.activity_id.clone(),
             outcome,
             independence: IndependenceLevel::ExternalTool,
-            obligation_ids: vec![format!("req_{}", uuid::Uuid::now_v7())],
+            obligation_ids: execution.obligation_ids.clone(),
             revision_is_known: true,
             supersedes: None,
             supersession_reason: None,
@@ -3898,7 +3901,7 @@ mod tests {
             &materialization,
             VerifierOutcome::Passed,
         );
-        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed, &execution);
         let digest = store
             .append_verifier_execution_evidence(&artifacts, &execution, &evidence)
             .unwrap();
@@ -3933,7 +3936,7 @@ mod tests {
             &materialization,
             VerifierOutcome::Passed,
         );
-        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed, &execution);
         execution.materialization_digest =
             canonical_digest(&serde_json::json!({"wrong": "materialization"})).unwrap();
         assert!(
@@ -3974,11 +3977,11 @@ mod tests {
             &materialization,
             VerifierOutcome::Passed,
         );
-        let first = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        let first = verifier_evidence(&project, &revision, EvidenceOutcome::Passed, &execution);
         store
             .append_verifier_execution_evidence(&artifacts, &execution, &first)
             .unwrap();
-        let second = verifier_evidence(&project, &revision, EvidenceOutcome::Passed);
+        let second = verifier_evidence(&project, &revision, EvidenceOutcome::Passed, &execution);
         assert!(
             store
                 .append_verifier_execution_evidence(&artifacts, &execution, &second)
