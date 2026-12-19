@@ -2,7 +2,8 @@ use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
-    StoredRevisionSource, capture_source, capture_source_materialized,\n    reconstruct_source_materialization, validate_evidence_set,
+    StoredRevisionSource, capture_source, capture_source_materialized,
+    reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -343,6 +344,7 @@ USAGE:
   aseqs init
   aseqs revision add
   aseqs revision capture
+  aseqs revision materialize --revision <revision-id> --destination <new-directory>
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs help
