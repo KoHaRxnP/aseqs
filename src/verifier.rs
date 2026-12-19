@@ -9,6 +9,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     collections::BTreeMap,
     io::Read,
@@ -17,8 +19,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 use thiserror::Error;
 
 pub const DETERMINISTIC_VERIFIER_CONTRACT_VERSION: u32 = 1;

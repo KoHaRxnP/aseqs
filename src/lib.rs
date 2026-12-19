@@ -12,10 +12,6 @@ pub mod storage;
 pub mod verifier;
 pub use canonical::*;
 pub use domain::*;
-pub use policy::*;
-pub use source::{
-    SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized,
-};
 pub use artifact_store::{
     ArtifactInventory, ArtifactInventoryEntry, ArtifactInventoryIntegrity, ArtifactStore,
     ArtifactStoreError, StagingRecoveryDisposition, StagingRecoveryEntry, StagingRecoveryReport,
@@ -29,6 +25,8 @@ pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
     reconstruct_source_materialization,
 };
+pub use policy::*;
+pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
 pub use source_materialization::{
     MaterializedEntryKind, MaterializedSourceEntry, SOURCE_MATERIALIZATION_SCHEMA_VERSION,
     SourceMaterializationError, SourceMaterializationManifest, load_verified_materialization,
