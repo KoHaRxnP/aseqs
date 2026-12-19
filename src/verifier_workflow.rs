@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::{
     artifact_store::ArtifactStore,
+    canonical::ContentDigest,
     domain::{Evidence, EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId},
     materialization_reader::{MaterializationReconstructionError, reconstruct_source_materialization},
     storage::{SqliteStore, StoreError},
@@ -35,6 +36,14 @@ pub enum VerifierWorkflowError {
     InvalidExecutable,
     #[error("temporary verifier workspace could not be created: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Result of a materialization-bound verifier invocation and its persisted Evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifierWorkflowResult {
+    pub execution: VerifierExecution,
+    pub evidence_id: String,
+    pub evidence_payload_digest: ContentDigest,
 }
 
 /// Owns a private temporary parent directory and removes it on drop.
@@ -89,7 +98,7 @@ pub fn execute_verifier_for_revision(
     obligation_ids: Vec<String>,
     supersedes: Option<String>,
     supersession_reason: Option<String>,
-) -> Result<VerifierExecution, VerifierWorkflowError> {
+) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
     spec.validate()?;
     if !spec.executable.is_absolute() {
         return Err(VerifierWorkflowError::InvalidExecutable);
@@ -141,8 +150,13 @@ pub fn execute_verifier_for_revision(
         supersedes,
         supersession_reason,
     };
-    store.append_verifier_execution_evidence(artifacts, &execution, &evidence)?;
-    Ok(execution)
+    let evidence_payload_digest =
+        store.append_verifier_execution_evidence(artifacts, &execution, &evidence)?;
+    Ok(VerifierWorkflowResult {
+        execution,
+        evidence_id: evidence.id,
+        evidence_payload_digest,
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -205,7 +219,7 @@ mod tests {
             scope: "verify reconstructed source directory".to_owned(),
             limitations: vec!["workflow integration test".to_owned()],
         };
-        let execution = execute_verifier_for_revision(
+        let result = execute_verifier_for_revision(
             &mut store,
             &artifacts,
             &spec,
@@ -218,21 +232,12 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(execution.outcome, VerifierOutcome::Passed);
+        assert_eq!(result.execution.outcome, VerifierOutcome::Passed);
         let loaded = store
-            .load_verified_verifier_execution(&artifacts, &find_evidence_id(&store, &execution.execution_id))
-            .unwrap();
-        assert!(loaded.is_some());
-    }
-
-    fn find_evidence_id(store: &SqliteStore, execution_id: &str) -> String {
-        store
-            .connection
-            .query_row(
-                "SELECT evidence_id FROM verifier_executions WHERE id = ?1",
-                rusqlite::params![execution_id],
-                |row| row.get(0),
-            )
+            .load_verified_verifier_execution(&artifacts, &result.evidence_id)
             .unwrap()
+            .unwrap();
+        assert_eq!(loaded.execution, result.execution);
+        assert_eq!(loaded.payload_digest, result.evidence_payload_digest);
     }
 }
