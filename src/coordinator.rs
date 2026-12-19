@@ -494,11 +494,19 @@ mod tests {
             supersedes: None,
             supersession_reason: None,
         };
-        let plan = VerifierPlan {
+        let mut plan = VerifierPlan {
             id: format!("vpl_{}", uuid::Uuid::now_v7()),
             invocations: vec![make_invocation("/bin/true"), make_invocation("/bin/true")],
             stop_on_non_pass: true,
         };
+        plan.invocations[0]
+            .spec
+            .arguments
+            .push("--token=private-argument-value".to_owned());
+        plan.invocations[0].spec.environment.insert(
+            "ASEQS_TEST_SECRET".to_owned(),
+            "private-environment-value".to_owned(),
+        );
         let report =
             execute_verifier_plan(&mut store, &artifacts, &plan, &project, &revision).unwrap();
 
@@ -517,6 +525,10 @@ mod tests {
             .expect("completed plan run should be durable");
         assert!(stored_run.finalized);
         assert_eq!(stored_run.plan_digest, report.plan_digest);
+        let audit_summary = stored_run.plan.to_string();
+        assert!(!audit_summary.contains("private-argument-value"));
+        assert!(!audit_summary.contains("private-environment-value"));
+        assert!(audit_summary.contains("ASEQS_TEST_SECRET"));
         assert_eq!(stored_run.events.len(), 4);
         assert_eq!(
             stored_run.events[1].event_type,
