@@ -66,8 +66,7 @@ impl VerifierPlan {
             invocation.spec.validate()?;
             total_timeout_ms += u128::from(invocation.spec.timeout_ms);
             total_retained_output_bytes +=
-                invocation.spec.max_stdout_bytes as u128
-                    + invocation.spec.max_stderr_bytes as u128;
+                invocation.spec.max_stdout_bytes as u128 + invocation.spec.max_stderr_bytes as u128;
             if total_timeout_ms > MAX_PLAN_TIMEOUT_MS
                 || total_retained_output_bytes > MAX_PLAN_RETAINED_OUTPUT_BYTES
             {
@@ -282,7 +281,10 @@ mod tests {
             invocations: vec![first, second],
             stop_on_non_pass: false,
         };
-        assert!(matches!(plan.validate(), Err(CoordinatorError::InvalidPlan)));
+        assert!(matches!(
+            plan.validate(),
+            Err(CoordinatorError::InvalidPlan)
+        ));
     }
 
     #[test]
@@ -295,7 +297,10 @@ mod tests {
             invocations: vec![item],
             stop_on_non_pass: false,
         };
-        assert!(matches!(plan.validate(), Err(CoordinatorError::InvalidPlan)));
+        assert!(matches!(
+            plan.validate(),
+            Err(CoordinatorError::InvalidPlan)
+        ));
     }
 
     #[test]
@@ -305,7 +310,10 @@ mod tests {
             invocations: (0..=MAX_PLAN_INVOCATIONS).map(|_| invocation()).collect(),
             stop_on_non_pass: false,
         };
-        assert!(matches!(plan.validate(), Err(CoordinatorError::InvalidPlan)));
+        assert!(matches!(
+            plan.validate(),
+            Err(CoordinatorError::InvalidPlan)
+        ));
     }
 
     #[test]
