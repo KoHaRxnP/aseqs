@@ -144,10 +144,19 @@ invocation persists its own immutable Evidence; a later failure does not roll
 back earlier Evidence. The report includes the canonical plan digest and an
 explicit result for every invocation.
 
+Before any process starts, the coordinator enforces hard per-plan ceilings:
+64 invocations, 30 minutes summed declared verifier timeouts, and 64 MiB summed
+retained stdout/stderr limits. The timeout sum is not a strict plan wall-clock
+deadline; setup and persistence add overhead. Output limits bound retained CAS
+bytes while child streams are drained. These conservative limits are currently
+fixed defaults.
+
 The coordinator is not a transaction across all invocations and does not yet
-persist a separate plan ledger record. Parallel execution is intentionally
-deferred until concurrency, resource budgets, cancellation, and deterministic
-failure ordering have explicit contracts.
+persist a separate append-only plan ledger. A crash may leave a prefix of
+invocation Evidence persisted without a durable plan-run record. Parallel
+execution remains deferred until cancellation, global deadlines, aggregate
+process-tree management, and deterministic scheduling have explicit contracts.
+See [the verifier coordinator contract](docs/architecture/verifier-coordinator.md).
 
 Prepare a policy JSON document using the current Rust `Policy` representation:
 
