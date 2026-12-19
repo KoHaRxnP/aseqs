@@ -16,7 +16,8 @@ use crate::{
     },
     evaluator::{
         Assessment, EvaluationError, assessment_digest, assessment_input_digest,
-        assessment_input_digest_with_materialization, assessment_input_digest_with_source, evaluate,
+        assessment_input_digest_with_materialization, assessment_input_digest_with_source,
+        evaluate,
     },
     policy::{Policy, PolicyError},
     source::SourceSnapshot,
@@ -2503,11 +2504,11 @@ impl SqliteStore {
         materialization_digest: &ContentDigest,
         evidence: &[Evidence],
     ) -> Result<StoredAssessment, StoreError> {
-        let source = self
-            .load_revision_source(project_id, revision_id)?
-            .ok_or(StoreError::InvalidInput(
-                "assessment revision has no captured source identity",
-            ))?;
+        let source =
+            self.load_revision_source(project_id, revision_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "assessment revision has no captured source identity",
+                ))?;
         let stored_materialization = self
             .load_revision_materialization_digest(project_id, revision_id)?
             .ok_or(StoreError::InvalidInput(
@@ -2549,12 +2550,20 @@ impl SqliteStore {
             ));
         }
         let input_digest = match (&source_digest, &materialization_digest) {
-            (Some(source), Some(materialization)) =>
-                assessment_input_digest_with_materialization(
-                    policy, project_id, revision_id, source, materialization, evidence,
-                )?,
+            (Some(source), Some(materialization)) => assessment_input_digest_with_materialization(
+                policy,
+                project_id,
+                revision_id,
+                source,
+                materialization,
+                evidence,
+            )?,
             (Some(source), None) => assessment_input_digest_with_source(
-                policy, project_id, revision_id, source, evidence,
+                policy,
+                project_id,
+                revision_id,
+                source,
+                evidence,
             )?,
             (None, None) => assessment_input_digest(policy, project_id, revision_id, evidence)?,
             (None, Some(_)) => unreachable!("validated above"),
@@ -2783,31 +2792,51 @@ impl SqliteStore {
             evidence.push(decode_verified_evidence(&payload, &digest)?);
         }
         validate_evidence_set(&evidence)?;
-        let parsed_source_digest = row.8.as_ref().map(|value| {
-            ContentDigest::parse(value.clone()).map_err(|_| {
-                StoreError::InvalidInput("stored assessment source digest is invalid")
+        let parsed_source_digest = row
+            .8
+            .as_ref()
+            .map(|value| {
+                ContentDigest::parse(value.clone()).map_err(|_| {
+                    StoreError::InvalidInput("stored assessment source digest is invalid")
+                })
             })
-        }).transpose()?;
-        let parsed_materialization_digest = row.10.as_ref().map(|value| {
-            ContentDigest::parse(value.clone()).map_err(|_| {
-                StoreError::InvalidInput("stored assessment materialization digest is invalid")
+            .transpose()?;
+        let parsed_materialization_digest = row
+            .10
+            .as_ref()
+            .map(|value| {
+                ContentDigest::parse(value.clone()).map_err(|_| {
+                    StoreError::InvalidInput("stored assessment materialization digest is invalid")
+                })
             })
-        }).transpose()?;
+            .transpose()?;
         let actual_input_digest = match (&parsed_source_digest, &parsed_materialization_digest) {
-            (Some(source), Some(materialization)) =>
-                assessment_input_digest_with_materialization(
-                    &policy, &assessment.project_id, &assessment.revision_id,
-                    source, materialization, &evidence,
-                )?,
+            (Some(source), Some(materialization)) => assessment_input_digest_with_materialization(
+                &policy,
+                &assessment.project_id,
+                &assessment.revision_id,
+                source,
+                materialization,
+                &evidence,
+            )?,
             (Some(source), None) => assessment_input_digest_with_source(
-                &policy, &assessment.project_id, &assessment.revision_id, source, &evidence,
+                &policy,
+                &assessment.project_id,
+                &assessment.revision_id,
+                source,
+                &evidence,
             )?,
             (None, None) => assessment_input_digest(
-                &policy, &assessment.project_id, &assessment.revision_id, &evidence,
+                &policy,
+                &assessment.project_id,
+                &assessment.revision_id,
+                &evidence,
             )?,
-            (None, Some(_)) => return Err(StoreError::InvalidInput(
-                "assessment materialization binding has no source binding",
-            )),
+            (None, Some(_)) => {
+                return Err(StoreError::InvalidInput(
+                    "assessment materialization binding has no source binding",
+                ));
+            }
         };
         if actual_input_digest.as_str() != row.2 {
             return Err(StoreError::InputDigestMismatch(assessment_id.to_owned()));
@@ -3382,16 +3411,18 @@ mod tests {
                 .is_err()
         );
         let mismatched_assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
-        assert!(store
-            .assess_and_store_materialized(
-                &mismatched_assessment_id,
-                &policy,
-                &project,
-                &revision,
-                &different,
-                &[],
-            )
-            .is_err());
+        assert!(
+            store
+                .assess_and_store_materialized(
+                    &mismatched_assessment_id,
+                    &policy,
+                    &project,
+                    &revision,
+                    &different,
+                    &[],
+                )
+                .is_err()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
