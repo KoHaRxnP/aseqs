@@ -94,6 +94,60 @@ tree is writable during execution. Use only trusted verifier executables until
 platform-specific isolation is implemented. A timeout or process launch failure
 is recorded as inconclusive, never as a pass.
 
+### Coordinate multiple verifiers
+
+A plan JSON file contains an ordered list of invocations. Each invocation has its
+own verifier specification, activity ID, and obligation IDs:
+
+```json
+{
+  "id": "vpl_<uuid-v7>",
+  "stop_on_non_pass": true,
+  "invocations": [
+    {
+      "id": "vin_<uuid-v7>",
+      "spec": {
+        "id": "project.unit-tests",
+        "version": "1.0.0",
+        "executable": "/absolute/path/to/test-runner",
+        "arguments": ["--all"],
+        "environment": {},
+        "timeout_ms": 120000,
+        "max_stdout_bytes": 1048576,
+        "max_stderr_bytes": 1048576,
+        "scope": "Run unit tests",
+        "limitations": ["Does not establish production runtime behavior"]
+      },
+      "activity_id": "act_<uuid-v7>",
+      "obligation_ids": ["req_<uuid-v7>"],
+      "supersedes": null,
+      "supersession_reason": null
+    }
+  ]
+}
+```
+
+Execute the plan with:
+
+```sh
+./target/release/aseqs verifier plan \
+  --revision <revision-id> \
+  --plan verifier-plan.json
+```
+
+The v1 coordinator executes invocations sequentially in declared order. With
+`stop_on_non_pass: true`, it stops after the first workflow error or non-passing
+execution and marks remaining invocations as `not_run`. Otherwise it continues
+and records each workflow error without discarding prior results. Each completed
+invocation persists its own immutable Evidence; a later failure does not roll
+back earlier Evidence. The report includes the canonical plan digest and an
+explicit result for every invocation.
+
+The coordinator is not a transaction across all invocations and does not yet
+persist a separate plan ledger record. Parallel execution is intentionally
+deferred until concurrency, resource budgets, cancellation, and deterministic
+failure ordering have explicit contracts.
+
 Prepare a policy JSON document using the current Rust `Policy` representation:
 
 ```json
