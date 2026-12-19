@@ -18,7 +18,7 @@ Recognize canonical Git LFS pointer documents in included regular files and repr
 Recognition must be conservative and fail-safe:
 - Require the canonical LFS pointer version declaration.
 - Require exactly one oid sha256 field with a 64-character lowercase hexadecimal digest and exactly one valid non-negative decimal size field.
-- Permit documented extension fields without treating arbitrary text files as pointers.
+- Permit canonical extension keys of the form `ext-<single-digit-priority>-<name>` with a `sha256:<64 lowercase hex>` value. Extension records must be unique and remain in canonical key order.
 - If a file resembles but does not satisfy the pointer grammar, capture it as an ordinary file; never infer an LFS object from a filename, .gitattributes alone, or a partial match.
 - Preserve the exact pointer bytes in the manifest identity so extension changes and line-ending changes remain observable.
 
@@ -32,5 +32,5 @@ An explicit future hydration/verification workflow may verify an object already 
 - A source digest identifies the pointer document present in the worktree, not the referenced LFS payload.
 - Consumers can distinguish unresolved LFS pointers from ordinary file contents.
 - Builds that require hydrated LFS content need a separate, explicit input-provenance step before ASEQS can claim those payload bytes were covered.
-- The manifest record-kind change requires a workspace-manifest version bump if it changes the interpretation of existing v2 records. Historical v1/v2 digests remain immutable and must never be reinterpreted.
+- The manifest record-kind change uses `ASEQS-WORKSPACE-SNAPSHOT-v3`; historical v1/v2 digests remain immutable and must never be reinterpreted. Historical v1/v2 digests remain immutable and must never be reinterpreted.
 - Tests must cover canonical pointers, extension fields, malformed pointer-like files, exact-byte sensitivity, and the absence of network or cache mutation during capture.
