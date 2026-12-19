@@ -778,6 +778,16 @@ pub struct StoredVerifierPlanRunEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifierPlanRunInvocationEvent {
+    pub ordinal: u64,
+    pub invocation_id: String,
+    pub event_type: VerifierPlanRunEventType,
+    pub payload: serde_json::Value,
+    pub execution_id: Option<String>,
+    pub evidence_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredVerifierPlanRun {
     pub run_id: String,
     pub plan_id: String,
@@ -2716,13 +2726,14 @@ impl SqliteStore {
     pub fn append_verifier_plan_run_invocation(
         &mut self,
         run_id: &str,
-        ordinal: u64,
-        invocation_id: &str,
-        event_type: VerifierPlanRunEventType,
-        payload: &serde_json::Value,
-        execution_id: Option<&str>,
-        evidence_id: Option<&str>,
+        event: &VerifierPlanRunInvocationEvent,
     ) -> Result<StoredVerifierPlanRunEvent, StoreError> {
+        let ordinal = event.ordinal;
+        let invocation_id = event.invocation_id.as_str();
+        let event_type = event.event_type;
+        let payload = &event.payload;
+        let execution_id = event.execution_id.as_deref();
+        let evidence_id = event.evidence_id.as_deref();
         validate_prefixed_uuid(run_id, "vpr")?;
         validate_prefixed_uuid(invocation_id, "vin")?;
         if !matches!(
@@ -2751,14 +2762,14 @@ impl SqliteStore {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let run: Option<(String, String, String)> = tx
+        let run: Option<String> = tx
             .query_row(
-                "SELECT plan_json, project_id, revision_id FROM verifier_plan_runs WHERE run_id = ?1",
+                "SELECT plan_json FROM verifier_plan_runs WHERE run_id = ?1",
                 params![run_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| row.get(0),
             )
             .optional()?;
-        let Some((plan_json, project_id, revision_id)) = run else {
+        let Some(plan_json) = run else {
             return Err(StoreError::InvalidInput("unknown verifier plan run"));
         };
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
