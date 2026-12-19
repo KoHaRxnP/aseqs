@@ -170,6 +170,22 @@ fn status_code(status: ExitStatus) -> Option<i32> {
     status.code()
 }
 
+#[cfg(unix)]
+fn terminate_process_group(process_id: u32) -> std::io::Result<()> {
+    // SAFETY: process_group(0) assigned this child a fresh process group.
+    // A negative PID targets only that verifier-owned process group.
+    let result = unsafe { libc::kill(-(process_id as i32), libc::SIGKILL) };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
 /// Execute a verifier in the supplied CAS-reconstructed source directory.
 /// The caller is responsible for ensuring that directory corresponds to the
 /// supplied materialization digest; the result records that asserted binding.
@@ -257,21 +273,15 @@ pub fn execute_verifier(
     let deadline = started + Duration::from_millis(spec.timeout_ms);
     let (status, timed_out) = loop {
         if let Some(status) = child.try_wait()? {
+            // The direct process may exit while background descendants still hold
+            // the output pipes open. The verifier owns the whole Unix process group.
+            #[cfg(unix)]
+            terminate_process_group(child.id())?;
             break (status, false);
         }
         if Instant::now() >= deadline {
             #[cfg(unix)]
-            {
-                // SAFETY: process_group(0) assigned this child a fresh process group.
-                // A negative PID targets only that verifier-owned process group.
-                let result = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-                if result != 0 {
-                    let error = std::io::Error::last_os_error();
-                    if error.raw_os_error() != Some(libc::ESRCH) {
-                        return Err(error.into());
-                    }
-                }
-            }
+            terminate_process_group(child.id())?;
             #[cfg(not(unix))]
             child.kill()?;
             break (child.wait()?, true);
@@ -409,6 +419,18 @@ mod tests {
         let result =
             execute_verifier(&cas, &verifier, dir.path(), &project, &revision, &digest).unwrap();
         assert_eq!(result.outcome, VerifierOutcome::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normal_exit_terminates_descendants_holding_output_pipes() {
+        let (dir, cas, project, revision, digest) = setup();
+        let verifier = spec("sleep 30 & exit 0");
+        let started = Instant::now();
+        let result =
+            execute_verifier(&cas, &verifier, dir.path(), &project, &revision, &digest).unwrap();
+        assert_eq!(result.outcome, VerifierOutcome::Passed);
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
