@@ -482,6 +482,25 @@ mod tests {
                 .all(|item| matches!(&item.state, InvocationState::Completed { .. }))
         );
         assert_eq!(store.load_evidence(&project).unwrap().len(), 2);
+        let stored_run = store
+            .load_verifier_plan_run(&report.run_id)
+            .unwrap()
+            .expect("completed plan run should be durable");
+        assert!(stored_run.finalized);
+        assert_eq!(stored_run.plan_digest, report.plan_digest);
+        assert_eq!(stored_run.events.len(), 4);
+        assert_eq!(
+            stored_run.events[1].event_type,
+            VerifierPlanRunEventType::Completed
+        );
+        assert_eq!(
+            stored_run.events[2].event_type,
+            VerifierPlanRunEventType::Completed
+        );
+        assert_eq!(
+            stored_run.events[3].event_type,
+            VerifierPlanRunEventType::Finalized
+        );
 
         let fail_fast_plan = VerifierPlan {
             id: format!("vpl_{}", uuid::Uuid::now_v7()),
@@ -502,5 +521,19 @@ mod tests {
             InvocationState::NotRun { .. }
         ));
         assert_eq!(store.load_evidence(&project).unwrap().len(), 3);
+        let stopped_run = store
+            .load_verifier_plan_run(&stopped.run_id)
+            .unwrap()
+            .expect("fail-fast plan run should be durable");
+        assert!(stopped_run.finalized);
+        assert_eq!(stopped_run.events.len(), 4);
+        assert_eq!(
+            stopped_run.events[1].event_type,
+            VerifierPlanRunEventType::Completed
+        );
+        assert_eq!(
+            stopped_run.events[2].event_type,
+            VerifierPlanRunEventType::NotRun
+        );
     }
 }
