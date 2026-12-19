@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::{
     artifact_store::{ArtifactStore, ArtifactStoreError},
-    canonical::{canonical_json, ContentDigest, CanonicalizationError},
+    canonical::{CanonicalizationError, ContentDigest, canonical_json},
 };
 
 pub const SOURCE_MATERIALIZATION_SCHEMA_VERSION: u32 = 1;
@@ -89,7 +89,10 @@ impl SourceMaterializationManifest {
             )));
         }
         if !matches!(self.head_commit.len(), 40 | 64)
-            || !self.head_commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !self
+                .head_commit
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
         {
             return Err(SourceMaterializationError::InvalidManifest(
                 "HEAD commit is not a canonical Git object ID".to_owned(),
@@ -102,7 +105,10 @@ impl SourceMaterializationManifest {
             if entry.path.is_empty()
                 || entry.path.starts_with('/')
                 || entry.path.contains('\\')
-                || entry.path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+                || entry
+                    .path
+                    .split('/')
+                    .any(|part| part.is_empty() || part == "." || part == "..")
             {
                 return Err(SourceMaterializationError::InvalidManifest(format!(
                     "unsafe entry path {:?}",
@@ -111,7 +117,10 @@ impl SourceMaterializationManifest {
             }
             if previous.is_some_and(|path| path >= entry.path.as_str())
                 || !paths.insert(entry.path.as_str())
-                || entry.path.split_once('/').is_some_and(|(parent, _)| paths.contains(parent))
+                || entry
+                    .path
+                    .split_once('/')
+                    .is_some_and(|(parent, _)| paths.contains(parent))
             {
                 return Err(SourceMaterializationError::InvalidManifest(
                     "entries must have unique paths in strict lexical order".to_owned(),
@@ -265,8 +274,7 @@ mod tests {
             schema_version: SOURCE_MATERIALIZATION_SCHEMA_VERSION,
             head_commit: "a".repeat(40),
             workspace_digest: digest_bytes(b"workspace"),
-            entries: vec![
-                MaterializedSourceEntry {
+            entries: vec![MaterializedSourceEntry {
                     path: "../escape".to_owned(),
                     kind: MaterializedEntryKind::File,
                     content_digest: Some(digest_bytes(b"x")),
@@ -275,8 +283,7 @@ mod tests {
                     gitlink_commit: None,
                     child_workspace_digest: None,
                     child_manifest_digest: None,
-                },
-            ],
+            }],
         };
         assert!(manifest.validate().is_err());
     }
