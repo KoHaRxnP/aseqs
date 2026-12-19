@@ -46,7 +46,7 @@ The report includes a unique `vpr_` run identifier, plan identifier, canonical p
 
 ## Durable run ledger
 
-Migration 12 adds two append-only tables:
+Migrations 12–13 add two append-only tables and their digest/binding safeguards:
 
 - `verifier_plan_runs` stores a canonical, redacted audit summary, the digest of the complete original plan, plan identity, target project/revision, and immutable materialization digest. A separate digest verifies the stored summary.
 - `verifier_plan_run_events` stores a `started` event, one ordered event per invocation, and a `finalized` event containing the final report and its digest.
