@@ -371,5 +371,4 @@ mod tests {
         invalid.entries[0].child_manifest_digest = None;
         assert!(invalid.validate().is_err());
     }
-
 }
