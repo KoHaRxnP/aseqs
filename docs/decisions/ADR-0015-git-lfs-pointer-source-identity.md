@@ -32,5 +32,5 @@ An explicit future hydration/verification workflow may verify an object already 
 - A source digest identifies the pointer document present in the worktree, not the referenced LFS payload.
 - Consumers can distinguish unresolved LFS pointers from ordinary file contents.
 - Builds that require hydrated LFS content need a separate, explicit input-provenance step before ASEQS can claim those payload bytes were covered.
-- The manifest record-kind change uses `ASEQS-WORKSPACE-SNAPSHOT-v3`; historical v1/v2 digests remain immutable and must never be reinterpreted. Historical v1/v2 digests remain immutable and must never be reinterpreted.
+- The manifest record-kind change uses `ASEQS-WORKSPACE-SNAPSHOT-v3`; historical v1/v2 digests remain immutable and must never be reinterpreted.
 - Tests must cover canonical pointers, extension fields, malformed pointer-like files, exact-byte sensitivity, and the absence of network or cache mutation during capture.
