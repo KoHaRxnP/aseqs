@@ -2774,7 +2774,7 @@ impl SqliteStore {
                             "verifier output CAS bytes do not match execution metadata".to_owned(),
                         ));
                     }
-                    expected.insert(role, (digest.clone(), size));
+                    expected.insert(role.to_owned(), (digest.clone(), size));
                 }
                 (None, None) => {}
                 _ => {
