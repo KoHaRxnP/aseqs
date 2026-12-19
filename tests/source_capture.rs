@@ -189,6 +189,7 @@ fn add_submodule(parent: &std::path::Path, child: &std::path::Path, path: &str) 
     run_git_allow_file(parent, &["submodule", "add", child_url, path]);
     git(parent, &["add", ".gitmodules", path]);
     git(parent, &["commit", "-qm", "add submodule"]);
+    run_git_allow_file(parent, &["submodule", "update", "--init", "--recursive"]);
 }
 
 #[test]
