@@ -258,5 +258,12 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.execution, result.execution);
         assert_eq!(loaded.payload_digest, result.evidence_payload_digest);
+        let persisted_evidence = store.load_evidence(&project).unwrap();
+        let persisted_evidence = persisted_evidence
+            .iter()
+            .find(|item| item.id == result.evidence_id)
+            .unwrap();
+        assert_eq!(persisted_evidence.activity_id, loaded.execution.activity_id);
+        assert_eq!(persisted_evidence.obligation_ids, loaded.execution.obligation_ids);
     }
 }
