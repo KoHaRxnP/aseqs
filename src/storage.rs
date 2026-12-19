@@ -2543,7 +2543,7 @@ impl SqliteStore {
                 (Some(digest), Some(output)) => {
                     artifacts.verify_with_lock(&lifecycle, digest)?;
                     let size = artifacts.size_with_lock(&lifecycle, digest)?;
-                    if size != output.retained_bytes as u64 {
+                    if size != output.retained_bytes as u64 || digest != output.digest {
                         return Err(StoreError::VerifierEvidenceMismatch(
                             "captured output size does not match its CAS object".to_owned(),
                         ));
