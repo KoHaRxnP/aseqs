@@ -300,6 +300,7 @@ pub fn execute_verifier_plan(
         }
 
         let ordinal = (reports.len()) as u64;
+        store.start_verifier_plan_run_invocation(&run_id, ordinal, &invocation.id)?;
         let mut completion_event_persisted = false;
         match execute_verifier_for_plan_invocation(
             store,
