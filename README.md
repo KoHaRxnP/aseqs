@@ -220,7 +220,14 @@ Analyze an explicitly ordered history of at least two persisted assessments:
 
 ```sh
 ./target/release/aseqs trend <assessment-id> <assessment-id> [<assessment-id>...]
+./target/release/aseqs trend --history
+./target/release/aseqs trend --history --limit 50
 ```
+
+History mode automatically selects the latest project assessments from the
+SQLite append-only insertion sequence (default 20, valid range 2–1000), then
+analyzes them oldest to newest. This is local database ordering, not a wall-clock
+timestamp; explicit IDs remain available when a caller needs a chosen sequence.
 
 The trend report summarizes obligation states without collapsing them into a
 single score, tracks accepted Evidence independence classifications and policy
