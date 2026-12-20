@@ -60,18 +60,18 @@ pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
     reconstruct_source_materialization,
 };
+pub use notification::{
+    NOTIFICATION_ENVELOPE_VERSION, NotificationDeliveryAttempt, NotificationDeliveryClaim,
+    NotificationDeliveryOutcome, NotificationDeliveryStart, NotificationDestination,
+    NotificationEnvelope, NotificationError, NotificationIntent, NotificationPolicy,
+    notification_title, plan_notification_intents,
+};
 pub use notification_adapter::{
     MAX_NOTIFICATION_RETRY_HINT_SECONDS, MAX_PROVIDER_RECEIPT_BYTES,
     NOTIFICATION_ADAPTER_PROTOCOL, NOTIFICATION_ADAPTER_PROTOCOL_VERSION,
     NotificationAdapterError, NotificationAdapterRequest, NotificationAdapterResponse,
     NotificationAdapterResult, notification_adapter_outcome,
     validate_notification_adapter_response,
-};
-pub use notification::{
-    NOTIFICATION_ENVELOPE_VERSION, NotificationDeliveryAttempt, NotificationDeliveryClaim,
-    NotificationDeliveryOutcome, NotificationDeliveryStart, NotificationDestination,
-    NotificationEnvelope, NotificationError, NotificationIntent, NotificationPolicy,
-    notification_title, plan_notification_intents,
 };
 pub use policy::*;
 pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};

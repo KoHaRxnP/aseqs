@@ -86,12 +86,12 @@ pub struct NotificationAdapterResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum NotificationAdapterResult {
-    Delivered { provider_receipt: Option<String> },
+    Delivered {\n        provider_receipt: Option<String>,\n    },
     RetryableFailure {
         code: String,
         retry_after_seconds: u64,
     },
-    PermanentFailure { code: String },
+    PermanentFailure {\n        code: String,\n    },
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -256,10 +256,16 @@ mod tests {
         let result = response(NotificationAdapterResult::Delivered {
             provider_receipt: Some("receipt_123".into()),
         });
-        assert!(validate_notification_adapter_response(
-            &result, "example.webhook", "1.2.3", "corr_01", &intent()
-        )
-        .is_ok());
+        assert!(
+            validate_notification_adapter_response(
+                &result,
+                "example.webhook",
+                "1.2.3",
+                "corr_01",
+                &intent()
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -270,7 +276,11 @@ mod tests {
         result.idempotency_key = "other".into();
         assert_eq!(
             validate_notification_adapter_response(
-                &result, "example.webhook", "1.2.3", "corr_01", &intent()
+                &result,
+                "example.webhook",
+                "1.2.3",
+                "corr_01",
+                &intent()
             ),
             Err(NotificationAdapterError::CorrelationMismatch)
         );
@@ -284,7 +294,11 @@ mod tests {
         });
         assert_eq!(
             validate_notification_adapter_response(
-                &retry, "example.webhook", "1.2.3", "corr_01", &intent()
+                &retry,
+                "example.webhook",
+                "1.2.3",
+                "corr_01",
+                &intent()
             ),
             Err(NotificationAdapterError::InvalidResult)
         );
@@ -293,7 +307,11 @@ mod tests {
         });
         assert_eq!(
             validate_notification_adapter_response(
-                &permanent, "example.webhook", "1.2.3", "corr_01", &intent()
+                &permanent,
+                "example.webhook",
+                "1.2.3",
+                "corr_01",
+                &intent()
             ),
             Err(NotificationAdapterError::InvalidResult)
         );
