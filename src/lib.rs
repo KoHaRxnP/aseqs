@@ -2,6 +2,7 @@
 //! Evaluation remains pure: no filesystem, network, wall-clock, or model calls.
 pub mod artifact_store;
 pub mod canonical;
+pub mod comparison;
 pub mod coordinator;
 pub mod domain;
 pub mod evaluator;
@@ -17,6 +18,10 @@ pub use artifact_store::{
     ArtifactStoreError, StagingRecoveryDisposition, StagingRecoveryEntry, StagingRecoveryReport,
 };
 pub use canonical::*;
+pub use comparison::{
+    AssessmentComparison, AssessmentComparisonSnapshot, ChangeDirection, EvidenceDelta,
+    GateChange, ObligationChange, SupersededEvidenceChange, compare_assessments,
+};
 pub use coordinator::{
     CoordinatorError, InvocationReport, InvocationState, VerifierInvocation, VerifierPlan,
     VerifierPlanRecoveryReport, VerifierPlanReport, execute_verifier_plan,
