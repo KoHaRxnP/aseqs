@@ -4973,6 +4973,47 @@ impl SqliteStore {
         })
     }
 
+    /// Load the exact policy and evidence set used by a persisted assessment.
+    /// load_assessment performs digest, binding, and evaluator-recomputation checks first.
+    pub fn load_assessment_comparison_snapshot(
+        &self,
+        assessment_id: &str,
+    ) -> Result<crate::comparison::AssessmentComparisonSnapshot, StoreError> {
+        let stored = self.load_assessment(assessment_id)?;
+        let policy_json: String = self.connection.query_row(
+            "SELECT payload_json FROM policies WHERE policy_id = ?1 AND digest = ?2",
+            params![stored.assessment.policy_id, stored.policy_digest.as_str()],
+            |row| row.get(0),
+        )?;
+        let policy: Policy = serde_json::from_str(&policy_json)?;
+        if canonical_digest(&policy)? != stored.policy_digest {
+            return Err(StoreError::PolicyDigestMismatch(assessment_id.to_owned()));
+        }
+
+        let mut statement = self.connection.prepare(
+            "SELECT e.payload_json, e.payload_digest
+             FROM evidence e
+             JOIN assessment_evidence ae ON ae.evidence_id = e.id
+             WHERE ae.assessment_id = ?1
+             ORDER BY e.id ASC",
+        )?;
+        let rows = statement.query_map(params![assessment_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut evidence = Vec::new();
+        for row in rows {
+            let (payload, digest) = row?;
+            evidence.push(decode_verified_evidence(&payload, &digest)?);
+        }
+        validate_evidence_set(&evidence)?;
+
+        Ok(crate::comparison::AssessmentComparisonSnapshot {
+            stored,
+            policy,
+            evidence,
+        })
+    }
+
     /// Load an assessment only after verifying every linked CAS artifact and
     /// every deterministic verifier execution referenced by its input evidence.
     pub fn load_verified_assessment(
