@@ -8,6 +8,7 @@ pub mod coordinator;
 pub mod domain;
 pub mod evaluator;
 pub mod explanation;
+pub mod incident;
 pub mod materialization_reader;
 pub mod policy;
 pub mod source;
@@ -46,6 +47,10 @@ pub use explanation::{
     EvidenceDisposition, EvidenceTrace, GateExplanation, ObligationExplanation, OverallDirection,
     PolicyObligationChange, QualityChangeExplanation, QualityChangeSummary, ReasonExplanation,
     explain_assessment_change,
+};
+pub use incident::{
+    IncidentError, IncidentEvent, IncidentEventAction, IncidentProjection, IncidentStatus,
+    alert_fingerprint, match_alerts_to_incidents, project_incident,
 };
 pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
