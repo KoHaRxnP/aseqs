@@ -19,7 +19,8 @@ pub use artifact_store::{
 pub use canonical::*;
 pub use coordinator::{
     CoordinatorError, InvocationReport, InvocationState, VerifierInvocation, VerifierPlan,
-    VerifierPlanReport, execute_verifier_plan,
+    VerifierPlanRecoveryReport, VerifierPlanReport, execute_verifier_plan,
+    recover_interrupted_verifier_plan_run,
 };
 pub use domain::*;
 pub use evaluator::{
@@ -45,7 +46,8 @@ pub use storage::{
     ArtifactLink, ArtifactRetirementEvent, ArtifactRetirementRecoveryFailure,
     ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
     StoredAssessment, StoredRevisionSource, StoredVerifierExecution, StoredVerifierPlanRun,
-    StoredVerifierPlanRunEvent, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent,
+    StoredVerifierPlanRunEvent, StoredVerifierPlanRunRecovery, VerifierPlanRunEventType,
+    VerifierPlanRunInvocationEvent,
 };
 pub use verifier::{
     CapturedOutput, DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierEnvironment, VerifierError,
