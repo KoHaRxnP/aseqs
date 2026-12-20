@@ -573,6 +573,8 @@ pub enum StoreError {
     EvidencePayloadMismatch(String),
     #[error("stored assessment digest does not match its payload: {0}")]
     AssessmentDigestMismatch(String),
+    #[error("stored assessment does not match deterministic evaluation of its inputs: {0}")]
+    AssessmentEvaluationMismatch(String),
     #[error("stored evidence digest does not match its payload: {0}")]
     EvidenceDigestMismatch(String),
     #[error("stored verifier execution digest does not match its payload: {0}")]
@@ -4822,6 +4824,17 @@ impl SqliteStore {
             evidence.push(decode_verified_evidence(&payload, &digest)?);
         }
         validate_evidence_set(&evidence)?;
+        let recomputed_assessment = evaluate(
+            &policy,
+            &assessment.project_id,
+            &assessment.revision_id,
+            &evidence,
+        )?;
+        if recomputed_assessment != assessment {
+            return Err(StoreError::AssessmentEvaluationMismatch(
+                assessment_id.to_owned(),
+            ));
+        }
         let parsed_source_digest = row
             .8
             .as_ref()
@@ -5854,6 +5867,46 @@ mod tests {
             .unwrap();
         assert_eq!(saved.assessment.gates[0].state, GateState::Pass);
         assert_eq!(store.load_assessment(&id).unwrap(), saved);
+    }
+
+    #[test]
+    fn assessment_load_rejects_digest_consistent_but_semantically_tampered_result() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+        let id = format!("ast_{}", uuid::Uuid::now_v7());
+        store
+            .assess_and_store(
+                &id,
+                &policy,
+                &project,
+                &revision,
+                std::slice::from_ref(&item),
+            )
+            .unwrap();
+
+        let mut tampered = store.load_assessment(&id).unwrap().assessment;
+        tampered.gates[0].state = GateState::Fail;
+        let payload = String::from_utf8(canonical_json(&tampered).unwrap()).unwrap();
+        let digest = assessment_digest(&tampered).unwrap();
+        store
+            .connection
+            .execute_batch("DROP TRIGGER assessments_no_update;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE assessments SET payload_json = ?1, output_digest = ?2 WHERE id = ?3",
+                params![payload, digest.as_str(), id],
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.load_assessment(&id),
+            Err(StoreError::AssessmentEvaluationMismatch(_))
+        ));
     }
 
     #[test]
