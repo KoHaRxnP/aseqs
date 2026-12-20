@@ -7421,7 +7421,8 @@ mod tests {
             create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 2);
 
         for (ordinal, invocation_id) in invocation_ids.iter().enumerate() {
-            store.start_verifier_plan_run_invocation(&run_id, ordinal as u64, invocation_id)
+            store
+                .start_verifier_plan_run_invocation(&run_id, ordinal as u64, invocation_id)
                 .unwrap();
             store
                 .append_verifier_plan_run_invocation(
