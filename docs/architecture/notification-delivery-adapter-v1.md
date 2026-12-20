@@ -91,10 +91,12 @@ JSON parsing, stdout/stderr byte limits, timeout, and process cleanup.
 ## 7. Current implementation boundary
 
 Implemented: typed request/response contract, strict response validation,
-safe machine-code outcome mapping, and unit tests.
+safe machine-code outcome mapping, bounded subprocess host, injected
+credential-resolver interface, outbox-backed single-item dispatcher, and unit
+tests.
 
-Not implemented: credential resolver, subprocess launcher, OS sandboxing,
-network provider adapters, automatic dispatch worker, and CLI dispatch commands.
+Not implemented: production credential-store integration, OS sandboxing,
+network provider adapters, background worker loop, and CLI dispatch commands.
 
 ## 8. Subprocess host implementation
 
@@ -122,7 +124,9 @@ one adapter process, and commits the validated result through
 `complete_notification_delivery`. The caller supplies the worker ID and
 current Unix timestamp; the dispatcher does not read the system clock.
 
-The dispatcher applies a bounded retry policy. Adapter-provided retry hints are
+Before claiming work, the dispatcher validates every configured adapter
+specification and requires the lease budget to exceed its timeout by a small
+completion margin. The dispatcher applies a bounded retry policy. Adapter-provided retry hints are
 used only after protocol validation; process-level transient failures use a
 deterministic exponential delay capped at one hour. Configuration and protocol
 failures become permanent failures. Once the configured maximum attempt count
