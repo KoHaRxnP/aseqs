@@ -61,6 +61,7 @@ pub use materialization_reader::{
 };
 pub use notification::{
     NOTIFICATION_ENVELOPE_VERSION, NotificationDestination, NotificationEnvelope,
+    NotificationDeliveryAttempt, NotificationDeliveryClaim, NotificationDeliveryOutcome,
     NotificationError, NotificationIntent, NotificationPolicy, notification_title,
     plan_notification_intents,
 };
