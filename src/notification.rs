@@ -66,7 +66,7 @@ pub struct NotificationIntent {
     pub envelope_digest: ContentDigest,
 }
 
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[derive(Debug, Error)]
 pub enum NotificationError {
     #[error("notification destination identifiers must be non-empty and unique")]
     InvalidDestination,
@@ -243,19 +243,19 @@ mod tests {
     fn duplicate_destination_ids_are_rejected() {
         let mut duplicate = policy();
         duplicate.destinations[1].id = duplicate.destinations[0].id.clone();
-        assert_eq!(
+        assert!(matches!(
             plan_notification_intents(&observation(), &duplicate),
             Err(NotificationError::InvalidDestination)
-        );
+        ));
     }
 
     #[test]
     fn channel_names_are_validated() {
         let mut invalid = policy();
         invalid.destinations[0].channel = "Webhook/V1".into();
-        assert_eq!(
+        assert!(matches!(
             plan_notification_intents(&observation(), &invalid),
             Err(NotificationError::InvalidChannel)
-        );
+        ));
     }
 }
