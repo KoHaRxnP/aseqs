@@ -475,6 +475,20 @@ BEGIN SELECT RAISE(ABORT, 'append-only verifier plan run recovery records'); END
 CREATE TRIGGER verifier_plan_run_recoveries_no_delete
 BEFORE DELETE ON verifier_plan_run_recoveries
 BEGIN SELECT RAISE(ABORT, 'append-only verifier plan run recovery records'); END;
+CREATE TRIGGER verifier_plan_events_no_insert_after_recovery
+BEFORE INSERT ON verifier_plan_run_events
+WHEN EXISTS (
+    SELECT 1 FROM verifier_plan_run_recoveries
+    WHERE run_id = NEW.run_id
+)
+BEGIN SELECT RAISE(ABORT, 'verifier plan run has an interruption checkpoint'); END;
+CREATE TRIGGER verifier_plan_recovery_reject_finalized
+BEFORE INSERT ON verifier_plan_run_recoveries
+WHEN EXISTS (
+    SELECT 1 FROM verifier_plan_run_events
+    WHERE run_id = NEW.run_id AND event_type = 'finalized'
+)
+BEGIN SELECT RAISE(ABORT, 'finalized verifier plan run cannot be recovered'); END;
 "#,
     ),
 ];
