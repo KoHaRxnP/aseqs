@@ -5172,7 +5172,6 @@ impl SqliteStore {
         Ok(())
     }
 
-
     /// Append one immutable incident lifecycle event and return its projection.
     ///
     /// Event insertion, sequence assignment, state validation, and the active
@@ -5401,7 +5400,6 @@ fn valid_retirement_transition(
             )
     )
 }
-
 
 fn load_incident_events(
     connection: &rusqlite::Connection,
