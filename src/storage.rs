@@ -5664,10 +5664,13 @@ mod tests {
             .connection
             .execute_batch("DROP TRIGGER evidence_no_update;")
             .unwrap();
-        store.connection.execute(
-            "UPDATE evidence SET payload_json = ?1, payload_digest = ?2 WHERE id = ?3",
-            params![payload, digest.as_str(), evidence.id],
-        ).unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE evidence SET payload_json = ?1, payload_digest = ?2 WHERE id = ?3",
+                params![payload, digest.as_str(), evidence.id],
+            )
+            .unwrap();
 
         assert!(matches!(
             store.load_verifier_execution(&evidence.id),
