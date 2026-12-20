@@ -3807,9 +3807,14 @@ impl SqliteStore {
                         Some(self.connection.query_row(
                             "SELECT EXISTS(SELECT 1 FROM verifier_plan_invocation_starts
                              WHERE run_id = ?1 AND ordinal = ?2)",
-                            params![run_id, i64::try_from(next_ordinal).map_err(|_| {
-                                StoreError::InvalidInput("recovery ordinal exceeds SQLite range")
-                            })?],
+                            params![
+                                run_id,
+                                i64::try_from(next_ordinal).map_err(|_| {
+                                    StoreError::InvalidInput(
+                                        "recovery ordinal exceeds SQLite range",
+                                    )
+                                })?
+                            ],
                             |row| row.get(0),
                         )?)
                     } else {
@@ -7325,5 +7330,4 @@ mod tests {
             );
         }
     }
-
 }
