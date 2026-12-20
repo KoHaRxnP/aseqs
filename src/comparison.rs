@@ -220,7 +220,11 @@ pub fn compare_assessments(
             != after.stored.evaluator_contract,
         gates,
         obligations,
-        evidence: EvidenceDelta { added, removed, superseded },
+        evidence: EvidenceDelta {
+            added,
+            removed,
+            superseded,
+        },
     }
 }
 
@@ -233,12 +237,9 @@ fn obligation_map<'a>(
         .gates
         .iter()
         .flat_map(|gate| {
-            gate.obligations.iter().map(move |item| {
-                (
-                    item.obligation_id.as_str(),
-                    (gate.gate_id.as_str(), item),
-                )
-            })
+            gate.obligations
+                .iter()
+                .map(move |item| (item.obligation_id.as_str(), (gate.gate_id.as_str(), item)))
         })
         .collect()
 }
@@ -279,10 +280,8 @@ mod tests {
         policy_digest: &str,
         evidence: Vec<Evidence>,
     ) -> AssessmentComparisonSnapshot {
-        let project_id =
-            ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
-        let revision_id =
-            RevisionId::parse("rev_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
+        let project_id = ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
+        let revision_id = RevisionId::parse("rev_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
         let assessment = Assessment {
             project_id,
             revision_id,
