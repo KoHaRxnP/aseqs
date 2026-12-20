@@ -114,7 +114,10 @@ pub fn analyze_quality_trend(
         return Err(TrendError::ProjectMismatch);
     }
     let mut ids = BTreeSet::new();
-    if snapshots.iter().any(|snapshot| !ids.insert(snapshot.stored.id.as_str())) {
+    if snapshots
+        .iter()
+        .any(|snapshot| !ids.insert(snapshot.stored.id.as_str()))
+    {
         return Err(TrendError::DuplicateAssessment);
     }
 
@@ -143,8 +146,14 @@ pub fn analyze_quality_trend(
 
     let recurring_failures = recurring_failures(snapshots);
     let pattern = classify_pattern(&transitions);
-    let policy_change_count = transitions.iter().filter(|item| item.policy_changed).count();
-    let evidence_change_count = transitions.iter().filter(|item| item.evidence_changed).count();
+    let policy_change_count = transitions
+        .iter()
+        .filter(|item| item.policy_changed)
+        .count();
+    let evidence_change_count = transitions
+        .iter()
+        .filter(|item| item.evidence_changed)
+        .count();
 
     Ok(QualityTrend {
         project_id,
@@ -199,7 +208,10 @@ fn trend_point(snapshot: &AssessmentComparisonSnapshot) -> AssessmentTrendPoint 
         .into_iter()
         .map(|level| IndependenceCount {
             level,
-            count: accepted.iter().filter(|item| item.independence == level).count(),
+            count: accepted
+                .iter()
+                .filter(|item| item.independence == level)
+                .count(),
         })
         .collect();
 
@@ -281,25 +293,23 @@ fn classify_pattern(transitions: &[TrendTransition]) -> TrendPattern {
         .iter()
         .filter(|item| item.direction == OverallDirection::Regressed)
         .count();
-    let mixed = transitions
-        .iter()
-        .any(|item| {
-            item.direction == OverallDirection::Mixed
-                || item.direction == OverallDirection::Incomparable
-        });
+    let mixed = transitions.iter().any(|item| {
+        item.direction == OverallDirection::Mixed
+            || item.direction == OverallDirection::Incomparable
+    });
     if mixed || (improved > 0 && regressed > 0) {
         return TrendPattern::MixedOrVolatile;
     }
-    if transitions
-        .windows(2)
-        .any(|pair| pair.iter().all(|item| item.direction == OverallDirection::Improved))
-    {
+    if transitions.windows(2).any(|pair| {
+        pair.iter()
+            .all(|item| item.direction == OverallDirection::Improved)
+    }) {
         return TrendPattern::SustainedImprovement;
     }
-    if transitions
-        .windows(2)
-        .any(|pair| pair.iter().all(|item| item.direction == OverallDirection::Regressed))
-    {
+    if transitions.windows(2).any(|pair| {
+        pair.iter()
+            .all(|item| item.direction == OverallDirection::Regressed)
+    }) {
         return TrendPattern::SustainedRegression;
     }
     if improved == 1 {
@@ -354,7 +364,10 @@ mod tests {
                 obligations: vec![ObligationAssessment {
                     obligation_id: obligation_id.into(),
                     result,
-                    reasons: vec![ReasonCode { code: "test".into(), evidence_id: None }],
+                    reasons: vec![ReasonCode {
+                        code: "test".into(),
+                        evidence_id: None,
+                    }],
                     accepted_evidence_ids: vec![],
                 }],
             }],
@@ -415,9 +428,9 @@ mod tests {
     #[test]
     fn detects_recurring_failure_and_transient_improvement() {
         let snapshots = vec![
-            snapshot("unused", "ast_one", ObligationResult::Failed),
-            snapshot("unused", "ast_two", ObligationResult::Satisfied),
-            snapshot("unused", "ast_three", ObligationResult::Failed),
+            snapshot("ast_one", ObligationResult::Failed),
+            snapshot("ast_two", ObligationResult::Satisfied),
+            snapshot("ast_three", ObligationResult::Failed),
         ];
         let trend = analyze_quality_trend(&snapshots).unwrap();
         assert_eq!(trend.pattern, TrendPattern::MixedOrVolatile);
@@ -426,7 +439,10 @@ mod tests {
 
     #[test]
     fn rejects_short_or_cross_project_history() {
-        assert_eq!(analyze_quality_trend(&[]), Err(TrendError::InsufficientAssessments));
+        assert_eq!(
+            analyze_quality_trend(&[]),
+            Err(TrendError::InsufficientAssessments)
+        );
         let mut other = snapshot("unused", "ast_two", ObligationResult::Satisfied);
         other.stored.assessment.project_id =
             ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ac").unwrap();
