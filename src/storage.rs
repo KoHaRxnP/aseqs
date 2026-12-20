@@ -610,6 +610,58 @@ BEFORE DELETE ON quality_alert_observations
 BEGIN SELECT RAISE(ABORT, 'append-only quality alert observations'); END;
 "#,
     ),
+    (
+        20,
+        r#"
+CREATE TABLE notification_outbox (
+    intent_id TEXT NOT NULL UNIQUE,
+    observation_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending', 'leased', 'delivered', 'dead_letter')),
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+    next_attempt_at INTEGER NOT NULL CHECK(next_attempt_at >= 0),
+    lease_token TEXT,
+    lease_owner TEXT,
+    lease_until INTEGER,
+    delivered_at INTEGER,
+    last_error TEXT,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(observation_id) REFERENCES quality_alert_observations(observation_id),
+    FOREIGN KEY(project_id) REFERENCES projects(id),
+    CHECK (
+        (status = 'leased' AND lease_token IS NOT NULL AND lease_owner IS NOT NULL AND lease_until IS NOT NULL)
+        OR
+        (status <> 'leased' AND lease_token IS NULL AND lease_owner IS NULL AND lease_until IS NULL)
+    )
+);
+CREATE INDEX notification_outbox_due
+    ON notification_outbox(status, next_attempt_at, lease_until, inserted_sequence);
+CREATE TABLE notification_delivery_attempts (
+    attempt_id TEXT NOT NULL UNIQUE,
+    intent_id TEXT NOT NULL,
+    attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+    started_at INTEGER NOT NULL CHECK(started_at >= 0),
+    completed_at INTEGER NOT NULL CHECK(completed_at >= started_at),
+    outcome TEXT NOT NULL CHECK(outcome IN ('delivered', 'retryable_failure', 'permanent_failure')),
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(intent_id, attempt_number),
+    FOREIGN KEY(intent_id) REFERENCES notification_outbox(intent_id)
+);
+CREATE INDEX notification_delivery_attempts_intent
+    ON notification_delivery_attempts(intent_id, attempt_number);
+CREATE TRIGGER notification_delivery_attempts_no_update
+BEFORE UPDATE ON notification_delivery_attempts
+BEGIN SELECT RAISE(ABORT, 'append-only notification delivery attempts'); END;
+CREATE TRIGGER notification_delivery_attempts_no_delete
+BEFORE DELETE ON notification_delivery_attempts
+BEGIN SELECT RAISE(ABORT, 'append-only notification delivery attempts'); END;
+"#,
+    ),
+
 ];
 
 #[derive(Debug, Error)]
@@ -5518,6 +5570,260 @@ impl SqliteStore {
                 Ok(observation)
             })
             .collect()
+    }
+
+
+    /// Idempotently enqueue deterministic notification intents. No network I/O
+    /// occurs here; the durable outbox is the only handoff to delivery workers.
+    pub fn enqueue_notification_intents(
+        &mut self,
+        intents: &[crate::notification::NotificationIntent],
+        now_unix_seconds: u64,
+    ) -> Result<usize, StoreError> {
+        if now_unix_seconds > i64::MAX as u64 {
+            return Err(StoreError::InvalidInput("notification timestamp exceeds SQLite range"));
+        }
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut inserted = 0;
+        for intent in intents {
+            let observation = load_alert_observation(&tx, &intent.observation_id)?.ok_or(
+                StoreError::InvalidInput("notification intent references a missing observation"),
+            )?;
+            if observation.alert_fingerprint != intent.alert_fingerprint
+                || observation.alert != intent.envelope.alert
+                || intent.envelope.observation_id != intent.observation_id
+                || intent.envelope.alert_fingerprint != intent.alert_fingerprint
+                || intent.envelope.schema_version != crate::notification::NOTIFICATION_ENVELOPE_VERSION
+                || canonical_digest(&intent.envelope)? != intent.envelope_digest
+            {
+                return Err(StoreError::InvalidInput("notification intent envelope is inconsistent"));
+            }
+            let identity = serde_json::json!({
+                "contract": "aseqs-notification-intent/v1",
+                "observation_id": intent.observation_id,
+                "destination_id": intent.destination_id,
+                "channel": intent.channel,
+                "endpoint_ref": intent.endpoint_ref,
+            });
+            if canonical_digest(&identity)? != intent.intent_id
+                || intent.destination_id.trim().is_empty()
+                || intent.endpoint_ref.trim().is_empty()
+                || intent.channel.is_empty()
+                || !intent.channel.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return Err(StoreError::InvalidInput("notification intent identity or destination is invalid"));
+            }
+            let payload_json = String::from_utf8(canonical_json(intent)?)
+                .map_err(|_| StoreError::InvalidInput("notification intent JSON must be UTF-8"))?;
+            let payload_digest = canonical_digest(intent)?;
+            let existing: Option<(String, String)> = tx.query_row(
+                "SELECT payload_json, payload_digest FROM notification_outbox WHERE intent_id = ?1",
+                params![intent.intent_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if let Some((existing_json, existing_digest)) = existing {
+                if existing_json != payload_json || existing_digest != payload_digest.as_str() {
+                    return Err(StoreError::InvalidInput("notification intent ID conflicts with persisted content"));
+                }
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO notification_outbox
+                 (intent_id, observation_id, project_id, payload_json, payload_digest,
+                  status, attempt_count, next_attempt_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending', 0, ?6)",
+                params![
+                    intent.intent_id.as_str(),
+                    intent.observation_id,
+                    observation.project_id.as_str(),
+                    payload_json,
+                    payload_digest.as_str(),
+                    now_unix_seconds as i64
+                ],
+            )?;
+            inserted += 1;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
+    /// Claim the oldest due item. Expired leases can be reclaimed; delivery is
+    /// at-least-once, so adapters should use intent_id as provider idempotency key.
+    pub fn claim_notification_delivery(
+        &mut self,
+        worker_id: &str,
+        now_unix_seconds: u64,
+        lease_seconds: u64,
+    ) -> Result<Option<crate::notification::NotificationDeliveryClaim>, StoreError> {
+        if worker_id.trim().is_empty() || worker_id.len() > 200
+            || now_unix_seconds > i64::MAX as u64
+            || lease_seconds == 0 || lease_seconds > 86_400
+            || now_unix_seconds.saturating_add(lease_seconds) > i64::MAX as u64
+        {
+            return Err(StoreError::InvalidInput("notification worker or lease parameters are invalid"));
+        }
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, String, i64)> = tx.query_row(
+            "SELECT intent_id, payload_json, payload_digest, attempt_count
+             FROM notification_outbox
+             WHERE (status = 'pending' AND next_attempt_at <= ?1)
+                OR (status = 'leased' AND lease_until <= ?1)
+             ORDER BY inserted_sequence ASC LIMIT 1",
+            params![now_unix_seconds as i64],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).optional()?;
+        let Some((intent_id, payload_json, expected_digest, attempt_count)) = row else {
+            tx.commit()?;
+            return Ok(None);
+        };
+        let intent: crate::notification::NotificationIntent = serde_json::from_str(&payload_json)?;
+        if String::from_utf8(canonical_json(&intent)?).ok().as_deref() != Some(payload_json.as_str())
+            || canonical_digest(&intent)?.as_str() != expected_digest
+            || intent.intent_id.as_str() != intent_id
+        {
+            return Err(StoreError::InvalidInput("notification outbox payload integrity check failed"));
+        }
+        let lease_token = format!("nls_{}", uuid::Uuid::now_v7());
+        let lease_until = now_unix_seconds + lease_seconds;
+        tx.execute(
+            "UPDATE notification_outbox
+             SET status = 'leased', lease_token = ?1, lease_owner = ?2, lease_until = ?3
+             WHERE intent_id = ?4",
+            params![lease_token, worker_id, lease_until as i64, intent_id],
+        )?;
+        tx.commit()?;
+        let attempt_number = u32::try_from(attempt_count + 1)
+            .map_err(|_| StoreError::InvalidInput("notification attempt count overflow"))?;
+        Ok(Some(crate::notification::NotificationDeliveryClaim {
+            claimed_at_unix_seconds: now_unix_seconds,
+            intent,
+            lease_token,
+            lease_owner: worker_id.to_owned(),
+            lease_until_unix_seconds: lease_until,
+            attempt_number,
+        }))
+    }
+
+    /// Append a completed attempt and update its delivery projection atomically.
+    /// Stale lease tokens cannot overwrite a newer worker's claim.
+    pub fn complete_notification_delivery(
+        &mut self,
+        claim: &crate::notification::NotificationDeliveryClaim,
+        outcome: crate::notification::NotificationDeliveryOutcome,
+        completed_at_unix_seconds: u64,
+        retry_at_unix_seconds: Option<u64>,
+    ) -> Result<crate::notification::NotificationDeliveryAttempt, StoreError> {
+        if completed_at_unix_seconds < claim.claimed_at_unix_seconds
+            || completed_at_unix_seconds > i64::MAX as u64
+            || retry_at_unix_seconds.is_some_and(|value| value > i64::MAX as u64)
+        {
+            return Err(StoreError::InvalidInput("notification attempt timestamps are invalid"));
+        }
+        let (outcome_name, next_status, retry_at, error) = match &outcome {
+            crate::notification::NotificationDeliveryOutcome::Delivered { .. } => {
+                if retry_at_unix_seconds.is_some() { return Err(StoreError::InvalidInput("delivered notification cannot have a retry time")); }
+                ("delivered", "delivered", None, None)
+            }
+            crate::notification::NotificationDeliveryOutcome::RetryableFailure { message } => {
+                if message.trim().is_empty() || retry_at_unix_seconds.is_none_or(|value| value < completed_at_unix_seconds) {
+                    return Err(StoreError::InvalidInput("retryable notification failure requires a message and retry time"));
+                }
+                ("retryable_failure", "pending", retry_at_unix_seconds, Some(message.clone()))
+            }
+            crate::notification::NotificationDeliveryOutcome::PermanentFailure { message } => {
+                if message.trim().is_empty() || retry_at_unix_seconds.is_some() {
+                    return Err(StoreError::InvalidInput("permanent notification failure requires a message and no retry time"));
+                }
+                ("permanent_failure", "dead_letter", None, Some(message.clone()))
+            }
+        };
+        let attempt = crate::notification::NotificationDeliveryAttempt {
+            attempt_id: format!("nat_{}", uuid::Uuid::now_v7()),
+            intent_id: claim.intent.intent_id.clone(),
+            attempt_number: claim.attempt_number,
+            started_at_unix_seconds: claim.claimed_at_unix_seconds,
+            completed_at_unix_seconds,
+            outcome,
+            retry_at_unix_seconds,
+        };
+        let payload_json = String::from_utf8(canonical_json(&attempt)?)
+            .map_err(|_| StoreError::InvalidInput("notification attempt JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(&attempt)?;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<(String, i64)> = tx.query_row(
+            "SELECT lease_token, attempt_count FROM notification_outbox
+             WHERE intent_id = ?1 AND status = 'leased'",
+            params![claim.intent.intent_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        let Some((lease_token, attempt_count)) = current else {
+            return Err(StoreError::InvalidInput("notification lease is no longer active"));
+        };
+        if lease_token != claim.lease_token || u32::try_from(attempt_count + 1).ok() != Some(claim.attempt_number) {
+            return Err(StoreError::InvalidInput("notification lease token or attempt number is stale"));
+        }
+        tx.execute(
+            "INSERT INTO notification_delivery_attempts
+             (attempt_id, intent_id, attempt_number, started_at, completed_at,
+              outcome, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                attempt.attempt_id,
+                claim.intent.intent_id.as_str(),
+                claim.attempt_number,
+                attempt.started_at_unix_seconds as i64,
+                attempt.completed_at_unix_seconds as i64,
+                outcome_name,
+                payload_json,
+                payload_digest.as_str()
+            ],
+        )?;
+        tx.execute(
+            "UPDATE notification_outbox
+             SET status = ?1, attempt_count = ?2, next_attempt_at = ?3,
+                 lease_token = NULL, lease_owner = NULL, lease_until = NULL,
+                 delivered_at = ?4, last_error = ?5
+             WHERE intent_id = ?6",
+            params![
+                next_status,
+                claim.attempt_number,
+                retry_at.unwrap_or(completed_at_unix_seconds) as i64,
+                if next_status == "delivered" { Some(completed_at_unix_seconds as i64) } else { None },
+                error,
+                claim.intent.intent_id.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(attempt)
+    }
+
+    /// Load immutable attempt history, verifying canonical payloads and digests.
+    pub fn list_notification_delivery_attempts(
+        &self,
+        intent_id: &ContentDigest,
+    ) -> Result<Vec<crate::notification::NotificationDeliveryAttempt>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT attempt_number, payload_json, payload_digest
+             FROM notification_delivery_attempts WHERE intent_id = ?1
+             ORDER BY attempt_number ASC",
+        )?;
+        let rows = statement.query_map(params![intent_id.as_str()], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?;
+        let mut attempts = Vec::new();
+        for row in rows {
+            let (ordinal, payload_json, payload_digest) = row?;
+            let attempt: crate::notification::NotificationDeliveryAttempt = serde_json::from_str(&payload_json)?;
+            if attempt.attempt_number as i64 != ordinal
+                || String::from_utf8(canonical_json(&attempt)?).ok().as_deref() != Some(payload_json.as_str())
+                || canonical_digest(&attempt)?.as_str() != payload_digest
+                || attempt.intent_id != *intent_id
+            {
+                return Err(StoreError::InvalidInput("notification delivery attempt integrity check failed"));
+            }
+            attempts.push(attempt);
+        }
+        Ok(attempts)
     }
 
     pub fn schema_version(&self) -> Result<i64, StoreError> {
