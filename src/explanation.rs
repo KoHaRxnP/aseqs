@@ -212,12 +212,22 @@ pub fn explain_assessment_change(
         comparison
             .gates
             .iter()
-            .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+            .filter(|item| {
+                matches!(
+                    item.direction,
+                    ChangeDirection::Added | ChangeDirection::Removed
+                )
+            })
             .count()
             + comparison
                 .obligations
                 .iter()
-                .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+                .filter(|item| {
+                    matches!(
+                        item.direction,
+                        ChangeDirection::Added | ChangeDirection::Removed
+                    )
+                })
                 .count(),
     );
 
@@ -317,10 +327,7 @@ fn obligation_decisions(
         .collect()
 }
 
-fn compare_policy_obligations(
-    before: &Policy,
-    after: &Policy,
-) -> Vec<PolicyObligationChange> {
+fn compare_policy_obligations(before: &Policy, after: &Policy) -> Vec<PolicyObligationChange> {
     let before_map = policy_obligation_map(before);
     let after_map = policy_obligation_map(after);
     let ids: BTreeSet<_> = before_map.keys().chain(after_map.keys()).copied().collect();
@@ -346,7 +353,11 @@ fn compare_policy_obligations(
             let current_revision_changed = before_policy.map(|item| item.require_current_revision)
                 != after_policy.map(|item| item.require_current_revision);
             let gate_changed = before_gate != after_gate;
-            if !activities_changed && !independence_changed && !current_revision_changed && !gate_changed {
+            if !activities_changed
+                && !independence_changed
+                && !current_revision_changed
+                && !gate_changed
+            {
                 return None;
             }
             Some(PolicyObligationChange {
@@ -360,8 +371,10 @@ fn compare_policy_obligations(
                 after_allowed_activity_ids: after_activities,
                 before_minimum_independence: before_policy.map(|item| item.minimum_independence),
                 after_minimum_independence: after_policy.map(|item| item.minimum_independence),
-                before_require_current_revision: before_policy.map(|item| item.require_current_revision),
-                after_require_current_revision: after_policy.map(|item| item.require_current_revision),
+                before_require_current_revision: before_policy
+                    .map(|item| item.require_current_revision),
+                after_require_current_revision: after_policy
+                    .map(|item| item.require_current_revision),
             })
         })
         .collect()
@@ -445,13 +458,23 @@ fn reason_meaning(code: &str) -> &'static str {
     match code {
         "EVIDENCE_SUPERSEDED" => "This Evidence record was replaced by a later correction.",
         "EVIDENCE_PROJECT_MISMATCH" => "The Evidence belongs to a different project.",
-        "EVIDENCE_ACTIVITY_NOT_ALLOWED" => "The Evidence activity is not allowed by this obligation's policy.",
-        "EVIDENCE_INDEPENDENCE_INSUFFICIENT" => "The Evidence does not meet the minimum independence level.",
-        "EVIDENCE_REVISION_UNKNOWN" => "The Evidence producer could not establish the checked revision.",
+        "EVIDENCE_ACTIVITY_NOT_ALLOWED" => {
+            "The Evidence activity is not allowed by this obligation's policy."
+        }
+        "EVIDENCE_INDEPENDENCE_INSUFFICIENT" => {
+            "The Evidence does not meet the minimum independence level."
+        }
+        "EVIDENCE_REVISION_UNKNOWN" => {
+            "The Evidence producer could not establish the checked revision."
+        }
         "EVIDENCE_REVISION_MISMATCH" => "The Evidence does not target the current revision.",
-        "EVIDENCE_FAILED" => "At least one accepted Evidence record reports failure; a pass cannot cancel it.",
+        "EVIDENCE_FAILED" => {
+            "At least one accepted Evidence record reports failure; a pass cannot cancel it."
+        }
         "EVIDENCE_BLOCKED" => "At least one accepted Evidence record reports a blocked outcome.",
-        "OBLIGATION_SATISFIED" => "At least one accepted Evidence record passed and no accepted failure or block takes precedence.",
+        "OBLIGATION_SATISFIED" => {
+            "At least one accepted Evidence record passed and no accepted failure or block takes precedence."
+        }
         "EVIDENCE_INCONCLUSIVE" => "The accepted Evidence is inconclusive.",
         "EVIDENCE_NOT_RUN" => "The Evidence indicates that verification was not run.",
         "EVIDENCE_MISSING" => "No eligible Evidence was available for this obligation.",
@@ -512,7 +535,8 @@ mod tests {
                             ObligationResult::Inconclusive => "EVIDENCE_MISSING",
                             ObligationResult::Blocked => "EVIDENCE_BLOCKED",
                             ObligationResult::Exempted => "EXEMPTED",
-                        }.into(),
+                        }
+                        .into(),
                         evidence_id: None,
                     }],
                     accepted_evidence_ids: {
@@ -536,7 +560,8 @@ mod tests {
                 materialization_digest: None,
                 policy_digest: ContentDigest::parse(
                     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                ).unwrap(),
+                )
+                .unwrap(),
                 input_digest: ContentDigest::parse(
                     "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 ).unwrap(),
@@ -607,8 +632,16 @@ mod tests {
             explanation.obligation_explanations[0].before_reasons[0].meaning,
             "At least one accepted Evidence record reports failure; a pass cannot cancel it."
         );
-        assert!(explanation.change_factors.contains(&"evidence_set_changed".into()));
-        assert!(explanation.obligation_explanations[0].policy_change.is_none());
+        assert!(
+            explanation
+                .change_factors
+                .contains(&"evidence_set_changed".into())
+        );
+        assert!(
+            explanation.obligation_explanations[0]
+                .policy_change
+                .is_none()
+        );
     }
 
     #[test]
@@ -625,6 +658,10 @@ mod tests {
         let explanation = explain_assessment_change(&before, &after);
         assert_eq!(explanation.summary.changed_policy_obligations, 1);
         assert!(explanation.policy_obligation_changes[0].allowed_activities_changed);
-        assert!(explanation.change_factors.contains(&"policy_changed".into()));
+        assert!(
+            explanation
+                .change_factors
+                .contains(&"policy_changed".into())
+        );
     }
 }
