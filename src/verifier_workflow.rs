@@ -106,8 +106,16 @@ pub fn execute_verifier_for_revision(
     supersession_reason: Option<String>,
 ) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
     execute_verifier_for_revision_inner(
-        store, artifacts, spec, project_id, revision_id, activity_id, obligation_ids,
-        supersedes, supersession_reason, None,
+        store,
+        artifacts,
+        spec,
+        project_id,
+        revision_id,
+        activity_id,
+        obligation_ids,
+        supersedes,
+        supersession_reason,
+        None,
     )
 }
 
@@ -125,8 +133,16 @@ pub fn execute_verifier_for_plan_invocation(
     binding: VerifierPlanInvocationBinding,
 ) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
     execute_verifier_for_revision_inner(
-        store, artifacts, spec, project_id, revision_id, activity_id, obligation_ids,
-        supersedes, supersession_reason, Some(binding),
+        store,
+        artifacts,
+        spec,
+        project_id,
+        revision_id,
+        activity_id,
+        obligation_ids,
+        supersedes,
+        supersession_reason,
+        Some(binding),
     )
 }
 
@@ -241,11 +257,16 @@ fn execute_verifier_for_revision_inner(
             "workflow": {
                 "execution": execution,
                 "evidence_id": evidence.id,
-                "evidence_payload_digest": crate::canonical::canonical_digest(&execution).map_err(StoreError::from)?
+                "evidence_payload_digest": crate::canonical::canonical_digest(&execution)
+                    .map_err(StoreError::from)?
             }
         });
         let digest = store.append_verifier_execution_evidence_for_plan(
-            artifacts, &execution, &evidence, &binding, &workflow_payload,
+            artifacts,
+            &execution,
+            &evidence,
+            &binding,
+            &workflow_payload,
         )?;
         VerifierWorkflowResult {
             execution,
