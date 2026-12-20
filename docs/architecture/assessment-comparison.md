@@ -210,3 +210,25 @@ observations in chronological order. Loading verifies canonical JSON, payload
 digest, row identity, assessment ownership, alert fingerprint, and linked
 incident identity. The observation ledger records detections; it does not send
 notifications or prove that an operator received an alert.
+
+
+## Notification planning boundary
+
+The notification module converts an immutable alert observation plus an explicit
+notification policy into deterministic, provider-neutral delivery intents.
+Severity filtering and destination ordering are deterministic. Intent identity
+is derived from the observation ID and destination ID, so retrying planning for
+the same pair produces the same identity. The envelope is versioned and
+digest-bound.
+
+A destination contains only an opaque `endpoint_ref`; credentials and provider
+secrets remain in an external secret/configuration system and must never be
+copied into ASEQS evidence, SQLite payloads, or logs. Channel identifiers are
+provider-neutral strings such as `webhook`, `email`, or `slack`.
+
+This stage only plans intents. It does not send messages or persist a delivery
+queue. A subsequent durable outbox must atomically enqueue these intents,
+persist append-only delivery attempts, enforce retry/lease rules, and make
+provider adapters idempotent where supported. Notification delivery failures
+must never alter Assessment, Gate, merge, or release decisions. Operators must
+explicitly configure destinations and authorize any external delivery.
