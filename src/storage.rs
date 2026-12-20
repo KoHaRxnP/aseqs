@@ -804,6 +804,13 @@ pub struct StoredVerifierPlanRunEvent {
     pub evidence_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifierPlanInvocationBinding {
+    pub run_id: String,
+    pub ordinal: u64,
+    pub invocation_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifierPlanRunInvocationEvent {
     pub ordinal: u64,
@@ -3087,6 +3094,29 @@ impl SqliteStore {
         execution: &VerifierExecution,
         evidence: &Evidence,
     ) -> Result<ContentDigest, StoreError> {
+        self.append_verifier_execution_evidence_inner(artifacts, execution, evidence, None)
+    }
+
+    pub fn append_verifier_execution_evidence_for_plan(
+        &mut self,
+        artifacts: &ArtifactStore,
+        execution: &VerifierExecution,
+        evidence: &Evidence,
+        binding: &VerifierPlanInvocationBinding,
+        workflow_payload: &serde_json::Value,
+    ) -> Result<ContentDigest, StoreError> {
+        self.append_verifier_execution_evidence_inner(
+            artifacts, execution, evidence, Some((binding, workflow_payload)),
+        )
+    }
+
+    fn append_verifier_execution_evidence_inner(
+        &mut self,
+        artifacts: &ArtifactStore,
+        execution: &VerifierExecution,
+        evidence: &Evidence,
+        plan_event: Option<(&VerifierPlanInvocationBinding, &serde_json::Value)>,
+    ) -> Result<ContentDigest, StoreError> {
         validate_verifier_execution(execution)?;
         if execution.contract_version != DETERMINISTIC_VERIFIER_CONTRACT_VERSION {
             return Err(StoreError::VerifierEvidenceMismatch(
@@ -3245,6 +3275,65 @@ impl SqliteStore {
             tx.execute(
                 "INSERT INTO evidence_artifacts(evidence_id, digest, role) VALUES (?1, ?2, ?3)",
                 params![evidence.id, digest.as_str(), role],
+            )?;
+        }
+        if let Some((binding, workflow_payload)) = plan_event {
+            validate_prefixed_uuid(&binding.run_id, "vpr")?;
+            validate_prefixed_uuid(&binding.invocation_id, "vin")?;
+            let (plan_json, run_project, run_revision, run_materialization): (String, String, String, String) =
+                tx.query_row(
+                    "SELECT plan_json, project_id, revision_id, materialization_digest
+                     FROM verifier_plan_runs WHERE run_id = ?1",
+                    params![binding.run_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                ).optional()?.ok_or(StoreError::InvalidInput("unknown verifier plan run"))?;
+            if run_project != execution.project_id.as_str()
+                || run_revision != execution.revision_id.as_str()
+                || run_materialization != execution.materialization_digest.as_str()
+            {
+                return Err(StoreError::InvalidInput("plan run does not target this verifier execution revision"));
+            }
+            let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+            let invocations = plan.get("invocations").and_then(serde_json::Value::as_array)
+                .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+            let index = usize::try_from(binding.ordinal)
+                .map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds platform range"))?;
+            if invocations.get(index).and_then(|item| item.get("id")).and_then(serde_json::Value::as_str)
+                != Some(binding.invocation_id.as_str())
+            {
+                return Err(StoreError::InvalidInput("invocation event does not match declared plan order"));
+            }
+            let existing_count: u64 = tx.query_row(
+                "SELECT COUNT(*) FROM verifier_plan_run_events
+                 WHERE run_id = ?1 AND ordinal IS NOT NULL",
+                params![binding.run_id], |row| row.get(0),
+            )?;
+            let finalized: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
+                 WHERE run_id = ?1 AND event_type = 'finalized')",
+                params![binding.run_id], |row| row.get(0),
+            )?;
+            if binding.ordinal != existing_count || finalized {
+                return Err(StoreError::InvalidInput("plan invocation is out of order or run is finalized"));
+            }
+            let payload_json = String::from_utf8(canonical_json(workflow_payload)?)
+                .map_err(|_| StoreError::InvalidInput("plan event JSON must be UTF-8"))?;
+            let payload_digest = canonical_digest(workflow_payload)?;
+            tx.execute(
+                "INSERT INTO verifier_plan_run_events
+                 (event_id, run_id, ordinal, invocation_id, event_type, payload_json,
+                  payload_digest, execution_id, evidence_id)
+                 VALUES (?1, ?2, ?3, ?4, 'completed', ?5, ?6, ?7, ?8)",
+                params![
+                    format!("pev_{}", uuid::Uuid::now_v7()),
+                    binding.run_id,
+                    i64::try_from(binding.ordinal).map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds SQLite range"))?,
+                    binding.invocation_id,
+                    payload_json,
+                    payload_digest.as_str(),
+                    execution.execution_id,
+                    evidence.id
+                ],
             )?;
         }
         tx.commit()?;
