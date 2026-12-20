@@ -42,7 +42,7 @@ The v1 coordinator runs sequentially in declaration order.
 
 With `stop_on_non_pass: true`, the first non-passing execution or workflow error marks all remaining invocations `not_run`. With it disabled, later invocations are attempted. Earlier successful persistence is never rolled back because a later invocation fails. `all_passed` is true only if every invocation completed with a passed execution.
 
-The report includes a unique `vpr_` run identifier, plan identifier, canonical plan digest, target project and revision, and one ordered state for every declared invocation.
+The report includes a unique `vpr_` run identifier, plan identifier, canonical plan digest, target project and revision, and one ordered state for every declared invocation. The `verifier history` CLI validates the ledger before printing it and wraps the stored run with a derived diagnostic summary: `finalized`, `recovered_incomplete`, or `incomplete`; terminal-event counts by type; and any durably started invocation that has no terminal event. This summary never infers that an unstarted invocation is safe to replay. Recovery's `next_invocation_started` remains `null` for legacy runs where the distinction is unavailable.
 
 ## Durable run ledger
 
