@@ -3275,6 +3275,12 @@ impl SqliteStore {
                                 .and_then(|workflow| workflow.get("evidence_id"))
                                 .and_then(serde_json::Value::as_str)
                                 != evidence_id.as_deref()
+                            || payload
+                                .get("workflow")
+                                .and_then(|workflow| workflow.get("execution"))
+                                .and_then(|execution| execution.get("execution_id"))
+                                .and_then(serde_json::Value::as_str)
+                                != execution_id.as_deref()
                         {
                             return Err(StoreError::InvalidInput(
                                 "stored completed event payload does not match its bindings",
@@ -3377,6 +3383,7 @@ impl SqliteStore {
         let recovery = recovery_row
             .map(
                 |(recovery_id, ordinal, next_id, completed, payload_json, digest)| {
+                    validate_prefixed_uuid(&recovery_id, "vrc")?;
                     let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
                     let payload_digest = canonical_digest(&payload)?;
                     if payload_digest.as_str() != digest {
