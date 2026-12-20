@@ -610,7 +610,7 @@ BEFORE DELETE ON quality_alert_observations
 BEGIN SELECT RAISE(ABORT, 'append-only quality alert observations'); END;
 "#,
     ),
-]; 
+];
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -5396,10 +5396,9 @@ impl SqliteStore {
             }
         }
         if let Some(incident_id) = &observation.incident_id {
-            let projection = load_incident_projection(&self.connection, incident_id)?
-                .ok_or(StoreError::InvalidInput(
-                    "alert observation references a missing incident",
-                ))?;
+            let projection = load_incident_projection(&self.connection, incident_id)?.ok_or(
+                StoreError::InvalidInput("alert observation references a missing incident"),
+            )?;
             if projection.project_id != observation.project_id
                 || projection.alert_fingerprint != observation.alert_fingerprint
             {
@@ -5428,10 +5427,11 @@ impl SqliteStore {
             )
             .optional()?;
         if let Some(existing_id) = existing_id {
-            let existing = load_alert_observation(&tx, &existing_id)?
-                .ok_or_else(|| StoreError::AlertObservationIntegrity(
+            let existing = load_alert_observation(&tx, &existing_id)?.ok_or_else(|| {
+                StoreError::AlertObservationIntegrity(
                     "idempotency index references a missing observation".to_owned(),
-                ))?;
+                )
+            })?;
             if existing.project_id != observation.project_id
                 || existing.alert_fingerprint != observation.alert_fingerprint
                 || existing.trend_digest != observation.trend_digest
@@ -5488,16 +5488,18 @@ impl SqliteStore {
                  )
                  ORDER BY inserted_sequence ASC",
             )?;
-            let rows = statement.query_map(params![project_id.as_str(), limit], |row| row.get(0))?;
+            let rows =
+                statement.query_map(params![project_id.as_str(), limit], |row| row.get(0))?;
             rows.collect::<Result<Vec<String>, _>>()?
         };
         ids.iter()
             .map(|id| {
-                let observation = load_alert_observation(&self.connection, id)?.ok_or_else(|| {
-                    StoreError::AlertObservationIntegrity(
-                        "observation disappeared while listing history".to_owned(),
-                    )
-                })?;
+                let observation =
+                    load_alert_observation(&self.connection, id)?.ok_or_else(|| {
+                        StoreError::AlertObservationIntegrity(
+                            "observation disappeared while listing history".to_owned(),
+                        )
+                    })?;
                 if &observation.project_id != project_id {
                     return Err(StoreError::AlertObservationIntegrity(
                         "observation project differs from query scope".to_owned(),

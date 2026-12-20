@@ -1,10 +1,13 @@
-use std::{env, error::Error, fs, path::Path, process, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    env, error::Error, fs, path::Path, process,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, IncidentEvent, IncidentEventAction, IncidentStatus,
     Policy, ProjectId, QualityAlertObservation, QualityAlertPolicy, RevisionId, SqliteStore,
-    StoredRevisionSource, canonical_digest,
-    VerifierPlan, VerifierSpec, alert_fingerprint, analyze_quality_trend, capture_source,
+    StoredRevisionSource, VerifierPlan, VerifierSpec, alert_fingerprint, analyze_quality_trend,
+    canonical_digest, capture_source,
     capture_source_materialized, domain::validate_prefixed_uuid, evaluate_quality_alerts,
     execute_verifier_for_revision, execute_verifier_plan, explain_assessment_change,
     load_verified_materialization, match_alerts_to_incidents, reconstruct_source_materialization,
