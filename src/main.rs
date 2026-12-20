@@ -3,7 +3,7 @@ use std::{env, error::Error, fs, path::Path, process};
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
     StoredRevisionSource, VerifierPlan, VerifierSpec, capture_source, capture_source_materialized,
-    domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,
+    domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,\n    recover_interrupted_verifier_plan_run,
     load_verified_materialization, reconstruct_source_materialization, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
@@ -77,7 +77,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "run" => verifier_run(&mut args),
                 "plan" => verifier_plan(&mut args),
                 "history" => verifier_history(&mut args),
-                _ => Err("usage: aseqs verifier <run|plan|history> ...".into()),
+                "recover" => verifier_recover(&mut args),
+                _ => Err("usage: aseqs verifier <run|plan|history|recover> ...".into()),
             }
         }
         "assess" => {
@@ -264,6 +265,22 @@ fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<d
         .load_verifier_plan_run(&run_id)?
         .ok_or_else(|| format!("verifier plan run not found: {run_id}"))?;
     print_json(&run)?;
+    Ok(())
+}
+
+fn verifier_recover(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let run_id = required_option(args, "--run")?;
+    validate_prefixed_uuid(&run_id, "vpr")?;
+    let reason = required_option(args, "--reason")?;
+    if reason.trim().is_empty() {
+        return Err("--reason must not be empty".into());
+    }
+    if args.next().is_some() {
+        return Err("unexpected argument; run 'aseqs help' for usage".into());
+    }
+    let mut store = open_store()?;
+    let report = recover_interrupted_verifier_plan_run(&mut store, &run_id, &reason)?;
+    print_json(&report)?;
     Ok(())
 }
 
@@ -485,6 +502,7 @@ USAGE:
   aseqs verifier run --revision <revision-id> --spec <verifier.json> --activity <activity-id> --obligation <obligation-id>...
   aseqs verifier plan --revision <revision-id> --plan <plan.json>
   aseqs verifier history --run <plan-run-id>
+  aseqs verifier recover --run <plan-run-id> --reason <reason>
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs help
@@ -493,6 +511,7 @@ The project database and artifact store are created under .aseqs/.
 revision capture requires a Git repository root and records a workspace snapshot.
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
+verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
