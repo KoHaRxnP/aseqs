@@ -71,3 +71,30 @@ aseqs compare <before-assessment-id> <after-assessment-id>
 
 The command emits the structured comparison as JSON. Both IDs must refer to
 persisted assessments available in the same database.
+
+## Quality Change Explanation
+
+The `compare` command emits a structured Quality Change Explanation. In addition
+to the raw comparison, it contains:
+
+- An overall direction (`improved`, `regressed`, `mixed`, `unchanged`, or
+  `incomparable`) and counts of changed gates and obligations.
+- Per-gate explanations listing the affected obligations.
+- Per-obligation before/after reason codes with stable human-readable meanings.
+- The exact Evidence records relevant to each obligation, including outcome,
+  activity, independence, revision, accepted/rejected/superseded disposition,
+  and correction metadata.
+- Field-level policy differences for each changed obligation: gate placement,
+  allowed activities, minimum independence, and current-revision requirement.
+- Stable change-factor identifiers for policy, Evidence, source, materialization,
+  evaluator contract, project, and revision changes.
+
+The overall direction is intentionally conservative. Added or removed gates and
+obligations are structural changes and are classified as incomparable rather
+than silently treated as quality improvements or regressions. A report may show
+unchanged decisions alongside changed Evidence inputs; in that case the decision
+direction remains unchanged while the input change is still visible.
+
+Evidence dispositions are derived from the persisted assessment's accepted
+Evidence IDs and reason references. They explain how the evaluator treated the
+record; they do not prove that an external verifier was correct or trustworthy.
