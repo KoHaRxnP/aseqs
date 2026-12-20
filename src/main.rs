@@ -3,7 +3,7 @@ use std::{env, error::Error, fs, path::Path, process};
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
     StoredRevisionSource, VerifierPlan, VerifierSpec, capture_source, capture_source_materialized,
-    compare_assessments, domain::validate_prefixed_uuid, execute_verifier_for_revision,
+    domain::validate_prefixed_uuid, execute_verifier_for_revision, explain_assessment_change,
     execute_verifier_plan, load_verified_materialization, reconstruct_source_materialization,
     recover_interrupted_verifier_plan_run, validate_evidence_set,
 };
@@ -559,8 +559,8 @@ fn compare(before_id: &str, after_id: &str) -> Result<(), Box<dyn Error>> {
     let store = open_store()?;
     let before = store.load_assessment_comparison_snapshot(before_id)?;
     let after = store.load_assessment_comparison_snapshot(after_id)?;
-    let comparison = compare_assessments(&before, &after);
-    print_json(&comparison)?;
+    let explanation = explain_assessment_change(&before, &after);
+    print_json(&explanation)?;
     Ok(())
 }
 
