@@ -3689,11 +3689,11 @@ impl SqliteStore {
                 .ok_or(StoreError::InvalidInput(
                     "completed plan event has no Evidence binding",
                 ))?;
-            let stored = self
-                .load_verifier_execution(evidence_id)?
-                .ok_or(StoreError::InvalidInput(
-                    "completed plan event references a missing verifier execution",
-                ))?;
+            let stored =
+                self.load_verifier_execution(evidence_id)?
+                    .ok_or(StoreError::InvalidInput(
+                        "completed plan event references a missing verifier execution",
+                    ))?;
             let workflow = event
                 .payload
                 .get("workflow")
