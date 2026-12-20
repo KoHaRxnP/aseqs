@@ -7563,4 +7563,67 @@ mod tests {
             "idempotent recovery must not return a forged checkpoint"
         );
     }
+    #[test]
+    fn finalized_plan_run_cannot_be_recovered() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, _) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 0);
+
+        store
+            .finalize_verifier_plan_run(&run_id, &serde_json::json!({"status": "complete"}))
+            .unwrap();
+        assert!(
+            store
+                .record_verifier_plan_run_interruption(&run_id, "must not recover finalized run")
+                .is_err(),
+            "a finalized run must reject an interruption checkpoint"
+        );
+
+        // Simulate database tampering that bypasses the insertion guard.
+        store
+            .connection
+            .execute_batch("DROP TRIGGER verifier_plan_recovery_reject_finalized;")
+            .unwrap();
+        store
+            .record_verifier_plan_run_interruption(&run_id, "tampered checkpoint")
+            .unwrap();
+        assert!(
+            store.load_verifier_plan_run(&run_id).is_err(),
+            "loading must reject a run containing both finalization and recovery"
+        );
+    }
+
+    #[test]
+    fn recovered_plan_run_cannot_be_finalized() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, _) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 0);
+
+        store
+            .record_verifier_plan_run_interruption(&run_id, "operator inspection")
+            .unwrap();
+        assert!(
+            store
+                .finalize_verifier_plan_run(&run_id, &serde_json::json!({"status": "complete"}))
+                .is_err(),
+            "a recovery checkpoint must reject later finalization"
+        );
+
+        // Simulate database tampering that bypasses the event insertion guard.
+        store
+            .connection
+            .execute_batch("DROP TRIGGER verifier_plan_events_no_insert_after_recovery;")
+            .unwrap();
+        store
+            .finalize_verifier_plan_run(&run_id, &serde_json::json!({"status": "tampered"}))
+            .unwrap();
+        assert!(
+            store.load_verifier_plan_run(&run_id).is_err(),
+            "loading must reject a run containing both recovery and finalization"
+        );
+    }
 }
