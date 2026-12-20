@@ -107,9 +107,18 @@ assessment IDs:
 
 ```sh
 aseqs trend <assessment-id> <assessment-id> [<assessment-id>...]
+aseqs trend --history [--limit 20]
 ```
 
-The caller supplies the order. ASEQS does not sort by UUID, revision ID, or
+In history mode, ASEQS selects the latest assessments for the current project
+from the append-only SQLite assessment insertion sequence. The default limit is
+20; valid limits are 2 through 1000. The selected subset is then returned in
+insertion order, oldest to newest, so transitions remain chronological within
+that database. This sequence is a local database ordering, not a wall-clock
+timestamp and not comparable across database copies. If fewer than two
+assessments exist, the command reports that there is insufficient history.
+
+The caller supplies the order in explicit-ID mode. ASEQS does not sort by UUID, revision ID, or
 assumed timestamps. Every snapshot is loaded through the same integrity-checked
 comparison-snapshot path used by `compare`; all snapshots must belong to the
 same project. The sequence may span revisions and policy versions.
