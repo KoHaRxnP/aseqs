@@ -2,10 +2,9 @@ use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
-    compare_assessments,
     StoredRevisionSource, VerifierPlan, VerifierSpec, capture_source, capture_source_materialized,
-    domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,
-    load_verified_materialization, reconstruct_source_materialization,
+    compare_assessments, domain::validate_prefixed_uuid, execute_verifier_for_revision,
+    execute_verifier_plan, load_verified_materialization, reconstruct_source_materialization,
     recover_interrupted_verifier_plan_run, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
@@ -99,10 +98,16 @@ fn run() -> Result<(), Box<dyn Error>> {
             )
         }
         "compare" => {
-            let before_id = args.next().ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
-            let after_id = args.next().ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
+            let before_id = args
+                .next()
+                .ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
+            let after_id = args
+                .next()
+                .ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
             if args.next().is_some() {
-                return Err("usage: aseqs compare <before-assessment-id> <after-assessment-id>".into());
+                return Err(
+                    "usage: aseqs compare <before-assessment-id> <after-assessment-id>".into(),
+                );
             }
             compare(&before_id, &after_id)
         }
