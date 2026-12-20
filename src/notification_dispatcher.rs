@@ -201,16 +201,20 @@ mod tests {
 
     #[test]
     fn policy_rejects_unbounded_attempts_and_leases() {
-        let mut policy = NotificationDispatchPolicy::default();
-        policy.max_attempts = MAX_NOTIFICATION_DISPATCH_ATTEMPTS + 1;
+        let excessive_attempts = NotificationDispatchPolicy {
+            max_attempts: MAX_NOTIFICATION_DISPATCH_ATTEMPTS + 1,
+            ..NotificationDispatchPolicy::default()
+        };
         assert!(matches!(
-            policy.validate(),
+            excessive_attempts.validate(),
             Err(NotificationDispatchError::InvalidPolicy)
         ));
-        policy.max_attempts = 3;
-        policy.lease_seconds = 86_401;
+        let excessive_lease = NotificationDispatchPolicy {
+            lease_seconds: 86_401,
+            ..NotificationDispatchPolicy::default()
+        };
         assert!(matches!(
-            policy.validate(),
+            excessive_lease.validate(),
             Err(NotificationDispatchError::InvalidPolicy)
         ));
     }
