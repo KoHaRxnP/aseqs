@@ -93,10 +93,10 @@ pub use storage::{
     ArtifactGcApprovalEvent, ArtifactGcBlockedEntry, ArtifactGcBlocker, ArtifactGcCandidate,
     ArtifactGcExecutionEntry, ArtifactGcExecutionReport, ArtifactGcExecutionStatus, ArtifactGcPlan,
     ArtifactLink, ArtifactRetirementEvent, ArtifactRetirementRecoveryFailure,
-    ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
-    NotificationOutboxSummary, StoredAssessment, StoredRevisionSource, StoredVerifierExecution, StoredVerifierPlanRun,
-    StoredVerifierPlanRunEvent, StoredVerifierPlanRunRecovery, VerifierPlanRunEventType,
-    VerifierPlanRunInvocationEvent,
+    ArtifactRetirementRecoveryReport, ArtifactRetirementState, NotificationOutboxSummary,
+    SqliteStore, StoreError, StoredAssessment, StoredRevisionSource, StoredVerifierExecution,
+    StoredVerifierPlanRun, StoredVerifierPlanRunEvent, StoredVerifierPlanRunRecovery,
+    VerifierPlanRunEventType, VerifierPlanRunInvocationEvent,
 };
 pub use trend::{
     AssessmentTrendPoint, IndependenceCount, QualityTrend, RecurringObligationFailure, TrendError,
