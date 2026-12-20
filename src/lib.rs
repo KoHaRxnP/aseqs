@@ -60,10 +60,9 @@ pub use materialization_reader::{
     reconstruct_source_materialization,
 };
 pub use notification::{
-    NOTIFICATION_ENVELOPE_VERSION, NotificationDestination, NotificationEnvelope,
-    NotificationDeliveryAttempt, NotificationDeliveryClaim, NotificationDeliveryOutcome,
-    NotificationError, NotificationIntent, NotificationPolicy, notification_title,
-    plan_notification_intents,
+    NOTIFICATION_ENVELOPE_VERSION, NotificationDeliveryAttempt, NotificationDeliveryClaim,
+    NotificationDeliveryOutcome, NotificationDestination, NotificationEnvelope, NotificationError,
+    NotificationIntent, NotificationPolicy, notification_title, plan_notification_intents,
 };
 pub use policy::*;
 pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
