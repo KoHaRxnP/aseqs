@@ -3066,7 +3066,7 @@ impl SqliteStore {
             "status": "interrupted_incomplete",
             "reason": reason,
             "next_ordinal": next_ordinal,
-            "next_invocation_id": next_invocation_id,
+            "next_invocation_id": next_invocation_id.clone(),
             "completed_invocation_count": completed_invocation_count,
             "automatic_resume": false
         });
@@ -3239,7 +3239,29 @@ impl SqliteStore {
             })
         }).transpose()?;
         if finalized && recovery.is_some() {
-            return Err(StoreError::InvalidInput("finalized plan run has an interruption recovery record"));
+            return Err(StoreError::InvalidInput(
+                "finalized plan run has an interruption recovery record",
+            ));
+        }
+        if let Some(checkpoint) = recovery.as_ref() {
+            let expected_next_id = plan
+                .get("invocations")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|items| usize::try_from(checkpoint.next_ordinal).ok().and_then(|i| items.get(i)))
+                .and_then(|item| item.get("id"))
+                .and_then(serde_json::Value::as_str);
+            let actual_completed: u64 = events
+                .iter()
+                .filter(|event| event.event_type == VerifierPlanRunEventType::Completed)
+                .count() as u64;
+            if checkpoint.next_ordinal != expected_ordinal
+                || checkpoint.next_invocation_id.as_deref() != expected_next_id
+                || checkpoint.completed_invocation_count != actual_completed
+            {
+                return Err(StoreError::InvalidInput(
+                    "stored interruption checkpoint does not match the plan ledger",
+                ));
+            }
         }
         Ok(Some(StoredVerifierPlanRun {
             run_id: run_id.to_owned(),
