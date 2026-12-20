@@ -645,5 +645,68 @@ mod tests {
             stopped_run.events[2].event_type,
             VerifierPlanRunEventType::NotRun
         );
+
+        let interrupted_plan = VerifierPlan {
+            id: format!("vpl_{}", uuid::Uuid::now_v7()),
+            invocations: vec![make_invocation("/bin/true"), make_invocation("/bin/true")],
+            stop_on_non_pass: false,
+        };
+        let interrupted_summary = verifier_plan_audit_summary(&interrupted_plan);
+        let interrupted_json = String::from_utf8(canonical_json(&interrupted_summary).unwrap())
+            .unwrap();
+        let interrupted_digest = canonical_digest(&interrupted_plan).unwrap();
+        let interrupted_run_id = format!("vpr_{}", uuid::Uuid::now_v7());
+        let materialization_digest = store
+            .load_revision_materialization_digest(&project, &revision)
+            .unwrap()
+            .unwrap();
+        store
+            .start_verifier_plan_run(
+                &interrupted_run_id,
+                &interrupted_json,
+                &project,
+                &revision,
+                &materialization_digest,
+                &interrupted_digest,
+            )
+            .unwrap();
+        persist_invocation_report(
+            &mut store,
+            &interrupted_run_id,
+            0,
+            &InvocationReport {
+                invocation_id: interrupted_plan.invocations[0].id.clone(),
+                state: InvocationState::WorkflowError {
+                    message: "simulated process interruption boundary".to_owned(),
+                },
+            },
+        )
+        .unwrap();
+        let recovery = recover_interrupted_verifier_plan_run(
+            &mut store,
+            &interrupted_run_id,
+            "process terminated before remaining invocations were recorded",
+        )
+        .unwrap();
+        assert_eq!(recovery.completed_invocations, 0);
+        assert_eq!(recovery.next_ordinal, 1);
+        assert_eq!(
+            recovery.next_invocation_id.as_deref(),
+            Some(interrupted_plan.invocations[1].id.as_str())
+        );
+        assert!(!recovery.automatic_resume);
+        let repeated_recovery = recover_interrupted_verifier_plan_run(
+            &mut store,
+            &interrupted_run_id,
+            "repeated inspection",
+        )
+        .unwrap();
+        assert_eq!(recovery.recovery.recovery_id, repeated_recovery.recovery.recovery_id);
+        let recovered_run = store
+            .load_verifier_plan_run(&interrupted_run_id)
+            .unwrap()
+            .unwrap();
+        assert!(!recovered_run.finalized);
+        assert_eq!(recovered_run.recovery, Some(recovery.recovery));
     }
 }
