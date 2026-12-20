@@ -153,11 +153,6 @@ pub fn explain_assessment_change(
         })
         .collect();
 
-    let changed_obligations: BTreeSet<_> = comparison
-        .obligations
-        .iter()
-        .map(|item| item.obligation_id.as_str())
-        .collect();
     let gate_explanations = comparison
         .gates
         .iter()
@@ -496,7 +491,17 @@ mod tests {
                         }.into(),
                         evidence_id: None,
                     }],
-                    accepted_evidence_ids: evidence.iter().map(|item| item.id.clone()).collect(),
+                    accepted_evidence_ids: {
+                        let superseded: BTreeSet<_> = evidence
+                            .iter()
+                            .filter_map(|item| item.supersedes.as_deref())
+                            .collect();
+                        evidence
+                            .iter()
+                            .filter(|item| !superseded.contains(item.id.as_str()))
+                            .map(|item| item.id.clone())
+                            .collect()
+                    },
                 }],
             }],
         };
@@ -541,19 +546,23 @@ mod tests {
 
     #[test]
     fn explanation_traces_decision_reasons_and_exact_evidence() {
-        let id = "evd_018f1f2a-7b3c-7abc-8def-0123456789ab";
+        let old_id = "evd_018f1f2a-7b3c-7abc-8def-0123456789ab";
+        let new_id = "evd_018f1f2a-7b3c-7abc-8def-0123456789ac";
         let before = make_snapshot(
             "ast_before",
             ObligationResult::Failed,
             GateState::Fail,
-            vec![evidence(id, EvidenceOutcome::Failed)],
+            vec![evidence(old_id, EvidenceOutcome::Failed)],
             vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
         );
+        let mut correction = evidence(new_id, EvidenceOutcome::Passed);
+        correction.supersedes = Some(old_id.into());
+        correction.supersession_reason = Some("Corrected verifier result".into());
         let after = make_snapshot(
             "ast_after",
             ObligationResult::Satisfied,
             GateState::Pass,
-            vec![evidence(id, EvidenceOutcome::Passed)],
+            vec![evidence(old_id, EvidenceOutcome::Failed), correction],
             vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
         );
         let explanation = explain_assessment_change(&before, &after);
@@ -563,10 +572,18 @@ mod tests {
             EvidenceDisposition::Accepted
         );
         assert_eq!(
+            explanation.obligation_explanations[0].after_evidence[0].disposition,
+            EvidenceDisposition::Superseded
+        );
+        assert_eq!(
+            explanation.obligation_explanations[0].after_evidence[1].disposition,
+            EvidenceDisposition::Accepted
+        );
+        assert_eq!(
             explanation.obligation_explanations[0].before_reasons[0].meaning,
             "At least one accepted Evidence record reports failure; a pass cannot cancel it."
         );
-        assert!(explanation.change_factors.contains(&"evidence_set_changed".into()) == false);
+        assert!(explanation.change_factors.contains(&"evidence_set_changed".into()));
         assert!(explanation.obligation_explanations[0].policy_change.is_none());
     }
 
