@@ -279,7 +279,12 @@ pub fn explain_assessment_change(
             added_or_removed_obligations: comparison
                 .obligations
                 .iter()
-                .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+                .filter(|item| {
+                    matches!(
+                        item.direction,
+                        ChangeDirection::Added | ChangeDirection::Removed
+                    )
+                })
                 .count(),
             added_evidence: comparison.evidence.added.len(),
             removed_evidence: comparison.evidence.removed.len(),
