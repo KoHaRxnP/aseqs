@@ -3281,8 +3281,7 @@ impl SqliteStore {
                             ));
                         }
                     }
-                    VerifierPlanRunEventType::WorkflowError
-                    | VerifierPlanRunEventType::NotRun => {
+                    VerifierPlanRunEventType::WorkflowError | VerifierPlanRunEventType::NotRun => {
                         if execution_id.is_some() || evidence_id.is_some() {
                             return Err(StoreError::InvalidInput(
                                 "non-completed event unexpectedly references execution data",
@@ -3303,10 +3302,7 @@ impl SqliteStore {
                     ));
                 }
             } else if event_type == VerifierPlanRunEventType::Finalized {
-                if invocation_id.is_some()
-                    || execution_id.is_some()
-                    || evidence_id.is_some()
-                {
+                if invocation_id.is_some() || execution_id.is_some() || evidence_id.is_some() {
                     return Err(StoreError::InvalidInput(
                         "stored finalization event has invocation bindings",
                     ));
@@ -3388,30 +3384,34 @@ impl SqliteStore {
                             "stored recovery payload digest mismatch",
                         ));
                     }
-                    let next_ordinal = u64::try_from(ordinal)
-                        .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?;
-                    let completed_invocation_count = u64::try_from(completed)
-                        .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?;
+                    let next_ordinal = u64::try_from(ordinal).map_err(|_| {
+                        StoreError::InvalidInput("stored recovery ordinal is invalid")
+                    })?;
+                    let completed_invocation_count = u64::try_from(completed).map_err(|_| {
+                        StoreError::InvalidInput("stored recovery count is invalid")
+                    })?;
                     let payload_next_ordinal = payload
                         .get("next_ordinal")
                         .and_then(serde_json::Value::as_u64);
-                    let payload_next_id = payload
-                        .get("next_invocation_id")
-                        .and_then(|value| {
-                            if value.is_null() {
-                                None
-                            } else {
-                                value.as_str()
-                            }
-                        });
+                    let payload_next_id = payload.get("next_invocation_id").and_then(|value| {
+                        if value.is_null() {
+                            None
+                        } else {
+                            value.as_str()
+                        }
+                    });
                     let payload_completed = payload
                         .get("completed_invocation_count")
                         .and_then(serde_json::Value::as_u64);
                     if payload.get("status").and_then(serde_json::Value::as_str)
-                            != Some("interrupted_incomplete")
-                        || payload.get("automatic_resume").and_then(serde_json::Value::as_bool)
+                        != Some("interrupted_incomplete")
+                        || payload
+                            .get("automatic_resume")
+                            .and_then(serde_json::Value::as_bool)
                             != Some(false)
-                        || payload.get("reason").and_then(serde_json::Value::as_str)
+                        || payload
+                            .get("reason")
+                            .and_then(serde_json::Value::as_str)
                             .is_none_or(|reason| reason.trim().is_empty())
                         || payload_next_ordinal != Some(next_ordinal)
                         || payload_next_id != next_id.as_deref()
