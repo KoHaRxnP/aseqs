@@ -635,8 +635,7 @@ mod tests {
         tampered_event["workflow"]["execution"]["execution_id"] =
             serde_json::Value::String(format!("vex_{}", uuid::Uuid::now_v7()));
         let tampered_json =
-            String::from_utf8(crate::canonical::canonical_json(&tampered_event).unwrap())
-                .unwrap();
+            String::from_utf8(crate::canonical::canonical_json(&tampered_event).unwrap()).unwrap();
         let tampered_digest = canonical_digest(&tampered_event).unwrap();
         store
             .connection
