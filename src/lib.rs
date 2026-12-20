@@ -6,6 +6,7 @@ pub mod comparison;
 pub mod coordinator;
 pub mod domain;
 pub mod evaluator;
+pub mod explanation;
 pub mod materialization_reader;
 pub mod policy;
 pub mod source;
@@ -28,6 +29,11 @@ pub use coordinator::{
     recover_interrupted_verifier_plan_run,
 };
 pub use domain::*;
+pub use explanation::{
+    EvidenceDisposition, EvidenceTrace, GateExplanation, ObligationExplanation,
+    OverallDirection, PolicyObligationChange, QualityChangeExplanation, QualityChangeSummary,
+    ReasonExplanation, explain_assessment_change,
+};
 pub use evaluator::{
     ASSESSMENT_INPUT_DIGEST_CONTRACT, Assessment, EVALUATOR_CONTRACT_VERSION, EvaluationError,
     GateDecision, GateState, ObligationResult, ReasonCode, assessment_digest,
