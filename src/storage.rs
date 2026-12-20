@@ -4968,7 +4968,10 @@ impl SqliteStore {
                 materialization_digest,
             )?;
             let source = self
-                .load_revision_source(&stored.assessment.project_id, &stored.assessment.revision_id)?
+                .load_revision_source(
+                    &stored.assessment.project_id,
+                    &stored.assessment.revision_id,
+                )?
                 .ok_or(StoreError::InvalidInput(
                     "materialization-bound assessment has no captured source identity",
                 ))?;
