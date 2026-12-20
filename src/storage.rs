@@ -1040,7 +1040,8 @@ impl SqliteStore {
              ORDER BY inserted_sequence ASC",
         )?;
         let rows = statement.query_map(params![project_id.as_str(), limit], |row| row.get(0))?;
-        rows.collect::<Result<Vec<String>, _>>().map_err(StoreError::from)
+        rows.collect::<Result<Vec<String>, _>>()
+            .map_err(StoreError::from)
     }
 
     /// Check whether a logical revision is registered for the given project.
@@ -6114,7 +6115,13 @@ mod tests {
         for _ in 0..3 {
             let id = format!("ast_{}", uuid::Uuid::now_v7());
             store
-                .assess_and_store(&id, &policy, &project, &revision, std::slice::from_ref(&item))
+                .assess_and_store(
+                    &id,
+                    &policy,
+                    &project,
+                    &revision,
+                    std::slice::from_ref(&item),
+                )
                 .unwrap();
             ids.push(id);
         }
