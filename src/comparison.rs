@@ -210,7 +210,8 @@ pub fn compare_assessments(
         before_assessment_id: before.stored.id.clone(),
         after_assessment_id: after.stored.id.clone(),
         project_changed: before.stored.assessment.project_id != after.stored.assessment.project_id,
-        revision_changed: before.stored.assessment.revision_id != after.stored.assessment.revision_id,
+        revision_changed: before.stored.assessment.revision_id
+            != after.stored.assessment.revision_id,
         policy_changed: before.stored.policy_digest != after.stored.policy_digest,
         evidence_changed: !added.is_empty() || !removed.is_empty(),
         source_changed: before.stored.source_digest != after.stored.source_digest,
