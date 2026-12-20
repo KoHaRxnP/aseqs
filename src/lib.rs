@@ -11,6 +11,7 @@ pub mod evaluator;
 pub mod explanation;
 pub mod incident;
 pub mod materialization_reader;
+pub mod notification;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
@@ -53,6 +54,11 @@ pub use explanation::{
 pub use incident::{
     IncidentError, IncidentEvent, IncidentEventAction, IncidentProjection, IncidentStatus,
     alert_fingerprint, match_alerts_to_incidents, project_incident,
+};
+pub use notification::{
+    NOTIFICATION_ENVELOPE_VERSION, NotificationDestination, NotificationEnvelope,
+    NotificationError, NotificationIntent, NotificationPolicy, notification_title,
+    plan_notification_intents,
 };
 pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
