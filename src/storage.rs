@@ -5618,9 +5618,10 @@ mod tests {
         tampered.activity_id = format!("act_{}", uuid::Uuid::now_v7());
         let payload = String::from_utf8(canonical_json(&tampered).unwrap()).unwrap();
         let digest = canonical_digest(&tampered).unwrap();
-        store.connection.execute_batch(
-            "DROP TRIGGER evidence_no_update;"
-        ).unwrap();
+        store
+            .connection
+            .execute_batch("DROP TRIGGER evidence_no_update;")
+            .unwrap();
         store.connection.execute(
             "UPDATE evidence SET payload_json = ?1, payload_digest = ?2 WHERE id = ?3",
             params![payload, digest.as_str(), evidence.id],
