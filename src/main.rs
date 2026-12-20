@@ -270,7 +270,7 @@ fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<d
         .iter()
         .filter(|event| {
             matches!(
-                event.event_type,
+                &event.event_type,
                 aseqs::storage::VerifierPlanRunEventType::Completed
                     | aseqs::storage::VerifierPlanRunEventType::WorkflowError
                     | aseqs::storage::VerifierPlanRunEventType::NotRun
