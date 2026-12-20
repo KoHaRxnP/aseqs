@@ -4,7 +4,7 @@ use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
     StoredRevisionSource, VerifierPlan, VerifierSpec, capture_source, capture_source_materialized,
     domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,
-    explain_assessment_change, load_verified_materialization, reconstruct_source_materialization,
+    analyze_quality_trend, explain_assessment_change, load_verified_materialization, reconstruct_source_materialization,
     recover_interrupted_verifier_plan_run, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
@@ -97,7 +97,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 output_path.as_deref(),
             )
         }
-        "compare" => {
+        "trend" => {\n            let assessment_ids = args.collect::<Vec<_>>();\n            if assessment_ids.len() < 2 {\n                return Err("usage: aseqs trend <assessment-id> <assessment-id>...".into());\n            }\n            trend(&assessment_ids)\n        }\n        "compare" => {
             let before_id = args
                 .next()
                 .ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
@@ -564,6 +564,17 @@ fn compare(before_id: &str, after_id: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn trend(assessment_ids: &[String]) -> Result<(), Box<dyn Error>> {
+    let store = open_store()?;
+    let snapshots = assessment_ids
+        .iter()
+        .map(|id| store.load_assessment_comparison_snapshot(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let trend = analyze_quality_trend(&snapshots)?;
+    print_json(&trend)?;
+    Ok(())
+}
+
 fn report(assessment_id: &str) -> Result<(), Box<dyn Error>> {
     let stored = open_store()?.load_assessment(assessment_id)?;
     print_json(&stored)?;
@@ -625,7 +636,7 @@ revision capture requires a Git repository root and records a workspace snapshot
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
 verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
-compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
+compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.\ntrend analyzes an explicitly ordered history of persisted assessments.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
