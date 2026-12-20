@@ -3562,8 +3562,9 @@ impl SqliteStore {
                     )
                 })
                 .collect::<Vec<_>>();
-            let mut expected_start_ordinal = 0_u64;
-            for row in rows {
+            for (expected_start_index, row) in rows.enumerate() {
+                let expected_start_ordinal = u64::try_from(expected_start_index)
+                    .map_err(|_| StoreError::InvalidInput("invocation start count exceeds platform range"))?;
                 let (start_id, ordinal, invocation_id, payload_json, digest) = row?;
                 validate_prefixed_uuid(&start_id, "pvs")?;
                 let ordinal = u64::try_from(ordinal).map_err(|_| {
@@ -3622,7 +3623,6 @@ impl SqliteStore {
                     payload,
                     payload_digest,
                 });
-                expected_start_ordinal += 1;
             }
         }
         let has_start_ledger = !invocation_starts.is_empty();
