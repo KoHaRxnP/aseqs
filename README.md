@@ -58,6 +58,7 @@ List incidents and inspect their validated event history:
 
 ```sh
 ./target/release/aseqs incident list
+./target/release/aseqs incident observations --limit 50
 ./target/release/aseqs incident history --incident <incident-id>
 ./target/release/aseqs incident acknowledge --incident <incident-id> --actor <label> --note "investigating"
 ./target/release/aseqs incident resolve --incident <incident-id> --actor <label> --resolution "verified fix"
@@ -74,8 +75,12 @@ history. The default alert policy can be overridden with a JSON policy file:
 
 Synchronization opens new incidents and reopens resolved incidents when their
 stable alert fingerprints recur. Existing active incidents are reported without
-adding duplicate lifecycle events. Actor labels are audit metadata supplied by
-the caller, not authenticated identities.
+adding duplicate lifecycle events. Every synchronization also records an
+immutable alert observation bound to the exact assessment-history window and
+alert-policy digest. Repeating the same synchronization inputs is idempotent;
+a changed history or policy produces a new observation. Use
+`incident observations` to inspect this history. Actor labels are audit
+metadata supplied by the caller, not authenticated identities.
 
 ### Run a verifier against a captured revision
 

@@ -192,3 +192,21 @@ and lifecycle actions; alert-to-incident synchronization is available through
 the incident sync command. Actor labels are caller-provided and are not
 authenticated. Incident status is operational metadata and never changes
 Assessment, Gate, merge, or release decisions.
+
+### Alert observation history
+
+Each alert synchronization records an immutable observation containing the
+stable alert fingerprint, full alert snapshot, exact assessment IDs used for
+the trend, a digest binding those IDs and the alert policy, observation time,
+and the linked incident ID. SQLite enforces append-only storage and a unique
+idempotency key of project + alert fingerprint + trend digest. Re-running sync
+with the same assessment window and policy returns the existing observation;
+a new assessment window or policy creates a new observation. Observation
+timestamps are operational metadata and do not participate in deterministic
+assessment or alert evaluation.
+
+The CLI command `aseqs incident observations --limit 50` lists the latest
+observations in chronological order. Loading verifies canonical JSON, payload
+digest, row identity, assessment ownership, alert fingerprint, and linked
+incident identity. The observation ledger records detections; it does not send
+notifications or prove that an operator received an alert.

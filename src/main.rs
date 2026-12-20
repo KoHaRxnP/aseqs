@@ -1,8 +1,9 @@
-use std::{env, error::Error, fs, path::Path, process};
+use std::{env, error::Error, fs, path::Path, process, time::{SystemTime, UNIX_EPOCH}};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, IncidentEvent, IncidentEventAction, IncidentStatus,
-    Policy, ProjectId, QualityAlertPolicy, RevisionId, SqliteStore, StoredRevisionSource,
+    Policy, ProjectId, QualityAlertObservation, QualityAlertPolicy, RevisionId, SqliteStore,
+    StoredRevisionSource, canonical_digest,
     VerifierPlan, VerifierSpec, alert_fingerprint, analyze_quality_trend, capture_source,
     capture_source_materialized, domain::validate_prefixed_uuid, evaluate_quality_alerts,
     execute_verifier_for_revision, execute_verifier_plan, explain_assessment_change,
@@ -125,7 +126,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "incident" => {
             let Some(action) = args.next() else {
                 return Err(
-                    "usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ..."
+                    "usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync|observations> ..."
                         .into(),
                 );
             };
@@ -141,6 +142,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "resolve" => incident_transition(&mut args, IncidentTransition::Resolve),
                 "reopen" => incident_transition(&mut args, IncidentTransition::Reopen),
                 "sync" => incident_sync(&mut args),
+                "observations" => incident_observations(&mut args),
                 _ => Err(
                     "usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ..."
                         .into(),
@@ -666,16 +668,25 @@ fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn 
         .iter()
         .map(|incident| (incident.incident_id.as_str(), incident))
         .collect::<std::collections::BTreeMap<_, _>>();
+    let trend_digest = canonical_digest(&serde_json::json!({
+        "assessment_ids": assessment_ids,
+        "alert_policy": policy
+    }))?;
+    let observed_at_unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
 
     let mut opened = Vec::new();
     let mut reopened = Vec::new();
     let mut already_active = Vec::new();
+    let mut new_observations = Vec::new();
+    let mut duplicate_observations = Vec::new();
     for (alert, matched_id) in matches {
         let (incident_id, action) = match matched_id {
-            None => {
-                let incident_id = format!("inc_{}", uuid::Uuid::now_v7());
-                (incident_id, IncidentEventAction::Opened)
-            }
+            None => (
+                format!("inc_{}", uuid::Uuid::now_v7()),
+                Some(IncidentEventAction::Opened),
+            ),
             Some(incident_id) => {
                 let existing = by_id
                     .get(incident_id.as_str())
@@ -683,30 +694,50 @@ fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn 
                 if existing.status == IncidentStatus::Resolved {
                     (
                         incident_id,
-                        IncidentEventAction::Reopened {
+                        Some(IncidentEventAction::Reopened {
                             actor: "aseqs-cli".to_owned(),
                             reason: "alert observed again during incident synchronization"
                                 .to_owned(),
-                        },
+                        }),
                     )
                 } else {
-                    already_active.push(incident_id);
-                    continue;
+                    already_active.push(incident_id.clone());
+                    (incident_id, None)
                 }
             }
         };
-        let event = IncidentEvent {
-            event_id: format!("iev_{}", uuid::Uuid::now_v7()),
-            incident_id: incident_id.clone(),
+
+        if let Some(action) = action {
+            let event = IncidentEvent {
+                event_id: format!("iev_{}", uuid::Uuid::now_v7()),
+                incident_id: incident_id.clone(),
+                project_id: config.project_id.clone(),
+                alert_fingerprint: alert_fingerprint(&alert)?,
+                action,
+            };
+            store.append_incident_event(&event, &alert)?;
+            if event.action == IncidentEventAction::Opened {
+                opened.push(incident_id.clone());
+            } else {
+                reopened.push(incident_id.clone());
+            }
+        }
+
+        let observation = QualityAlertObservation {
+            observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
             project_id: config.project_id.clone(),
             alert_fingerprint: alert_fingerprint(&alert)?,
-            action,
+            trend_digest: trend_digest.clone(),
+            assessment_ids: assessment_ids.clone(),
+            observed_at_unix_seconds,
+            alert,
+            incident_id: Some(incident_id),
         };
-        store.append_incident_event(&event, &alert)?;
-        if event.action == IncidentEventAction::Opened {
-            opened.push(incident_id);
+        let (stored, created) = store.record_alert_observation(&observation)?;
+        if created {
+            new_observations.push(stored.observation_id);
         } else {
-            reopened.push(incident_id);
+            duplicate_observations.push(stored.observation_id);
         }
     }
 
@@ -716,8 +747,29 @@ fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn 
         "alerts": alerts,
         "opened_incidents": opened,
         "reopened_incidents": reopened,
-        "already_active_incidents": already_active
+        "already_active_incidents": already_active,
+        "new_observations": new_observations,
+        "duplicate_observations": duplicate_observations
     }))?;
+    Ok(())
+}
+
+
+fn incident_observations(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let mut limit = 50usize;
+    let mut limit_seen = false;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--limit" if !limit_seen => {
+                limit_seen = true;
+                limit = args.next().ok_or("missing value for --limit")?.parse()?;
+            }
+            _ => return Err(format!("unexpected or duplicate option: {option}").into()),
+        }
+    }
+    let config = load_project_config()?;
+    let store = open_store()?;
+    print_json(&store.list_alert_observations(&config.project_id, limit)?)?;
     Ok(())
 }
 
@@ -894,6 +946,7 @@ USAGE:
   aseqs incident resolve --incident <id> --actor <label> --resolution <text>
   aseqs incident reopen --incident <id> --actor <label> --reason <text>
   aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]
+  aseqs incident observations [--limit <1..1000>]
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
@@ -903,7 +956,8 @@ verifier history displays the append-only ledger for a plan run.
 verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
-incident sync derives alerts from persisted assessment history and opens or reopens matching incidents; actor labels are not authenticated.
+incident sync derives alerts from persisted assessment history, opens or reopens matching incidents, and records idempotent alert observations; actor labels are not authenticated.
+incident observations lists the append-only observation history.
 Incident event history is append-only and status is derived from validated events.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );

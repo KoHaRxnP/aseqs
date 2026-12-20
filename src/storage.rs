@@ -6873,7 +6873,7 @@ mod tests {
 
         {
             let store = SqliteStore::open(&path).unwrap();
-            assert_eq!(store.schema_version().unwrap(), 18);
+            assert_eq!(store.schema_version().unwrap(), 19);
             assert_eq!(
                 store.load_evidence(&project_id).unwrap(),
                 vec![expected_evidence.clone()]
@@ -8990,4 +8990,64 @@ mod tests {
             .unwrap();
         assert!(store.load_incident(&incident_id).is_err());
     }
+
+    #[test]
+    fn alert_observations_are_idempotent_append_only_and_integrity_checked() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, _) = setup(&mut store);
+        let alert = incident_alert();
+        let fingerprint = crate::incident::alert_fingerprint(&alert).unwrap();
+        let trend_digest = canonical_digest(&serde_json::json!({
+            "assessment_ids": [],
+            "policy": "default"
+        }))
+        .unwrap();
+        let observation = crate::alert_observation::QualityAlertObservation {
+            observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            alert_fingerprint: fingerprint,
+            trend_digest,
+            assessment_ids: Vec::new(),
+            observed_at_unix_seconds: 1_800_000_000,
+            alert: alert.clone(),
+            incident_id: None,
+        };
+
+        let (stored, created) = store.record_alert_observation(&observation).unwrap();
+        assert!(created);
+        assert_eq!(stored, observation);
+
+        let mut retry = observation.clone();
+        retry.observation_id = format!("aob_{}", uuid::Uuid::now_v7());
+        retry.observed_at_unix_seconds += 30;
+        let (existing, created) = store.record_alert_observation(&retry).unwrap();
+        assert!(!created);
+        assert_eq!(existing, observation);
+        assert_eq!(store.list_alert_observations(&project, 10).unwrap(), vec![observation.clone()]);
+
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE quality_alert_observations SET payload_json = '{}' WHERE observation_id = ?1",
+                    params![observation.observation_id],
+                )
+                .is_err()
+        );
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER quality_alert_observations_no_update;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE quality_alert_observations SET payload_json = '{}' WHERE observation_id = ?1",
+                params![observation.observation_id],
+            )
+            .unwrap();
+        assert!(store.list_alert_observations(&project, 10).is_err());
+    }
+
+
 }

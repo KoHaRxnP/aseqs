@@ -57,6 +57,17 @@ fn cli_initializes_revision_assesses_and_loads_report() {
         serde_json::from_slice::<Value>(&incidents.stdout).unwrap(),
         json!([])
     );
+
+    let observations = run_cli(&directory, &["incident", "observations"]);
+    assert!(
+        observations.status.success(),
+        "incident observations failed: {}",
+        String::from_utf8_lossy(&observations.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&observations.stdout).unwrap(),
+        json!([])
+    );
     let initial_revision = project["initial_revision_id"]
         .as_str()
         .expect("initial revision should be emitted");
