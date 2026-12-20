@@ -551,7 +551,41 @@ ADD COLUMN evaluator_contract TEXT NOT NULL DEFAULT 'aseqs-evaluator/v1'
 CHECK(length(trim(evaluator_contract)) > 0);
 "#,
     ),
-];
+
+    (
+        18,
+        r#"
+CREATE TABLE incident_events (
+    event_id TEXT NOT NULL UNIQUE,
+    incident_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    alert_fingerprint TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK(sequence >= 0),
+    event_json TEXT NOT NULL,
+    event_digest TEXT NOT NULL,
+    alert_json TEXT NOT NULL,
+    alert_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(incident_id, sequence),
+    FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+CREATE INDEX incident_events_project_fingerprint
+    ON incident_events(project_id, alert_fingerprint, incident_id);
+CREATE TRIGGER incident_events_sequence_validate
+BEFORE INSERT ON incident_events
+BEGIN
+    SELECT CASE WHEN NEW.sequence != COALESCE((
+        SELECT MAX(sequence) + 1 FROM incident_events
+        WHERE incident_id = NEW.incident_id
+    ), 0) THEN RAISE(ABORT, 'incident event sequence is not contiguous') END;
+END;
+CREATE TRIGGER incident_events_no_update BEFORE UPDATE ON incident_events
+BEGIN SELECT RAISE(ABORT, 'append-only incident event ledger'); END;
+CREATE TRIGGER incident_events_no_delete BEFORE DELETE ON incident_events
+BEGIN SELECT RAISE(ABORT, 'append-only incident event ledger'); END;
+"#,
+    ),
+ ];
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -573,6 +607,10 @@ pub enum StoreError {
     Artifact(#[from] ArtifactStoreError),
     #[error(transparent)]
     Materialization(#[from] crate::source_materialization::SourceMaterializationError),
+    #[error(transparent)]
+    Incident(#[from] crate::incident::IncidentError),
+    #[error("stored incident event ledger is corrupt: {0}")]
+    IncidentIntegrity(String),
     #[error("migration {0} checksum differs from the applied migration")]
     MigrationChecksumMismatch(i64),
     #[error("database contains unsupported migration version {0}")]
@@ -5135,6 +5173,149 @@ impl SqliteStore {
         Ok(())
     }
 
+
+    /// Append one immutable incident lifecycle event and return its projection.
+    ///
+    /// Event insertion, sequence assignment, state validation, and the active
+    /// fingerprint check are serialized by an IMMEDIATE SQLite transaction.
+    /// The alert snapshot is stored with each event; the latest snapshot is
+    /// used when projecting the current incident.
+    pub fn append_incident_event(
+        &mut self,
+        event: &crate::incident::IncidentEvent,
+        alert: &crate::alerts::QualityAlert,
+    ) -> Result<crate::incident::IncidentProjection, StoreError> {
+        use crate::incident::{IncidentEventAction, IncidentStatus, alert_fingerprint, project_incident};
+
+        let fingerprint = alert_fingerprint(alert)?;
+        if fingerprint != event.alert_fingerprint {
+            return Err(StoreError::InvalidInput(
+                "incident event fingerprint does not match its alert",
+            ));
+        }
+        let event_json = String::from_utf8(canonical_json(event)?)
+            .map_err(|_| StoreError::InvalidInput("canonical incident event JSON is not UTF-8"))?;
+        let event_digest = canonical_digest(event)?;
+        let alert_json = String::from_utf8(canonical_json(alert)?)
+            .map_err(|_| StoreError::InvalidInput("canonical incident alert JSON is not UTF-8"))?;
+        let alert_digest = canonical_digest(alert)?;
+
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let existing = load_incident_projection(&tx, &event.incident_id)?;
+        let sequence = if let Some(current) = &existing {
+            if current.project_id != event.project_id
+                || current.alert_fingerprint != event.alert_fingerprint
+            {
+                return Err(StoreError::InvalidInput(
+                    "incident event identity does not match the existing incident",
+                ));
+            }
+            if current.status != IncidentStatus::Resolved
+                && matches!(event.action, IncidentEventAction::Opened)
+            {
+                return Err(StoreError::InvalidInput(
+                    "an existing active incident cannot be opened again",
+                ));
+            }
+            i64::try_from(current.event_count)
+                .map_err(|_| StoreError::InvalidInput("incident event sequence overflow"))?
+        } else {
+            if event.action != IncidentEventAction::Opened {
+                return Err(StoreError::InvalidInput(
+                    "the first incident event must open the incident",
+                ));
+            }
+            let mut statement = tx.prepare(
+                "SELECT DISTINCT incident_id FROM incident_events
+                 WHERE project_id = ?1 AND alert_fingerprint = ?2",
+            )?;
+            let rows = statement.query_map(
+                params![event.project_id.as_str(), fingerprint.as_str()],
+                |row| row.get::<_, String>(0),
+            )?;
+            let incident_ids = rows.collect::<Result<Vec<_>, _>>()?;
+            drop(statement);
+            for incident_id in incident_ids {
+                if let Some(projection) = load_incident_projection(&tx, &incident_id)?
+                    && projection.status != IncidentStatus::Resolved
+                {
+                    return Err(StoreError::InvalidInput(
+                        "an active incident already exists for this alert fingerprint",
+                    ));
+                }
+            }
+            0
+        };
+
+        let mut events = load_incident_events(&tx, &event.incident_id)?;
+        events.push(event.clone());
+        let projection = project_incident(&events, alert.clone())?;
+
+        tx.execute(
+            "INSERT INTO incident_events
+             (event_id, incident_id, project_id, alert_fingerprint, sequence,
+              event_json, event_digest, alert_json, alert_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                event.event_id,
+                event.incident_id,
+                event.project_id.as_str(),
+                event.alert_fingerprint.as_str(),
+                sequence,
+                event_json,
+                event_digest.as_str(),
+                alert_json,
+                alert_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(projection)
+    }
+
+    /// Load and verify an incident's complete append-only event stream.
+    pub fn load_incident(
+        &self,
+        incident_id: &str,
+    ) -> Result<Option<crate::incident::IncidentProjection>, StoreError> {
+        validate_prefixed_uuid(incident_id, "inc")?;
+        load_incident_projection(&self.connection, incident_id)
+    }
+
+    /// List incident projections for a project in first-event insertion order.
+    pub fn list_incidents(
+        &self,
+        project_id: &ProjectId,
+    ) -> Result<Vec<crate::incident::IncidentProjection>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT incident_id FROM incident_events
+             WHERE project_id = ?1 AND sequence = 0
+             ORDER BY inserted_sequence",
+        )?;
+        let rows = statement.query_map(params![project_id.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?;
+        let ids = rows.collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+
+        let mut incidents = Vec::with_capacity(ids.len());
+        for id in ids {
+            let projection = load_incident_projection(&self.connection, &id)?
+                .ok_or_else(|| StoreError::IncidentIntegrity(
+                    "first event disappeared while listing incidents".to_owned(),
+                ))?;
+            if &projection.project_id != project_id {
+                return Err(StoreError::IncidentIntegrity(
+                    "incident project differs from its query scope".to_owned(),
+                ));
+            }
+            incidents.push(projection);
+        }
+        Ok(incidents)
+    }
+
     pub fn schema_version(&self) -> Result<i64, StoreError> {
         Ok(self.connection.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -5218,6 +5399,91 @@ fn valid_retirement_transition(
                 ArtifactRetirementState::DeletionFailed
             )
     )
+}
+
+
+fn load_incident_events(
+    connection: &rusqlite::Connection,
+    incident_id: &str,
+) -> Result<Vec<crate::incident::IncidentEvent>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT sequence, event_id, project_id, alert_fingerprint,
+                event_json, event_digest, alert_json, alert_digest
+         FROM incident_events WHERE incident_id = ?1 ORDER BY sequence",
+    )?;
+    let rows = statement.query_map(params![incident_id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+
+    let mut events = Vec::new();
+    for row in rows {
+        let (sequence, event_id, project_id, fingerprint, event_json, event_digest,
+             alert_json, alert_digest) = row?;
+        let expected_sequence = i64::try_from(events.len())
+            .map_err(|_| StoreError::IncidentIntegrity("event sequence overflow".to_owned()))?;
+        if sequence != expected_sequence {
+            return Err(StoreError::IncidentIntegrity(
+                "incident event sequence is not contiguous".to_owned(),
+            ));
+        }
+
+        let event: crate::incident::IncidentEvent = serde_json::from_str(&event_json)?;
+        if String::from_utf8(canonical_json(&event)?).ok().as_deref()
+            != Some(event_json.as_str())
+            || canonical_digest(&event)?.as_str() != event_digest
+            || event.event_id != event_id
+            || event.incident_id != incident_id
+            || event.project_id.as_str() != project_id
+            || event.alert_fingerprint.as_str() != fingerprint
+        {
+            return Err(StoreError::IncidentIntegrity(
+                "incident event payload does not match its row or digest".to_owned(),
+            ));
+        }
+
+        let alert: crate::alerts::QualityAlert = serde_json::from_str(&alert_json)?;
+        if String::from_utf8(canonical_json(&alert)?).ok().as_deref()
+            != Some(alert_json.as_str())
+            || canonical_digest(&alert)?.as_str() != alert_digest
+            || crate::incident::alert_fingerprint(&alert)? != event.alert_fingerprint
+        {
+            return Err(StoreError::IncidentIntegrity(
+                "incident alert snapshot does not match its row or digest".to_owned(),
+            ));
+        }
+        events.push(event);
+    }
+    Ok(events)
+}
+
+fn load_incident_projection(
+    connection: &rusqlite::Connection,
+    incident_id: &str,
+) -> Result<Option<crate::incident::IncidentProjection>, StoreError> {
+    validate_prefixed_uuid(incident_id, "inc")?;
+    let events = load_incident_events(connection, incident_id)?;
+    let Some(_) = events.first() else {
+        return Ok(None);
+    };
+
+    let alert_json: String = connection.query_row(
+        "SELECT alert_json FROM incident_events
+         WHERE incident_id = ?1 ORDER BY sequence DESC LIMIT 1",
+        params![incident_id],
+        |row| row.get(0),
+    )?;
+    let alert: crate::alerts::QualityAlert = serde_json::from_str(&alert_json)?;
+    let projection = crate::incident::project_incident(&events, alert)?;
+    Ok(Some(projection))
 }
 
 fn append_retirement_event_tx(
