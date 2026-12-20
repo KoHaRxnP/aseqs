@@ -300,12 +300,11 @@ fn overall_direction(
     no_decision_changes: bool,
     structural_changes: usize,
 ) -> OverallDirection {
-    match (improvements > 0, regressions > 0, incomparable > 0) {
+    match (improvements > 0, regressions > 0, incomparable > 0 || structural_changes > 0) {
         (true, true, _) => OverallDirection::Mixed,
-        (true, false, _) => OverallDirection::Improved,
-        (false, true, _) => OverallDirection::Regressed,
-        (false, false, true) => OverallDirection::Incomparable,
-        (false, false, false) if structural_changes > 0 => OverallDirection::Incomparable,
+        (_, _, true) => OverallDirection::Incomparable,
+        (true, false, false) => OverallDirection::Improved,
+        (false, true, false) => OverallDirection::Regressed,
         (false, false, false) if no_decision_changes => OverallDirection::Unchanged,
         _ => OverallDirection::Unchanged,
     }
