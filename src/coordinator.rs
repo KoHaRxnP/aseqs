@@ -708,5 +708,20 @@ mod tests {
             .unwrap();
         assert!(!recovered_run.finalized);
         assert_eq!(recovered_run.recovery, Some(recovery.recovery));
+        assert!(
+            persist_invocation_report(
+                &mut store,
+                &interrupted_run_id,
+                1,
+                &InvocationReport {
+                    invocation_id: interrupted_plan.invocations[1].id.clone(),
+                    state: InvocationState::NotRun {
+                        reason: "must remain interrupted".to_owned(),
+                    },
+                },
+            )
+            .is_err(),
+            "an interruption checkpoint must prevent later plan events"
+        );
     }
 }
