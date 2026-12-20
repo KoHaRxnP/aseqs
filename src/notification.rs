@@ -219,13 +219,21 @@ mod tests {
     fn disabled_policy_and_below_threshold_suppress_intents() {
         let mut disabled = policy();
         disabled.enabled = false;
-        assert!(plan_notification_intents(&observation(), &disabled).unwrap().is_empty());
+        assert!(
+            plan_notification_intents(&observation(), &disabled)
+                .unwrap()
+                .is_empty()
+        );
 
         let mut threshold = policy();
         threshold.minimum_severity = QualityAlertSeverity::Critical;
         let mut lower = observation();
         lower.alert.severity = QualityAlertSeverity::Warning;
-        assert!(plan_notification_intents(&lower, &threshold).unwrap().is_empty());
+        assert!(
+            plan_notification_intents(&lower, &threshold)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -234,8 +242,14 @@ mod tests {
         let mut changed_policy = policy();
         changed_policy.destinations[1].endpoint_ref = "secret://notifications/rotated".into();
         let changed = plan_notification_intents(&observation(), &changed_policy).unwrap();
-        let original_a = original.iter().find(|item| item.destination_id == "dst_a").unwrap();
-        let changed_a = changed.iter().find(|item| item.destination_id == "dst_a").unwrap();
+        let original_a = original
+            .iter()
+            .find(|item| item.destination_id == "dst_a")
+            .unwrap();
+        let changed_a = changed
+            .iter()
+            .find(|item| item.destination_id == "dst_a")
+            .unwrap();
         assert_ne!(original_a.intent_id, changed_a.intent_id);
     }
 
@@ -258,4 +272,36 @@ mod tests {
             Err(NotificationError::InvalidChannel)
         ));
     }
+}
+
+/// Result of one delivery attempt. The provider adapter must use the stable
+/// intent ID as its idempotency key whenever the provider supports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotificationDeliveryOutcome {
+    Delivered { provider_receipt: Option<String> },
+    RetryableFailure { message: String },
+    PermanentFailure { message: String },
+}
+
+/// A leased outbox item. The lease token is an optimistic concurrency guard,
+/// not a credential and not proof of worker identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryClaim {
+    pub intent: NotificationIntent,
+    pub lease_token: String,
+    pub lease_owner: String,
+    pub lease_until_unix_seconds: u64,
+    pub attempt_number: u32,
+}
+
+/// Immutable record of a completed delivery attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryAttempt {
+    pub attempt_id: String,
+    pub intent_id: ContentDigest,
+    pub attempt_number: u32,
+    pub started_at_unix_seconds: u64,
+    pub completed_at_unix_seconds: u64,
+    pub outcome: NotificationDeliveryOutcome,
+    pub retry_at_unix_seconds: Option<u64>,
 }
