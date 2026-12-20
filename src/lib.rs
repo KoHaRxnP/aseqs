@@ -14,6 +14,7 @@ pub mod materialization_reader;
 pub mod notification;
 pub mod notification_adapter;
 pub mod notification_adapter_host;
+pub mod notification_dispatcher;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
@@ -108,4 +109,10 @@ pub use verifier::{
 
 pub use verifier_workflow::{
     VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
+};
+
+pub use notification_dispatcher::{
+    MAX_NOTIFICATION_DISPATCH_ATTEMPTS, MAX_NOTIFICATION_RETRY_DELAY_SECONDS,
+    NotificationDispatchError, NotificationDispatchPolicy, NotificationDispatchResult,
+    dispatch_one_notification,
 };
