@@ -1118,7 +1118,6 @@ pub struct NotificationOutboxSummary {
     pub attempt_count: u32,
     pub next_attempt_at_unix_seconds: u64,
     pub delivered_at_unix_seconds: Option<u64>,
-    pub last_error_code: Option<String>,
 }
 
 pub struct SqliteStore {
@@ -6010,7 +6009,7 @@ impl SqliteStore {
         }
         let mut statement = self.connection.prepare(
             "SELECT intent_id, payload_json, payload_digest, status, attempt_count,
-                    next_attempt_at, delivered_at, last_error
+                    next_attempt_at, delivered_at
              FROM notification_outbox
              WHERE project_id = ?1
              ORDER BY inserted_sequence ASC
@@ -6025,7 +6024,6 @@ impl SqliteStore {
                 row.get::<_, i64>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, Option<i64>>(6)?,
-                row.get::<_, Option<String>>(7)?,
             ))
         })?;
         let mut summaries = Vec::new();
@@ -6038,7 +6036,6 @@ impl SqliteStore {
                 attempts,
                 next_attempt,
                 delivered_at,
-                last_error,
             ) = row?;
             let intent: crate::notification::NotificationIntent =
                 serde_json::from_str(&payload_json)?;
@@ -6065,7 +6062,6 @@ impl SqliteStore {
                 delivered_at_unix_seconds: delivered_at.map(u64::try_from).transpose().map_err(
                     |_| StoreError::InvalidInput("notification delivery timestamp is invalid"),
                 )?,
-                last_error_code: last_error,
             });
         }
         Ok(summaries)
