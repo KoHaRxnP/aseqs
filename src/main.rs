@@ -308,6 +308,21 @@ fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<d
             event.event_type == aseqs::storage::VerifierPlanRunEventType::NotRun
         })
         .count();
+    let outcome_count = |expected: &str| {
+        invocation_events
+            .iter()
+            .filter(|event| {
+                event.event_type == aseqs::storage::VerifierPlanRunEventType::Completed
+                    && event
+                        .payload
+                        .get("workflow")
+                        .and_then(|workflow| workflow.get("execution"))
+                        .and_then(|execution| execution.get("outcome"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some(expected)
+            })
+            .count()
+    };
     let status = if run.finalized {
         "finalized"
     } else if run.recovery.is_some() {
@@ -324,6 +339,12 @@ fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<d
                 .map_or(0, Vec::len),
             "terminal_invocation_count": invocation_events.len(),
             "completed_count": completed,
+            "outcome_counts": {
+                "passed": outcome_count("passed"),
+                "failed": outcome_count("failed"),
+                "timed_out": outcome_count("timed_out"),
+                "spawn_error": outcome_count("spawn_error")
+            },
             "workflow_error_count": workflow_errors,
             "not_run_count": not_run,
             "pending_started_invocations": pending_started,
