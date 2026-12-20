@@ -7641,13 +7641,36 @@ mod tests {
             "a finalized run must reject an interruption checkpoint"
         );
 
-        // Simulate database tampering that bypasses the insertion guard.
+        // Simulate a database writer bypassing both application and trigger guards.
         store
             .connection
             .execute_batch("DROP TRIGGER verifier_plan_recovery_reject_finalized;")
             .unwrap();
+        let recovery_payload = serde_json::json!({
+            "status": "interrupted_incomplete",
+            "reason": "tampered checkpoint",
+            "next_ordinal": 1,
+            "next_invocation_id": null,
+            "next_invocation_started": false,
+            "completed_invocation_count": 0,
+            "automatic_resume": false
+        });
+        let payload_json = String::from_utf8(canonical_json(&recovery_payload).unwrap()).unwrap();
+        let payload_digest = canonical_digest(&recovery_payload).unwrap();
         store
-            .record_verifier_plan_run_interruption(&run_id, "tampered checkpoint")
+            .connection
+            .execute(
+                "INSERT INTO verifier_plan_run_recoveries
+                 (recovery_id, run_id, next_ordinal, next_invocation_id,
+                  completed_invocation_count, payload_json, payload_digest)
+                 VALUES (?1, ?2, 1, NULL, 0, ?3, ?4)",
+                params![
+                    format!("vrc_{}", uuid::Uuid::now_v7()),
+                    run_id,
+                    payload_json,
+                    payload_digest.as_str()
+                ],
+            )
             .unwrap();
         assert!(
             store.load_verifier_plan_run(&run_id).is_err(),
@@ -7693,13 +7716,28 @@ mod tests {
             "a recovery checkpoint must reject later finalization"
         );
 
-        // Simulate database tampering that bypasses the event insertion guard.
+        // Simulate a database writer bypassing both application and trigger guards.
         store
             .connection
             .execute_batch("DROP TRIGGER verifier_plan_events_no_insert_after_recovery;")
             .unwrap();
+        let final_payload = serde_json::json!({"status": "tampered"});
+        let payload_json = String::from_utf8(canonical_json(&final_payload).unwrap()).unwrap();
+        let payload_digest = canonical_digest(&final_payload).unwrap();
         store
-            .finalize_verifier_plan_run(&run_id, &serde_json::json!({"status": "tampered"}))
+            .connection
+            .execute(
+                "INSERT INTO verifier_plan_run_events
+                 (event_id, run_id, ordinal, invocation_id, event_type,
+                  payload_json, payload_digest, execution_id, evidence_id)
+                 VALUES (?1, ?2, NULL, NULL, 'finalized', ?3, ?4, NULL, NULL)",
+                params![
+                    format!("pev_{}", uuid::Uuid::now_v7()),
+                    run_id,
+                    payload_json,
+                    payload_digest.as_str()
+                ],
+            )
             .unwrap();
         assert!(
             store.load_verifier_plan_run(&run_id).is_err(),
