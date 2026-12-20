@@ -8729,6 +8729,4 @@ mod tests {
             .unwrap();
         assert!(store.load_incident(&incident_id).is_err());
     }
-
-
 }
