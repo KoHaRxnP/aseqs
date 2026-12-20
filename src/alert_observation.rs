@@ -1,7 +1,11 @@
 //! Immutable observations of deterministic quality alerts.
 use serde::{Deserialize, Serialize};
 
-use crate::{alerts::{QualityAlert, QualityAlertPolicy}, canonical::ContentDigest, domain::ProjectId};
+use crate::{
+    alerts::{QualityAlert, QualityAlertPolicy},
+    canonical::ContentDigest,
+    domain::ProjectId,
+};
 
 /// A quality alert observed for a specific, reproducible assessment-history
 /// window and alert policy. Repeated synchronization of the same inputs is
