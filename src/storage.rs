@@ -4963,10 +4963,22 @@ impl SqliteStore {
     ) -> Result<StoredAssessment, StoreError> {
         let stored = self.load_assessment(assessment_id)?;
         if let Some(materialization_digest) = &stored.materialization_digest {
-            crate::source_materialization::load_verified_materialization(
+            let manifest = crate::source_materialization::load_verified_materialization(
                 artifacts,
                 materialization_digest,
             )?;
+            let source = self
+                .load_revision_source(&stored.assessment.project_id, &stored.assessment.revision_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "materialization-bound assessment has no captured source identity",
+                ))?;
+            if manifest.head_commit != source.source.head_commit
+                || manifest.workspace_digest != source.source.workspace_digest
+            {
+                return Err(StoreError::InvalidInput(
+                    "verified materialization does not match captured source identity",
+                ));
+            }
         }
         let evidence_ids = {
             let mut statement = self.connection.prepare(
