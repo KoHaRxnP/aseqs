@@ -94,7 +94,7 @@ pub use storage::{
     ArtifactGcExecutionEntry, ArtifactGcExecutionReport, ArtifactGcExecutionStatus, ArtifactGcPlan,
     ArtifactLink, ArtifactRetirementEvent, ArtifactRetirementRecoveryFailure,
     ArtifactRetirementRecoveryReport, ArtifactRetirementState, SqliteStore, StoreError,
-    StoredAssessment, StoredRevisionSource, StoredVerifierExecution, StoredVerifierPlanRun,
+    NotificationOutboxSummary, StoredAssessment, StoredRevisionSource, StoredVerifierExecution, StoredVerifierPlanRun,
     StoredVerifierPlanRunEvent, StoredVerifierPlanRunRecovery, VerifierPlanRunEventType,
     VerifierPlanRunInvocationEvent,
 };
