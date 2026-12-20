@@ -991,7 +991,7 @@ The project database and artifact store are created under .aseqs/.
 revision capture requires a Git repository root and records a workspace snapshot.
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
-verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
+verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
 incident sync derives alerts from persisted assessment history, opens or reopens matching incidents, and records idempotent alert observations; actor labels are not authenticated.
