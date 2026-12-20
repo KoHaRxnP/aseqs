@@ -1,6 +1,9 @@
 //! Bounded subprocess host for notification delivery adapters.
 //! This is an interoperability boundary, not a sandbox. Do not run untrusted binaries.
 
+use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
@@ -9,10 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 
 use crate::{
     notification::{NotificationDeliveryClaim, NotificationDeliveryOutcome},
@@ -56,10 +56,17 @@ impl NotificationAdapterProcessSpec {
             || self.max_stdout_bytes == 0
             || self.max_stdout_bytes > MAX_NOTIFICATION_ADAPTER_STDOUT_BYTES
             || self.max_stderr_bytes > MAX_NOTIFICATION_ADAPTER_STDERR_BYTES
-            || self.arguments.iter().any(|v| v.as_bytes().contains(&0) || v.len() > 16_384)
+            || self
+                .arguments
+                .iter()
+                .any(|v| v.as_bytes().contains(&0) || v.len() > 16_384)
             || self.environment.iter().any(|(k, v)| {
-                k.is_empty() || k.contains('=') || k.as_bytes().contains(&0)
-                    || v.as_bytes().contains(&0) || k.len() > 256 || v.len() > 16_384
+                k.is_empty()
+                    || k.contains('=')
+                    || k.as_bytes().contains(&0)
+                    || v.as_bytes().contains(&0)
+                    || k.len() > 256
+                    || v.len() > 16_384
             })
         {
             return Err(NotificationAdapterHostError::InvalidSpecification);
@@ -137,41 +144,63 @@ pub fn run_notification_adapter(
     if correlation_id.trim().is_empty() || correlation_id.len() > 128 {
         return Err(NotificationAdapterHostError::InvalidSpecification);
     }
-    let executable = spec.executable.canonicalize()
+    let executable = spec
+        .executable
+        .canonicalize()
         .map_err(|_| NotificationAdapterHostError::InvalidExecutableOrWorkingDirectory)?;
-    let working_directory = spec.working_directory.canonicalize()
+    let working_directory = spec
+        .working_directory
+        .canonicalize()
         .map_err(|_| NotificationAdapterHostError::InvalidExecutableOrWorkingDirectory)?;
     if !executable.is_file() || !working_directory.is_dir() {
         return Err(NotificationAdapterHostError::InvalidExecutableOrWorkingDirectory);
     }
 
-    let credentials = resolver.resolve(&claim.intent.endpoint_ref)
+    let credentials = resolver
+        .resolve(&claim.intent.endpoint_ref)
         .map_err(|_| NotificationAdapterHostError::CredentialResolution)?;
     validate_credentials(&credentials)?;
     let request = NotificationAdapterRequest::new(
-        correlation_id.to_owned(), spec.adapter_id.clone(), claim, credentials,
+        correlation_id.to_owned(),
+        spec.adapter_id.clone(),
+        claim,
+        credentials,
     );
-    let mut request_bytes = serde_json::to_vec(&request)
-        .map_err(|_| NotificationAdapterHostError::InvalidJson)?;
+    let mut request_bytes =
+        serde_json::to_vec(&request).map_err(|_| NotificationAdapterHostError::InvalidJson)?;
     request_bytes.push(b'\n');
     if request_bytes.len() > MAX_NOTIFICATION_ADAPTER_REQUEST_BYTES {
         return Err(NotificationAdapterHostError::OutputLimit);
     }
 
     let mut command = Command::new(executable);
-    command.args(&spec.arguments)
+    command
+        .args(&spec.arguments)
         .current_dir(working_directory)
         .env_clear()
         .envs(&spec.environment)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
 
     let started = Instant::now();
-    let mut child = command.spawn().map_err(|_| NotificationAdapterHostError::ProcessSpawn)?;
-    let stdin = child.stdin.take().ok_or(NotificationAdapterHostError::ProcessIo)?;
-    let stdout = child.stdout.take().ok_or(NotificationAdapterHostError::ProcessIo)?;
-    let stderr = child.stderr.take().ok_or(NotificationAdapterHostError::ProcessIo)?;
+    let mut child = command
+        .spawn()
+        .map_err(|_| NotificationAdapterHostError::ProcessSpawn)?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or(NotificationAdapterHostError::ProcessIo)?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or(NotificationAdapterHostError::ProcessIo)?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or(NotificationAdapterHostError::ProcessIo)?;
     let writer = thread::spawn(move || {
         let mut stdin = stdin;
         stdin.write_all(&request_bytes)
@@ -198,7 +227,9 @@ pub fn run_notification_adapter(
         if Instant::now() >= deadline {
             terminate_child(&mut child);
             break (
-                child.wait().map_err(|_| NotificationAdapterHostError::ProcessIo)?,
+                child
+                    .wait()
+                    .map_err(|_| NotificationAdapterHostError::ProcessIo)?,
                 true,
             );
         }
@@ -206,34 +237,62 @@ pub fn run_notification_adapter(
     };
 
     let _ = writer.join();
-    let stdout = stdout_reader.join().map_err(|_| NotificationAdapterHostError::ProcessIo)?
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| NotificationAdapterHostError::ProcessIo)?
         .map_err(|_| NotificationAdapterHostError::ProcessIo)?;
-    let stderr = stderr_reader.join().map_err(|_| NotificationAdapterHostError::ProcessIo)?
+    let stderr = stderr_reader
+        .join()
+        .map_err(|_| NotificationAdapterHostError::ProcessIo)?
         .map_err(|_| NotificationAdapterHostError::ProcessIo)?;
-    if timed_out { return Err(NotificationAdapterHostError::TimedOut); }
-    if stdout.truncated || stderr.truncated { return Err(NotificationAdapterHostError::OutputLimit); }
-    if !status.success() { return Err(NotificationAdapterHostError::NonZeroExit); }
+    if timed_out {
+        return Err(NotificationAdapterHostError::TimedOut);
+    }
+    if stdout.truncated || stderr.truncated {
+        return Err(NotificationAdapterHostError::OutputLimit);
+    }
+    if !status.success() {
+        return Err(NotificationAdapterHostError::NonZeroExit);
+    }
 
     let line = parse_single_json_line(&stdout.bytes)?;
-    let response: NotificationAdapterResponse = serde_json::from_slice(line)
-        .map_err(|_| NotificationAdapterHostError::InvalidJson)?;
+    let response: NotificationAdapterResponse =
+        serde_json::from_slice(line).map_err(|_| NotificationAdapterHostError::InvalidJson)?;
     let (outcome, retry_after_seconds) = notification_adapter_outcome(
-        &response, &spec.adapter_id, &spec.adapter_version, correlation_id, &claim.intent,
+        &response,
+        &spec.adapter_id,
+        &spec.adapter_version,
+        correlation_id,
+        &claim.intent,
     )?;
     Ok(NotificationAdapterProcessResult {
-        response, outcome, retry_after_seconds, exit_code: status_code(status),
+        response,
+        outcome,
+        retry_after_seconds,
+        exit_code: status_code(status),
         duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
-        stdout_bytes: stdout.total_bytes, stderr_bytes: stderr.total_bytes,
+        stdout_bytes: stdout.total_bytes,
+        stderr_bytes: stderr.total_bytes,
     })
 }
 
-fn validate_credentials(values: &BTreeMap<String, String>) -> Result<(), NotificationAdapterHostError> {
-    if values.len() > MAX_NOTIFICATION_CREDENTIALS || values.iter().any(|(key, value)| {
-        key.is_empty() || key.contains('=') || key.as_bytes().contains(&0)
-            || value.as_bytes().contains(&0) || key.len() > 256
-            || value.len() > MAX_NOTIFICATION_CREDENTIAL_BYTES
-    }) || values.iter().map(|(k, v)| k.len().saturating_add(v.len())).sum::<usize>()
-        > MAX_NOTIFICATION_CREDENTIAL_BYTES
+fn validate_credentials(
+    values: &BTreeMap<String, String>,
+) -> Result<(), NotificationAdapterHostError> {
+    if values.len() > MAX_NOTIFICATION_CREDENTIALS
+        || values.iter().any(|(key, value)| {
+            key.is_empty()
+                || key.contains('=')
+                || key.as_bytes().contains(&0)
+                || value.as_bytes().contains(&0)
+                || key.len() > 256
+                || value.len() > MAX_NOTIFICATION_CREDENTIAL_BYTES
+        })
+        || values
+            .iter()
+            .map(|(k, v)| k.len().saturating_add(v.len()))
+            .sum::<usize>()
+            > MAX_NOTIFICATION_CREDENTIAL_BYTES
     {
         return Err(NotificationAdapterHostError::CredentialResolution);
     }
@@ -241,9 +300,11 @@ fn validate_credentials(values: &BTreeMap<String, String>) -> Result<(), Notific
 }
 
 fn valid_identifier(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| {
-        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-    })
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
 }
 
 fn capture_stream<R: Read>(mut reader: R, limit: usize) -> std::io::Result<StreamCapture> {
@@ -252,18 +313,28 @@ fn capture_stream<R: Read>(mut reader: R, limit: usize) -> std::io::Result<Strea
     let mut buffer = [0_u8; 8192];
     loop {
         let count = reader.read(&mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         total_bytes = total_bytes.saturating_add(count as u64);
         let retained = limit.saturating_sub(bytes.len()).min(count);
         bytes.extend_from_slice(&buffer[..retained]);
     }
-    Ok(StreamCapture { truncated: total_bytes > bytes.len() as u64, bytes, total_bytes })
+    Ok(StreamCapture {
+        truncated: total_bytes > bytes.len() as u64,
+        bytes,
+        total_bytes,
+    })
 }
 
 fn parse_single_json_line(bytes: &[u8]) -> Result<&[u8], NotificationAdapterHostError> {
-    if !bytes.ends_with(b"\n") { return Err(NotificationAdapterHostError::InvalidFraming); }
+    if !bytes.ends_with(b"\n") {
+        return Err(NotificationAdapterHostError::InvalidFraming);
+    }
     let mut line = &bytes[..bytes.len() - 1];
-    if line.ends_with(b"\r") { line = &line[..line.len() - 1]; }
+    if line.ends_with(b"\r") {
+        line = &line[..line.len() - 1];
+    }
     if line.is_empty() || line.contains(&b'\n') || line.contains(&b'\r') {
         return Err(NotificationAdapterHostError::InvalidFraming);
     }
@@ -271,7 +342,9 @@ fn parse_single_json_line(bytes: &[u8]) -> Result<&[u8], NotificationAdapterHost
     Ok(line)
 }
 
-fn status_code(status: ExitStatus) -> Option<i32> { status.code() }
+fn status_code(status: ExitStatus) -> Option<i32> {
+    status.code()
+}
 
 #[cfg(unix)]
 fn terminate_child(child: &mut std::process::Child) {
@@ -279,7 +352,9 @@ fn terminate_child(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 #[cfg(not(unix))]
-fn terminate_child(child: &mut std::process::Child) { let _ = child.kill(); }
+fn terminate_child(child: &mut std::process::Child) {
+    let _ = child.kill();
+}
 
 #[cfg(unix)]
 fn terminate_adapter_process_group(process_id: u32) {
@@ -297,12 +372,17 @@ mod tests {
         alerts::{QualityAlert, QualityAlertKind, QualityAlertSeverity},
         canonical::ContentDigest,
         notification::{NotificationEnvelope, NotificationIntent},
-        notification_adapter::{NOTIFICATION_ADAPTER_PROTOCOL, NOTIFICATION_ADAPTER_PROTOCOL_VERSION},
+        notification_adapter::{
+            NOTIFICATION_ADAPTER_PROTOCOL, NOTIFICATION_ADAPTER_PROTOCOL_VERSION,
+        },
     };
 
     struct EmptyResolver;
     impl NotificationCredentialResolver for EmptyResolver {
-        fn resolve(&self, _: &str) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
+        fn resolve(
+            &self,
+            _: &str,
+        ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
             Ok(BTreeMap::new())
         }
     }
@@ -315,22 +395,28 @@ mod tests {
         let intent = NotificationIntent {
             intent_id: digest.clone(),
             observation_id: "aob_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
-            destination_id: "dst_ops".into(), channel: "webhook".into(),
+            destination_id: "dst_ops".into(),
+            channel: "webhook".into(),
             endpoint_ref: "secret://notifications/ops".into(),
             alert_fingerprint: digest.clone(),
             envelope: NotificationEnvelope {
                 schema_version: 1,
                 observation_id: "aob_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
                 alert_fingerprint: digest.clone(),
-                alert: QualityAlert { severity: QualityAlertSeverity::Critical,
-                    kind: QualityAlertKind::SustainedRegression },
+                alert: QualityAlert {
+                    severity: QualityAlertSeverity::Critical,
+                    kind: QualityAlertKind::SustainedRegression,
+                },
             },
             envelope_digest: digest,
         };
         NotificationDeliveryClaim {
-            claimed_at_unix_seconds: 100, intent,
+            claimed_at_unix_seconds: 100,
+            intent,
             lease_token: "nls_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
-            lease_owner: "test-worker".into(), lease_until_unix_seconds: 130, attempt_number: 1,
+            lease_owner: "test-worker".into(),
+            lease_until_unix_seconds: 130,
+            attempt_number: 1,
         }
     }
     fn response_json() -> String {
@@ -343,14 +429,20 @@ mod tests {
             "idempotency_key": claim().intent.intent_id.to_string(),
             "channel": "webhook", "outcome": "delivered",
             "provider_receipt": "receipt_01"
-        }).to_string()
+        })
+        .to_string()
     }
     fn spec(directory: &Path, script: &str) -> NotificationAdapterProcessSpec {
         NotificationAdapterProcessSpec {
-            adapter_id: "example.webhook".into(), adapter_version: "1.0.0".into(),
-            executable: PathBuf::from("/bin/sh"), arguments: vec!["-c".into(), script.into()],
-            environment: BTreeMap::new(), working_directory: directory.to_path_buf(),
-            timeout_ms: 2_000, max_stdout_bytes: 4096, max_stderr_bytes: 4096,
+            adapter_id: "example.webhook".into(),
+            adapter_version: "1.0.0".into(),
+            executable: PathBuf::from("/bin/sh"),
+            arguments: vec!["-c".into(), script.into()],
+            environment: BTreeMap::new(),
+            working_directory: directory.to_path_buf(),
+            timeout_ms: 2_000,
+            max_stdout_bytes: 4096,
+            max_stderr_bytes: 4096,
         }
     }
 
@@ -359,10 +451,16 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut spec = spec(directory.path(), "exit 0");
         spec.timeout_ms = MAX_NOTIFICATION_ADAPTER_TIMEOUT_MS + 1;
-        assert_eq!(spec.validate(), Err(NotificationAdapterHostError::InvalidSpecification));
+        assert_eq!(
+            spec.validate(),
+            Err(NotificationAdapterHostError::InvalidSpecification)
+        );
         spec.timeout_ms = 1000;
         spec.environment.insert("BAD=KEY".into(), "value".into());
-        assert_eq!(spec.validate(), Err(NotificationAdapterHostError::InvalidSpecification));
+        assert_eq!(
+            spec.validate(),
+            Err(NotificationAdapterHostError::InvalidSpecification)
+        );
     }
 
     #[cfg(unix)]
@@ -372,10 +470,14 @@ mod tests {
         let json = response_json().replace('\'', "'\\''");
         let script = format!("printf '%s\\n' '{json}'");
         let spec = spec(directory.path(), &script);
-        let result = run_notification_adapter(&spec, &claim(), "corr_test", &EmptyResolver).unwrap();
-        assert_eq!(result.outcome, NotificationDeliveryOutcome::Delivered {
-            provider_receipt: Some("receipt_01".into())
-        });
+        let result =
+            run_notification_adapter(&spec, &claim(), "corr_test", &EmptyResolver).unwrap();
+        assert_eq!(
+            result.outcome,
+            NotificationDeliveryOutcome::Delivered {
+                provider_receipt: Some("receipt_01".into())
+            }
+        );
         assert_eq!(result.retry_after_seconds, None);
         assert!(result.stdout_bytes > 0);
     }
@@ -394,7 +496,13 @@ mod tests {
 
     #[test]
     fn rejects_invalid_json_line_framing() {
-        assert_eq!(parse_single_json_line(b"{}\n{}\n"), Err(NotificationAdapterHostError::InvalidFraming));
-        assert_eq!(parse_single_json_line(b"{}"), Err(NotificationAdapterHostError::InvalidFraming));
+        assert_eq!(
+            parse_single_json_line(b"{}\n{}\n"),
+            Err(NotificationAdapterHostError::InvalidFraming)
+        );
+        assert_eq!(
+            parse_single_json_line(b"{}"),
+            Err(NotificationAdapterHostError::InvalidFraming)
+        );
     }
 }
