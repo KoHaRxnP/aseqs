@@ -55,14 +55,14 @@ pub use incident::{
     IncidentError, IncidentEvent, IncidentEventAction, IncidentProjection, IncidentStatus,
     alert_fingerprint, match_alerts_to_incidents, project_incident,
 };
+pub use materialization_reader::{
+    MaterializationReconstruction, MaterializationReconstructionError,
+    reconstruct_source_materialization,
+};
 pub use notification::{
     NOTIFICATION_ENVELOPE_VERSION, NotificationDestination, NotificationEnvelope,
     NotificationError, NotificationIntent, NotificationPolicy, notification_title,
     plan_notification_intents,
-};
-pub use materialization_reader::{
-    MaterializationReconstruction, MaterializationReconstructionError,
-    reconstruct_source_materialization,
 };
 pub use policy::*;
 pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
