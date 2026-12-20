@@ -37,9 +37,9 @@ pub use evaluator::{
 };
 
 pub use explanation::{
-    EvidenceDisposition, EvidenceTrace, GateExplanation, ObligationExplanation,
-    OverallDirection, PolicyObligationChange, QualityChangeExplanation, QualityChangeSummary,
-    ReasonExplanation, explain_assessment_change,
+    EvidenceDisposition, EvidenceTrace, GateExplanation, ObligationExplanation, OverallDirection,
+    PolicyObligationChange, QualityChangeExplanation, QualityChangeSummary, ReasonExplanation,
+    explain_assessment_change,
 };
 pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
