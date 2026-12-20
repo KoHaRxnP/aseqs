@@ -32,6 +32,8 @@ pub struct QualityChangeSummary {
     pub improved_obligations: usize,
     pub regressed_obligations: usize,
     pub incomparable_obligations: usize,
+    pub added_or_removed_gates: usize,
+    pub added_or_removed_obligations: usize,
     pub added_evidence: usize,
     pub removed_evidence: usize,
     pub changed_policy_obligations: usize,
@@ -207,6 +209,16 @@ pub fn explain_assessment_change(
         regressed_gates + regressed_obligations,
         incomparable_gates + incomparable_obligations,
         comparison.gates.is_empty() && comparison.obligations.is_empty(),
+        comparison
+            .gates
+            .iter()
+            .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+            .count()
+            + comparison
+                .obligations
+                .iter()
+                .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+                .count(),
     );
 
     let mut change_factors = Vec::new();
@@ -244,6 +256,16 @@ pub fn explain_assessment_change(
             improved_obligations,
             regressed_obligations,
             incomparable_obligations,
+            added_or_removed_gates: comparison
+                .gates
+                .iter()
+                .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+                .count(),
+            added_or_removed_obligations: comparison
+                .obligations
+                .iter()
+                .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+                .count(),
             added_evidence: comparison.evidence.added.len(),
             removed_evidence: comparison.evidence.removed.len(),
             changed_policy_obligations: policy_changes.len(),
@@ -266,12 +288,14 @@ fn overall_direction(
     regressions: usize,
     incomparable: usize,
     no_decision_changes: bool,
+    structural_changes: usize,
 ) -> OverallDirection {
     match (improvements > 0, regressions > 0, incomparable > 0) {
         (true, true, _) => OverallDirection::Mixed,
         (true, false, _) => OverallDirection::Improved,
         (false, true, _) => OverallDirection::Regressed,
         (false, false, true) => OverallDirection::Incomparable,
+        (false, false, false) if structural_changes > 0 => OverallDirection::Incomparable,
         (false, false, false) if no_decision_changes => OverallDirection::Unchanged,
         _ => OverallDirection::Unchanged,
     }
