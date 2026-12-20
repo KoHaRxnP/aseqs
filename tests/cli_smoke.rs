@@ -423,9 +423,23 @@ fn cli_runs_verifier_against_captured_materialization() {
         String::from_utf8_lossy(&history.stderr)
     );
     let stored_history: Value = serde_json::from_slice(&history.stdout).unwrap();
-    assert_eq!(stored_history["run_id"], run_id);
-    assert_eq!(stored_history["finalized"], true);
-    assert_eq!(stored_history["events"].as_array().unwrap().len(), 4);
+    assert_eq!(stored_history["status"], "finalized");
+    assert_eq!(stored_history["run"]["run_id"], run_id);
+    assert_eq!(stored_history["run"]["finalized"], true);
+    assert_eq!(stored_history["run"]["events"].as_array().unwrap().len(), 4);
+    assert_eq!(stored_history["diagnostics"]["declared_invocation_count"], 2);
+    assert_eq!(stored_history["diagnostics"]["terminal_invocation_count"], 2);
+    assert_eq!(stored_history["diagnostics"]["completed_count"], 2);
+    assert_eq!(stored_history["diagnostics"]["workflow_error_count"], 0);
+    assert_eq!(stored_history["diagnostics"]["not_run_count"], 0);
+    assert_eq!(
+        stored_history["diagnostics"]["pending_started_invocations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert!(stored_history["diagnostics"]["recovery"].is_null());
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
