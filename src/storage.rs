@@ -5315,76 +5315,7 @@ impl SqliteStore {
     }
 
     /// Load the complete validated event stream for an incident.
-    pub fn load_alert_observation(
-    connection: &rusqlite::Connection,
-    observation_id: &str,
-) -> Result<Option<crate::alert_observation::QualityAlertObservation>, StoreError> {
-    let row = connection
-        .query_row(
-            "SELECT project_id, alert_fingerprint, trend_digest, payload_json, payload_digest
-             FROM quality_alert_observations WHERE observation_id = ?1",
-            params![observation_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((project_id, fingerprint, trend_digest, payload_json, payload_digest)) = row else {
-        return Ok(None);
-    };
-    let observation: crate::alert_observation::QualityAlertObservation =
-        serde_json::from_str(&payload_json)?;
-    if String::from_utf8(canonical_json(&observation)?).ok().as_deref()
-        != Some(payload_json.as_str())
-        || canonical_digest(&observation)?.as_str() != payload_digest
-        || observation.observation_id != observation_id
-        || observation.project_id.as_str() != project_id
-        || observation.alert_fingerprint.as_str() != fingerprint
-        || observation.trend_digest.as_str() != trend_digest
-        || crate::incident::alert_fingerprint(&observation.alert)?
-            != observation.alert_fingerprint
-    {
-        return Err(StoreError::AlertObservationIntegrity(
-            "observation payload does not match its row or digest".to_owned(),
-        ));
-    }
-    validate_prefixed_uuid(&observation.observation_id, "aob")?;
-    for assessment_id in &observation.assessment_ids {
-        validate_prefixed_uuid(assessment_id, "ast")?;
-        let belongs_to_project: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM assessments WHERE id = ?1 AND project_id = ?2)",
-            params![assessment_id, observation.project_id.as_str()],
-            |row| row.get(0),
-        )?;
-        if !belongs_to_project {
-            return Err(StoreError::AlertObservationIntegrity(
-                "observation references a missing or foreign assessment".to_owned(),
-            ));
-        }
-    }
-    if let Some(incident_id) = &observation.incident_id {
-        let projection = load_incident_projection(connection, incident_id)?
-            .ok_or_else(|| StoreError::AlertObservationIntegrity(
-                "observation references a missing incident".to_owned(),
-            ))?;
-        if projection.project_id != observation.project_id
-            || projection.alert_fingerprint != observation.alert_fingerprint
-        {
-            return Err(StoreError::AlertObservationIntegrity(
-                "observation incident link does not match its identity".to_owned(),
-            ));
-        }
-    }
-    Ok(Some(observation))
-}
-
-fn load_incident_events(
+    pub fn load_incident_events(
         &self,
         incident_id: &str,
     ) -> Result<Vec<crate::incident::IncidentEvent>, StoreError> {
@@ -5660,6 +5591,77 @@ fn valid_retirement_transition(
                 ArtifactRetirementState::DeletionFailed
             )
     )
+}
+
+fn load_alert_observation(
+    connection: &rusqlite::Connection,
+    observation_id: &str,
+) -> Result<Option<crate::alert_observation::QualityAlertObservation>, StoreError> {
+    let row = connection
+        .query_row(
+            "SELECT project_id, alert_fingerprint, trend_digest, payload_json, payload_digest
+             FROM quality_alert_observations WHERE observation_id = ?1",
+            params![observation_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((project_id, fingerprint, trend_digest, payload_json, payload_digest)) = row else {
+        return Ok(None);
+    };
+    let observation: crate::alert_observation::QualityAlertObservation =
+        serde_json::from_str(&payload_json)?;
+    if String::from_utf8(canonical_json(&observation)?).ok().as_deref()
+        != Some(payload_json.as_str())
+        || canonical_digest(&observation)?.as_str() != payload_digest
+        || observation.observation_id != observation_id
+        || observation.project_id.as_str() != project_id
+        || observation.alert_fingerprint.as_str() != fingerprint
+        || observation.trend_digest.as_str() != trend_digest
+        || crate::incident::alert_fingerprint(&observation.alert)?
+            != observation.alert_fingerprint
+    {
+        return Err(StoreError::AlertObservationIntegrity(
+            "observation payload does not match its row or digest".to_owned(),
+        ));
+    }
+    validate_prefixed_uuid(&observation.observation_id, "aob")?;
+    for assessment_id in &observation.assessment_ids {
+        validate_prefixed_uuid(assessment_id, "ast")?;
+        let belongs_to_project: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assessments WHERE id = ?1 AND project_id = ?2)",
+            params![assessment_id, observation.project_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !belongs_to_project {
+            return Err(StoreError::AlertObservationIntegrity(
+                "observation references a missing or foreign assessment".to_owned(),
+            ));
+        }
+    }
+    if let Some(incident_id) = &observation.incident_id {
+        let projection =
+            load_incident_projection(connection, incident_id)?.ok_or_else(|| {
+                StoreError::AlertObservationIntegrity(
+                    "observation references a missing incident".to_owned(),
+                )
+            })?;
+        if projection.project_id != observation.project_id
+            || projection.alert_fingerprint != observation.alert_fingerprint
+        {
+            return Err(StoreError::AlertObservationIntegrity(
+                "observation incident link does not match its identity".to_owned(),
+            ));
+        }
+    }
+    Ok(Some(observation))
 }
 
 fn load_incident_events(
