@@ -3,12 +3,11 @@ use std::{env, error::Error, fs, path::Path, process};
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, IncidentEvent, IncidentEventAction, IncidentStatus,
     Policy, ProjectId, QualityAlertPolicy, RevisionId, SqliteStore, StoredRevisionSource,
-    VerifierPlan, VerifierSpec, analyze_quality_trend, capture_source,
-    capture_source_materialized, domain::validate_prefixed_uuid, execute_verifier_for_revision,
-    execute_verifier_plan, evaluate_quality_alerts, explain_assessment_change,
-    load_verified_materialization, match_alerts_to_incidents, alert_fingerprint,
-    reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
-    validate_evidence_set,
+    VerifierPlan, VerifierSpec, alert_fingerprint, analyze_quality_trend, capture_source,
+    capture_source_materialized, domain::validate_prefixed_uuid, evaluate_quality_alerts,
+    execute_verifier_for_revision, execute_verifier_plan, explain_assessment_change,
+    load_verified_materialization, match_alerts_to_incidents, reconstruct_source_materialization,
+    recover_interrupted_verifier_plan_run, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -125,7 +124,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         "incident" => {
             let Some(action) = args.next() else {
-                return Err("usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ...".into());
+                return Err(
+                    "usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ..."
+                        .into(),
+                );
             };
             match action.as_str() {
                 "list" => {
@@ -139,7 +141,10 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "resolve" => incident_transition(&mut args, IncidentTransition::Resolve),
                 "reopen" => incident_transition(&mut args, IncidentTransition::Reopen),
                 "sync" => incident_sync(&mut args),
-                _ => Err("usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ...".into()),
+                _ => Err(
+                    "usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ..."
+                        .into(),
+                ),
             }
         }
         "compare" => {
@@ -525,7 +530,6 @@ fn verifier_run(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn E
     Ok(())
 }
 
-
 #[derive(Clone, Copy)]
 enum IncidentTransition {
     Acknowledge,
@@ -681,7 +685,8 @@ fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn 
                         incident_id,
                         IncidentEventAction::Reopened {
                             actor: "aseqs-cli".to_owned(),
-                            reason: "alert observed again during incident synchronization".to_owned(),
+                            reason: "alert observed again during incident synchronization"
+                                .to_owned(),
                         },
                     )
                 } else {
