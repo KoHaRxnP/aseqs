@@ -617,7 +617,11 @@ mod tests {
         let before = make_snapshot("ast_before", ObligationResult::Inconclusive, GateState::Inconclusive, evidence.clone(), vec![
             "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()
         ]);
-        let after = make_snapshot("ast_after", ObligationResult::Inconclusive, GateState::Inconclusive, evidence, vec![]);
+        let mut after = make_snapshot("ast_after", ObligationResult::Inconclusive, GateState::Inconclusive, evidence, vec![]);
+        after.stored.policy_digest = ContentDigest::parse(
+            "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        )
+        .unwrap();
         let explanation = explain_assessment_change(&before, &after);
         assert_eq!(explanation.summary.changed_policy_obligations, 1);
         assert!(explanation.policy_obligation_changes[0].allowed_activities_changed);
