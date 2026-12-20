@@ -661,7 +661,6 @@ BEFORE DELETE ON notification_delivery_attempts
 BEGIN SELECT RAISE(ABORT, 'append-only notification delivery attempts'); END;
 "#,
     ),
-
 ];
 
 #[derive(Debug, Error)]
@@ -9642,5 +9641,4 @@ mod tests {
                 .is_err()
         );
     }
-
 }
