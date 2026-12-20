@@ -376,6 +376,7 @@ mod tests {
     use std::path::Path;
 
     struct EmptyResolver;
+    #[cfg(unix)]
     impl NotificationCredentialResolver for EmptyResolver {
         fn resolve(
             &self,
@@ -385,9 +386,11 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn digest() -> ContentDigest {
         ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap()
     }
+    #[cfg(unix)]
     fn claim() -> NotificationDeliveryClaim {
         let digest = digest();
         let intent = NotificationIntent {
@@ -417,6 +420,7 @@ mod tests {
             attempt_number: 1,
         }
     }
+    #[cfg(unix)]
     fn response_json() -> String {
         serde_json::json!({
             "protocol": NOTIFICATION_ADAPTER_PROTOCOL,
