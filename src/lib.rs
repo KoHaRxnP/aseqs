@@ -29,16 +29,16 @@ pub use coordinator::{
     recover_interrupted_verifier_plan_run,
 };
 pub use domain::*;
-pub use explanation::{
-    EvidenceDisposition, EvidenceTrace, GateExplanation, ObligationExplanation,
-    OverallDirection, PolicyObligationChange, QualityChangeExplanation, QualityChangeSummary,
-    ReasonExplanation, explain_assessment_change,
-};
 pub use evaluator::{
     ASSESSMENT_INPUT_DIGEST_CONTRACT, Assessment, EVALUATOR_CONTRACT_VERSION, EvaluationError,
     GateDecision, GateState, ObligationResult, ReasonCode, assessment_digest,
     assessment_input_digest, assessment_input_digest_with_materialization,
     assessment_input_digest_with_source, evaluate,
+};
+pub use explanation::{
+    EvidenceDisposition, EvidenceTrace, GateExplanation, ObligationExplanation,
+    OverallDirection, PolicyObligationChange, QualityChangeExplanation, QualityChangeSummary,
+    ReasonExplanation, explain_assessment_change,
 };
 pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
