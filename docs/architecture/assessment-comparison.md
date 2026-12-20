@@ -98,3 +98,47 @@ direction remains unchanged while the input change is still visible.
 Evidence dispositions are derived from the persisted assessment's accepted
 Evidence IDs and reason references. They explain how the evaluator treated the
 record; they do not prove that an external verifier was correct or trustworthy.
+
+
+## Quality trend analysis
+
+The `trend` command analyzes an explicit sequence of at least two persisted
+assessment IDs:
+
+```sh
+aseqs trend <assessment-id> <assessment-id> [<assessment-id>...]
+```
+
+The caller supplies the order. ASEQS does not sort by UUID, revision ID, or
+assumed timestamps. Every snapshot is loaded through the same integrity-checked
+comparison-snapshot path used by `compare`; all snapshots must belong to the
+same project. The sequence may span revisions and policy versions.
+
+The report contains:
+
+- Per-assessment counts of satisfied, failed, inconclusive, blocked, and
+  exempted obligations. These are separate counts, not a weighted quality score.
+- Per-assessment counts of accepted Evidence by recorded independence level.
+  Each accepted Evidence record is counted once per assessment even when it
+  supports multiple obligations.
+- Pairwise transition direction and independent flags for policy, Evidence,
+  revision, source, materialization, and evaluator-contract changes.
+- A conservative pattern classification. Two consecutive clear improvements
+  or regressions are labeled sustained; a single clear directional transition
+  is labeled transient. Mixed or incomparable transitions remain mixed/volatile.
+- Recurring obligation failures, including the number of failed observations,
+  number of observations in which the obligation existed, latest result, and
+  trailing consecutive failure count.
+
+Only explicit `failed` results count toward recurring-failure detection.
+Inconclusive, blocked, and exempted outcomes remain distinct and are not
+reclassified as failures. Obligations absent from an assessment are treated as
+unobserved for that assessment, not as passing or failing.
+
+The analysis is descriptive. A sustained improvement means that the evaluator
+reported clear improvement across consecutive supplied snapshots; it does not
+establish that the underlying software improved because of a particular code
+change. Policy, Evidence, source, revision, and evaluator changes are reported
+separately but may be correlated. Independence counts reflect stored metadata,
+not proof of actual independence or verifier correctness. No historical
+evaluator implementation is replayed.
