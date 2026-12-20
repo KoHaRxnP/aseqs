@@ -374,15 +374,37 @@ mod tests {
     }
 
     #[test]
-    fn detects_sustained_improvement_and_recurring_failure() {
+    fn distinguishes_a_single_improvement_from_a_sustained_pattern() {
         let snapshots = vec![
             snapshot("ast_one", ObligationResult::Failed),
             snapshot("ast_two", ObligationResult::Satisfied),
             snapshot("ast_three", ObligationResult::Satisfied),
         ];
         let trend = analyze_quality_trend(&snapshots).unwrap();
-        assert_eq!(trend.pattern, TrendPattern::SustainedImprovement);
+        assert_eq!(trend.pattern, TrendPattern::TransientImprovement);
         assert!(trend.recurring_failures.is_empty());
+    }
+
+    #[test]
+    fn recognizes_two_consecutive_improvement_transitions_as_sustained() {
+        let transition = TrendTransition {
+            before_assessment_id: "ast_before".into(),
+            after_assessment_id: "ast_after".into(),
+            direction: OverallDirection::Improved,
+            improved_obligations: 1,
+            regressed_obligations: 0,
+            incomparable_obligations: 0,
+            policy_changed: false,
+            evidence_changed: true,
+            revision_changed: true,
+            source_changed: true,
+            materialization_changed: true,
+            evaluator_contract_changed: false,
+        };
+        assert_eq!(
+            classify_pattern(&[transition.clone(), transition]),
+            TrendPattern::SustainedImprovement
+        );
     }
 
     #[test]
