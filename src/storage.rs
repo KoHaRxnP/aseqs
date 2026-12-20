@@ -589,6 +589,8 @@ pub enum StoreError {
     InputDigestMismatch(String),
     #[error("verifier execution does not match its evidence: {0}")]
     VerifierEvidenceMismatch(String),
+    #[error("artifact link for evidence {evidence_id} does not match CAS object {digest}")]
+    ArtifactLinkIntegrityMismatch { evidence_id: String, digest: String },
     #[error("invalid storage input: {0}")]
     InvalidInput(&'static str),
     #[error("revision already has a different captured source identity: {0}")]
@@ -4947,6 +4949,53 @@ impl SqliteStore {
         })
     }
 
+    /// Load an assessment only after verifying every linked CAS artifact and
+    /// every deterministic verifier execution referenced by its input evidence.
+    pub fn load_verified_assessment(
+        &self,
+        artifacts: &ArtifactStore,
+        assessment_id: &str,
+    ) -> Result<StoredAssessment, StoreError> {
+        let stored = self.load_assessment(assessment_id)?;
+        let evidence_ids = {
+            let mut statement = self.connection.prepare(
+                "SELECT evidence_id FROM assessment_evidence
+                 WHERE assessment_id = ?1 ORDER BY evidence_id ASC",
+            )?;
+            let rows = statement.query_map(params![assessment_id], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        {
+            let lifecycle = artifacts.lock_shared()?;
+            for evidence_id in &evidence_ids {
+                for link in self.load_artifact_links(evidence_id)? {
+                    let actual_size = artifacts.size_with_lock(&lifecycle, &link.digest)?;
+                    if actual_size != link.size_bytes {
+                        return Err(StoreError::ArtifactLinkIntegrityMismatch {
+                            evidence_id: evidence_id.clone(),
+                            digest: link.digest.as_str().to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+
+        for evidence_id in evidence_ids {
+            if self.load_verifier_execution(&evidence_id)?.is_some()
+                && self
+                    .load_verified_verifier_execution(artifacts, &evidence_id)?
+                    .is_none()
+            {
+                return Err(StoreError::VerifierEvidenceMismatch(
+                    "assessment evidence references a missing verifier execution".to_owned(),
+                ));
+            }
+        }
+
+        Ok(stored)
+    }
+
     pub fn schema_version(&self) -> Result<i64, StoreError> {
         Ok(self.connection.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -5913,6 +5962,45 @@ mod tests {
             .unwrap();
         assert_eq!(saved.assessment.gates[0].state, GateState::Pass);
         assert_eq!(store.load_assessment(&id).unwrap(), saved);
+    }
+
+    #[test]
+    fn verified_assessment_checks_linked_artifact_bytes_and_sizes() {
+        let root = std::env::temp_dir().join(format!("aseqs-verified-assessment-{}", uuid::Uuid::now_v7()));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+        let artifact = artifacts.put(b"assessment evidence artifact").unwrap();
+        store
+            .attach_artifact(&artifacts, &item.id, &artifact, "verification-report")
+            .unwrap();
+        let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
+        store
+            .assess_and_store(
+                &assessment_id,
+                &policy,
+                &project,
+                &revision,
+                std::slice::from_ref(&item),
+            )
+            .unwrap();
+
+        assert!(store
+            .load_verified_assessment(&artifacts, &assessment_id)
+            .is_ok());
+
+        std::fs::write(artifacts.object_path(&artifact).unwrap(), b"tampered artifact").unwrap();
+        assert!(matches!(
+            store.load_verified_assessment(&artifacts, &assessment_id),
+            Err(StoreError::Artifact(_))
+        ));
+
+        drop(store);
+        drop(artifacts);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
