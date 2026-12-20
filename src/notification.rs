@@ -287,6 +287,7 @@ pub enum NotificationDeliveryOutcome {
 /// not a credential and not proof of worker identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationDeliveryClaim {
+    pub claimed_at_unix_seconds: u64,
     pub intent: NotificationIntent,
     pub lease_token: String,
     pub lease_owner: String,
