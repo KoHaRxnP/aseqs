@@ -21,7 +21,7 @@ use crate::{
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
     storage::{
         SqliteStore, StoreError, VerifierPlanInvocationBinding, VerifierPlanRunEventType,
-        VerifierPlanRunInvocationEvent,
+        StoredVerifierPlanRunRecovery, VerifierPlanRunInvocationEvent,
     },
     verifier::{VerifierOutcome, VerifierSpec},
     verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_plan_invocation},
@@ -118,6 +118,16 @@ pub struct InvocationReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VerifierPlanRecoveryReport {
+    pub run_id: String,
+    pub completed_invocations: u64,
+    pub next_ordinal: u64,
+    pub next_invocation_id: Option<String>,
+    pub recovery: StoredVerifierPlanRunRecovery,
+    pub automatic_resume: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifierPlanReport {
     pub run_id: String,
     pub plan_id: String,
@@ -205,6 +215,38 @@ fn persist_invocation_report(
         },
     )?;
     Ok(())
+}
+
+/// Record an explicit interruption checkpoint for an unfinished plan run.
+///
+/// This is inspection/reconciliation only. The original executable arguments,
+/// environment values, and other replay-critical inputs are intentionally not
+/// stored in the redacted ledger, so this API never resumes or replays work.
+pub fn recover_interrupted_verifier_plan_run(
+    store: &mut SqliteStore,
+    run_id: &str,
+    reason: &str,
+) -> Result<VerifierPlanRecoveryReport, CoordinatorError> {
+    let run = store
+        .load_verifier_plan_run(run_id)?
+        .ok_or(CoordinatorError::InvalidPlan)?;
+    if run.finalized {
+        return Err(CoordinatorError::InvalidPlan);
+    }
+    let recovery = store.record_verifier_plan_run_interruption(run_id, reason)?;
+    let completed_invocations = run
+        .events
+        .iter()
+        .filter(|event| event.event_type == VerifierPlanRunEventType::Completed)
+        .count() as u64;
+    Ok(VerifierPlanRecoveryReport {
+        run_id: run_id.to_owned(),
+        completed_invocations,
+        next_ordinal: recovery.next_ordinal,
+        next_invocation_id: recovery.next_invocation_id.clone(),
+        recovery,
+        automatic_resume: false,
+    })
 }
 
 /// Execute a validated plan in declared order and persist each result as it
