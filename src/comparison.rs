@@ -169,8 +169,7 @@ pub fn compare_assessments(
         before_assessment_id: before.stored.id.clone(),
         after_assessment_id: after.stored.id.clone(),
         policy_changed: before.stored.policy_digest != after.stored.policy_digest,
-        evidence_changed: before.stored.input_digest != after.stored.input_digest
-            && (added.len() > 0 || removed.len() > 0),
+        evidence_changed: !added.is_empty() || !removed.is_empty(),
         source_changed: before.stored.source_digest != after.stored.source_digest,
         materialization_changed: before.stored.materialization_digest != after.stored.materialization_digest,
         evaluator_contract_changed: before.stored.evaluator_contract != after.stored.evaluator_contract,
