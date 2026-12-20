@@ -642,7 +642,8 @@ revision capture requires a Git repository root and records a workspace snapshot
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
 verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
-compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.\ntrend analyzes an explicitly ordered history of persisted assessments.
+compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
+trend analyzes an explicitly ordered history of persisted assessments.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
