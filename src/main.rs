@@ -613,11 +613,14 @@ fn incident_transition(
 
 fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut limit = 20usize;
+    let mut limit_seen = false;
+    let mut history_seen = false;
     let mut policy_path = None;
     while let Some(option) = args.next() {
         match option.as_str() {
-            "--history" => {}
-            "--limit" if limit == 20 => {
+            "--history" if !history_seen => history_seen = true,
+            "--limit" if !limit_seen => {
+                limit_seen = true;
                 limit = args.next().ok_or("missing value for --limit")?.parse()?;
             }
             "--policy" if policy_path.is_none() => {
@@ -625,6 +628,9 @@ fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn 
             }
             _ => return Err(format!("unexpected or duplicate option: {option}").into()),
         }
+    }
+    if !history_seen {
+        return Err("usage: aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]".into());
     }
     if !(2..=1000).contains(&limit) {
         return Err("assessment history limit must be between 2 and 1000".into());

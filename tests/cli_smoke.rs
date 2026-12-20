@@ -46,6 +46,17 @@ fn cli_initializes_revision_assesses_and_loads_report() {
     let project_id = project["project_id"]
         .as_str()
         .expect("project id should be emitted");
+
+    let incidents = run_cli(&directory, &["incident", "list"]);
+    assert!(
+        incidents.status.success(),
+        "incident list failed: {}",
+        String::from_utf8_lossy(&incidents.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&incidents.stdout).unwrap(),
+        json!([])
+    );
     let initial_revision = project["initial_revision_id"]
         .as_str()
         .expect("initial revision should be emitted");
