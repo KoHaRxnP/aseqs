@@ -63,6 +63,10 @@ pub use storage::{
     StoredVerifierPlanRunEvent, StoredVerifierPlanRunRecovery, VerifierPlanRunEventType,
     VerifierPlanRunInvocationEvent,
 };
+pub use trend::{
+    AssessmentTrendPoint, IndependenceCount, QualityTrend, RecurringObligationFailure,
+    TrendError, TrendPattern, TrendTransition, analyze_quality_trend,
+};
 pub use verifier::{
     CapturedOutput, DETERMINISTIC_VERIFIER_CONTRACT_VERSION, VerifierEnvironment, VerifierError,
     VerifierExecution, VerifierOutcome, VerifierSpec, execute_verifier,
@@ -70,9 +74,4 @@ pub use verifier::{
 
 pub use verifier_workflow::{
     VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
-};
-
-pub use trend::{
-    AssessmentTrendPoint, IndependenceCount, QualityTrend, RecurringObligationFailure,
-    TrendError, TrendPattern, TrendTransition, analyze_quality_trend,
 };
