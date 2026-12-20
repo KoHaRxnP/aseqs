@@ -216,6 +216,18 @@ Compare two persisted assessments with:
 ./target/release/aseqs compare <before-assessment-id> <after-assessment-id>
 ```
 
+Analyze an explicitly ordered history of at least two persisted assessments:
+
+```sh
+./target/release/aseqs trend <assessment-id> <assessment-id> [<assessment-id>...]
+```
+
+The trend report summarizes obligation states without collapsing them into a
+single score, tracks accepted Evidence independence classifications and policy
+or Evidence changes, identifies recurring failed obligations, and distinguishes
+single-step directional changes from consecutive sustained patterns. Assessment
+order is supplied explicitly; IDs are never treated as timestamps.
+
 The comparison loads each assessment's exact persisted policy and Evidence set,
 then emits a Quality Change Explanation with gate and obligation transitions,
 reason-code meanings, per-obligation Evidence dispositions, field-level policy
