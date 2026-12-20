@@ -76,9 +76,8 @@ pub use notification_adapter::{
 pub use notification_adapter_host::{
     MAX_NOTIFICATION_ADAPTER_REQUEST_BYTES, MAX_NOTIFICATION_ADAPTER_STDERR_BYTES,
     MAX_NOTIFICATION_ADAPTER_STDOUT_BYTES, MAX_NOTIFICATION_ADAPTER_TIMEOUT_MS,
-    MAX_NOTIFICATION_CREDENTIALS, MAX_NOTIFICATION_CREDENTIAL_BYTES,
-    NotificationAdapterHostError, NotificationAdapterProcessResult,
-    NotificationAdapterProcessSpec, NotificationCredentialError,
+    MAX_NOTIFICATION_CREDENTIAL_BYTES, MAX_NOTIFICATION_CREDENTIALS, NotificationAdapterHostError,
+    NotificationAdapterProcessResult, NotificationAdapterProcessSpec, NotificationCredentialError,
     NotificationCredentialResolver, run_notification_adapter,
 };
 pub use policy::*;
