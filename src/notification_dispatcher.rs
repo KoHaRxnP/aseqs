@@ -28,7 +28,7 @@ pub struct NotificationDispatchPolicy {
 impl Default for NotificationDispatchPolicy {
     fn default() -> Self {
         Self {
-            lease_seconds: 300,
+            lease_seconds: 305,
             max_attempts: MAX_NOTIFICATION_DISPATCH_ATTEMPTS,
         }
     }
