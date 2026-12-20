@@ -212,7 +212,8 @@ pub fn compare_assessments(
         source_changed: before.stored.source_digest != after.stored.source_digest,
         materialization_changed: before.stored.materialization_digest
             != after.stored.materialization_digest,
-        evaluator_contract_changed: before.stored.evaluator_contract != after.stored.evaluator_contract,
+        evaluator_contract_changed: before.stored.evaluator_contract
+            != after.stored.evaluator_contract,
         gates,
         obligations,
         evidence: EvidenceDelta { added, removed, superseded },
