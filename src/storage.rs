@@ -4374,13 +4374,16 @@ impl SqliteStore {
                 EvidenceOutcome::Inconclusive
             }
         };
+        let scope_mismatch = execution.contract_version
+            >= DETERMINISTIC_VERIFIER_CONTRACT_VERSION
+            && (evidence.activity_id != execution.activity_id
+                || evidence.obligation_ids != execution.obligation_ids);
         if evidence.project_id != execution.project_id
             || evidence.revision_id.as_ref() != Some(&execution.revision_id)
             || !evidence.revision_is_known
             || evidence.independence != IndependenceLevel::ExternalTool
             || evidence.outcome != expected_outcome
-            || evidence.activity_id != execution.activity_id
-            || evidence.obligation_ids != execution.obligation_ids
+            || scope_mismatch
             || project_column != execution.project_id.as_str()
             || revision_column != execution.revision_id.as_str()
             || materialization_column != execution.materialization_digest.as_str()
