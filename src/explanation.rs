@@ -308,7 +308,11 @@ fn overall_direction(
     no_decision_changes: bool,
     structural_changes: usize,
 ) -> OverallDirection {
-    match (improvements > 0, regressions > 0, incomparable > 0 || structural_changes > 0) {
+    match (
+        improvements > 0,
+        regressions > 0,
+        incomparable > 0 || structural_changes > 0,
+    ) {
         (true, true, _) => OverallDirection::Mixed,
         (_, _, true) => OverallDirection::Incomparable,
         (true, false, false) => OverallDirection::Improved,
@@ -575,7 +579,8 @@ mod tests {
                 .unwrap(),
                 output_digest: ContentDigest::parse(
                     "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                ).unwrap(),
+                )
+                .unwrap(),
                 evaluator_contract: "aseqs-evaluator/v1".into(),
                 assessment,
             },
