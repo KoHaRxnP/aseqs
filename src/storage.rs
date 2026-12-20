@@ -7471,7 +7471,10 @@ mod tests {
             .unwrap();
         assert_eq!(start_count, 0);
         let loaded = store.load_verifier_plan_run(&run_id).unwrap().unwrap();
-        assert_eq!(loaded.recovery.unwrap().next_invocation_started, Some(false));
+        assert_eq!(
+            loaded.recovery.unwrap().next_invocation_started,
+            Some(false)
+        );
     }
 
     #[test]
@@ -7557,5 +7560,4 @@ mod tests {
             "idempotent recovery must not return a forged checkpoint"
         );
     }
-
 }
