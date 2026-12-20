@@ -66,3 +66,8 @@ New CLI assessments require both an integrity-checked captured source identity a
 The binding is written in the same SQLite transaction as the assessment and its evidence links. Loading an assessment checks that the requirement marker agrees with the relation row, that the digest still matches the revision's immutable materialization binding, and that the normalized-input digest recomputes correctly. Materialization-bound inputs use digest contract v3, which commits to the source payload digest and materialization manifest digest in addition to the policy and evidence.
 
 Legacy library APIs remain available for unbound and source-only assessments. They are explicitly distinguishable in the returned `StoredAssessment` through optional `source_digest` and `materialization_digest` fields. The CLI uses only the materialization-bound path.
+
+
+## Verified assessment loading
+
+`SqliteStore::load_assessment(...)` verifies the SQLite assessment, policy, evidence payloads, deterministic evaluation result, and source/materialization bindings. It does not access the filesystem CAS. Call `load_verified_assessment(&artifact_store, ...)` when the caller needs artifact-backed assurance: this additionally verifies every artifact link attached to every Evidence record in the assessment against the CAS bytes and recorded size. If an Evidence record has a deterministic verifier execution, the verified load also checks the execution payload, outcome/scope binding, stdout/stderr digests and sizes, and exact verifier artifact-link set. Missing or corrupt CAS objects and mismatched link metadata are returned as errors; they are never treated as successful verification.
