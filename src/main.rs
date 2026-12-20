@@ -2,6 +2,7 @@ use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
+    compare_assessments,
     StoredRevisionSource, VerifierPlan, VerifierSpec, capture_source, capture_source_materialized,
     domain::validate_prefixed_uuid, execute_verifier_for_revision, execute_verifier_plan,
     load_verified_materialization, reconstruct_source_materialization,
@@ -96,6 +97,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 &evidence_path,
                 output_path.as_deref(),
             )
+        }
+        "compare" => {
+            let before_id = args.next().ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
+            let after_id = args.next().ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
+            if args.next().is_some() {
+                return Err("usage: aseqs compare <before-assessment-id> <after-assessment-id>".into());
+            }
+            compare(&before_id, &after_id)
         }
         "report" => {
             let Some(assessment_id) = args.next() else {
@@ -541,6 +550,15 @@ fn assess(
     Ok(())
 }
 
+fn compare(before_id: &str, after_id: &str) -> Result<(), Box<dyn Error>> {
+    let store = open_store()?;
+    let before = store.load_assessment_comparison_snapshot(before_id)?;
+    let after = store.load_assessment_comparison_snapshot(after_id)?;
+    let comparison = compare_assessments(&before, &after);
+    print_json(&comparison)?;
+    Ok(())
+}
+
 fn report(assessment_id: &str) -> Result<(), Box<dyn Error>> {
     let stored = open_store()?.load_assessment(assessment_id)?;
     print_json(&stored)?;
@@ -594,6 +612,7 @@ USAGE:
   aseqs verifier recover --run <plan-run-id> --reason <reason>
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
+  aseqs compare <before-assessment-id> <after-assessment-id>
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
@@ -601,6 +620,7 @@ revision capture requires a Git repository root and records a workspace snapshot
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
 verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
+compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
