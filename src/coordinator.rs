@@ -19,9 +19,9 @@ use crate::{
     artifact_store::ArtifactStore,
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
-    storage::{SqliteStore, StoreError, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent},
+    storage::{SqliteStore, StoreError, VerifierPlanInvocationBinding, VerifierPlanRunEventType, VerifierPlanRunInvocationEvent},
     verifier::{VerifierOutcome, VerifierSpec},
-    verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_revision},
+    verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_plan_invocation},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,7 +254,9 @@ pub fn execute_verifier_plan(
             continue;
         }
 
-        match execute_verifier_for_revision(
+        let ordinal = (reports.len()) as u64;
+        let mut completion_event_persisted = false;
+        match execute_verifier_for_plan_invocation(
             store,
             artifacts,
             &invocation.spec,
@@ -264,8 +266,14 @@ pub fn execute_verifier_plan(
             invocation.obligation_ids.clone(),
             invocation.supersedes.clone(),
             invocation.supersession_reason.clone(),
+            VerifierPlanInvocationBinding {
+                run_id: run_id.clone(),
+                ordinal,
+                invocation_id: invocation.id.clone(),
+            },
         ) {
             Ok(workflow) => {
+                completion_event_persisted = true;
                 let passed = workflow.execution.outcome == VerifierOutcome::Passed;
                 reports.push(InvocationReport {
                     invocation_id: invocation.id.clone(),
@@ -294,12 +302,14 @@ pub fn execute_verifier_plan(
                 }
             }
         }
-        persist_invocation_report(
-            store,
-            &run_id,
-            (reports.len() - 1) as u64,
-            reports.last().expect("report was just appended"),
-        )?;
+        if !completion_event_persisted {
+            persist_invocation_report(
+                store,
+                &run_id,
+                ordinal,
+                reports.last().expect("report was just appended"),
+            )?;
+        }
     }
 
     let report = VerifierPlanReport {
