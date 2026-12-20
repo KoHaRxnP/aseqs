@@ -7568,8 +7568,7 @@ mod tests {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
-        let (run_id, _) =
-            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 0);
+        let (run_id, _) = create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 0);
 
         store
             .finalize_verifier_plan_run(&run_id, &serde_json::json!({"status": "complete"}))
