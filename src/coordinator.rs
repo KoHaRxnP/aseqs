@@ -688,11 +688,13 @@ mod tests {
                 &interrupted_digest,
             )
             .unwrap();
-        store.start_verifier_plan_run_invocation(
-            &interrupted_run_id,
-            0,
-            &interrupted_plan.invocations[0].id,
-        ).unwrap();
+        store
+            .start_verifier_plan_run_invocation(
+                &interrupted_run_id,
+                0,
+                &interrupted_plan.invocations[0].id,
+            )
+            .unwrap();
         persist_invocation_report(
             &mut store,
             &interrupted_run_id,
