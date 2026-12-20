@@ -1,7 +1,7 @@
 //! Deterministic assurance domain and policy evaluator.
 //! Evaluation remains pure: no filesystem, network, wall-clock, or model calls.
-pub mod alerts;
 pub mod alert_observation;
+pub mod alerts;
 pub mod artifact_store;
 pub mod canonical;
 pub mod comparison;

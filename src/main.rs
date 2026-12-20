@@ -11,11 +11,11 @@ use aseqs::{
     ArtifactStore, ContentDigest, Evidence, IncidentEvent, IncidentEventAction, IncidentStatus,
     Policy, ProjectId, QualityAlertObservation, QualityAlertPolicy, RevisionId, SqliteStore,
     StoredRevisionSource, VerifierPlan, VerifierSpec, alert_fingerprint, analyze_quality_trend,
-    canonical_digest, capture_source, capture_source_materialized,
-    domain::validate_prefixed_uuid, evaluate_quality_alerts, execute_verifier_for_revision,
-    execute_verifier_plan, explain_assessment_change, load_verified_materialization,
-    match_alerts_to_incidents, reconstruct_source_materialization,
-    recover_interrupted_verifier_plan_run, validate_evidence_set,
+    canonical_digest, capture_source, capture_source_materialized, domain::validate_prefixed_uuid,
+    evaluate_quality_alerts, execute_verifier_for_revision, execute_verifier_plan,
+    explain_assessment_change, load_verified_materialization, match_alerts_to_incidents,
+    reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
+    validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
