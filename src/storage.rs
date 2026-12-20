@@ -5572,7 +5572,6 @@ impl SqliteStore {
             .collect()
     }
 
-
     /// Idempotently enqueue deterministic notification intents. No network I/O
     /// occurs here; the durable outbox is the only handoff to delivery workers.
     pub fn enqueue_notification_intents(
