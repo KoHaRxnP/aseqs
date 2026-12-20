@@ -3262,26 +3262,43 @@ impl SqliteStore {
                         payload_json, payload_digest
                  FROM verifier_plan_run_recoveries WHERE run_id = ?1",
                 params![run_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
             )
             .optional()?;
-        let recovery = recovery_row.map(|(recovery_id, ordinal, next_id, completed, payload_json, digest)| {
-            let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
-            let payload_digest = canonical_digest(&payload)?;
-            if payload_digest.as_str() != digest {
-                return Err(StoreError::InvalidInput("stored recovery payload digest mismatch"));
-            }
-            Ok(StoredVerifierPlanRunRecovery {
-                recovery_id,
-                next_ordinal: u64::try_from(ordinal)
-                    .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
-                next_invocation_id: next_id,
-                completed_invocation_count: u64::try_from(completed)
-                    .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
-                payload,
-                payload_digest,
-            })
-        }).transpose()?;
+        let recovery = recovery_row
+            .map(
+                |(recovery_id, ordinal, next_id, completed, payload_json, digest)| {
+                    let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+                    let payload_digest = canonical_digest(&payload)?;
+                    if payload_digest.as_str() != digest {
+                        return Err(StoreError::InvalidInput(
+                            "stored recovery payload digest mismatch",
+                        ));
+                    }
+                    Ok(StoredVerifierPlanRunRecovery {
+                        recovery_id,
+                        next_ordinal: u64::try_from(ordinal).map_err(|_| {
+                            StoreError::InvalidInput("stored recovery ordinal is invalid")
+                        })?,
+                        next_invocation_id: next_id,
+                        completed_invocation_count: u64::try_from(completed).map_err(|_| {
+                            StoreError::InvalidInput("stored recovery count is invalid")
+                        })?,
+                        payload,
+                        payload_digest,
+                    })
+                },
+            )
+            .transpose()?;
         if finalized && recovery.is_some() {
             return Err(StoreError::InvalidInput(
                 "finalized plan run has an interruption recovery record",
@@ -3291,7 +3308,11 @@ impl SqliteStore {
             let expected_next_id = plan
                 .get("invocations")
                 .and_then(serde_json::Value::as_array)
-                .and_then(|items| usize::try_from(checkpoint.next_ordinal).ok().and_then(|i| items.get(i)))
+                .and_then(|items| {
+                    usize::try_from(checkpoint.next_ordinal)
+                        .ok()
+                        .and_then(|i| items.get(i))
+                })
                 .and_then(|item| item.get("id"))
                 .and_then(serde_json::Value::as_str);
             let actual_completed: u64 = events
