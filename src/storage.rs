@@ -6281,12 +6281,18 @@ mod tests {
             assert_eq!(store.schema_version().unwrap(), 17);
             assert_eq!(
                 store.load_evidence(&project_id).unwrap(),
-                vec![expected_evidence]
+                vec![expected_evidence.clone()]
             );
             assert_eq!(
                 store.load_assessment(&assessment_id).unwrap(),
                 expected_assessment
             );
+            let snapshot = store
+                .load_assessment_comparison_snapshot(&assessment_id)
+                .unwrap();
+            assert_eq!(snapshot.stored, expected_assessment);
+            assert_eq!(snapshot.evidence, vec![expected_evidence]);
+            assert_eq!(snapshot.policy.id, snapshot.stored.assessment.policy_id);
         }
 
         let _ = std::fs::remove_file(&path);
