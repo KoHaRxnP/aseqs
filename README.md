@@ -162,7 +162,9 @@ persist a redacted plan audit summary, the full original plan digest, target
 materialization, a run start event, a separate append-only start record before
 each invocation, each terminal invocation result, and a final report event.
 A start record without a terminal result identifies an invocation whose outcome
-is unknown after interruption; ASEQS never automatically replays it. Argument values and
+is unknown after interruption; ASEQS never automatically replays it. Recovery
+reports distinguish `next_invocation_started: true` (started, result unknown),
+`false` (not started), and `null` (legacy run without start tracking). Argument values and
 environment values are not copied into the plan summary. Completed invocation
 events bind to their persisted VerifierExecution and Evidence. An unfinished
 run remains inspectable after a crash and is not automatically replayed. A narrow crash window remains between
