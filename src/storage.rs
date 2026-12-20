@@ -8637,9 +8637,7 @@ mod tests {
                 note: "investigating".to_owned(),
             },
         );
-        store
-            .append_incident_event(&acknowledged, &alert)
-            .unwrap();
+        store.append_incident_event(&acknowledged, &alert).unwrap();
 
         let resolved = incident_event(
             &project,
