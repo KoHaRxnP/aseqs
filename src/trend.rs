@@ -221,34 +221,31 @@ fn trend_point(snapshot: &AssessmentComparisonSnapshot) -> AssessmentTrendPoint 
 fn recurring_failures(
     snapshots: &[AssessmentComparisonSnapshot],
 ) -> Vec<RecurringObligationFailure> {
-    let mut history = BTreeMap::<String, Vec<Option<ObligationResult>>>::new();
+    let mut obligation_ids = BTreeSet::new();
     for snapshot in snapshots {
-        let mut current = BTreeMap::new();
         for gate in &snapshot.stored.assessment.gates {
             for obligation in &gate.obligations {
-                current.insert(obligation.obligation_id.clone(), obligation.result);
-            }
-        }
-        for (id, results) in history.iter_mut() {
-            results.push(current.get(id).copied());
-        }
-        for (id, result) in current {
-            if !history.contains_key(&id) {
-                let mut results = vec![None; history.values().next().map_or(0, Vec::len)];
-                results.push(Some(result));
-                history.insert(id, results);
-            } else if let Some(results) = history.get_mut(&id) {
-                // Existing IDs were advanced above for this observation.
-                if results.len() < snapshots.len() {
-                    results.push(Some(result));
-                }
+                obligation_ids.insert(obligation.obligation_id.clone());
             }
         }
     }
 
-    let mut failures = history
+    let mut failures = obligation_ids
         .into_iter()
-        .filter_map(|(obligation_id, results)| {
+        .filter_map(|obligation_id| {
+            let results = snapshots
+                .iter()
+                .map(|snapshot| {
+                    snapshot
+                        .stored
+                        .assessment
+                        .gates
+                        .iter()
+                        .flat_map(|gate| gate.obligations.iter())
+                        .find(|item| item.obligation_id == obligation_id)
+                        .map(|item| item.result)
+                })
+                .collect::<Vec<_>>();
             let failed_assessment_count = results
                 .iter()
                 .filter(|result| **result == Some(ObligationResult::Failed))
@@ -317,12 +314,12 @@ mod tests {
     use crate::{
         canonical::ContentDigest,
         comparison::AssessmentComparisonSnapshot,
-        domain::{EvidenceOutcome, ProjectId, RevisionId},
+        domain::{ProjectId, RevisionId},
         evaluator::{Assessment, GateDecision, GateState, ObligationAssessment, ReasonCode},
         policy::{GatePolicy, ObligationPolicy, Policy},
     };
 
-    fn snapshot(id: &str, assessment_id: &str, result: ObligationResult) -> AssessmentComparisonSnapshot {
+    fn snapshot(assessment_id: &str, result: ObligationResult) -> AssessmentComparisonSnapshot {
         let project = ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
         let revision = RevisionId::parse("rev_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
         let obligation_id = "req_018f1f2a-7b3c-7abc-8def-0123456789ab";
@@ -379,9 +376,9 @@ mod tests {
     #[test]
     fn detects_sustained_improvement_and_recurring_failure() {
         let snapshots = vec![
-            snapshot("unused", "ast_one", ObligationResult::Failed),
-            snapshot("unused", "ast_two", ObligationResult::Satisfied),
-            snapshot("unused", "ast_three", ObligationResult::Satisfied),
+            snapshot("ast_one", ObligationResult::Failed),
+            snapshot("ast_two", ObligationResult::Satisfied),
+            snapshot("ast_three", ObligationResult::Satisfied),
         ];
         let trend = analyze_quality_trend(&snapshots).unwrap();
         assert_eq!(trend.pattern, TrendPattern::SustainedImprovement);
