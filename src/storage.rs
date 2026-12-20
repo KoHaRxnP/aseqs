@@ -5593,9 +5593,7 @@ impl SqliteStore {
 
         for intent in intents {
             let observation = load_alert_observation(&tx, &intent.observation_id)?.ok_or(
-                StoreError::InvalidInput(
-                    "notification intent references a missing observation",
-                ),
+                StoreError::InvalidInput("notification intent references a missing observation"),
             )?;
             if observation.alert_fingerprint != intent.alert_fingerprint
                 || observation.alert != intent.envelope.alert
@@ -5619,9 +5617,10 @@ impl SqliteStore {
                 || intent.destination_id.trim().is_empty()
                 || intent.endpoint_ref.trim().is_empty()
                 || intent.channel.is_empty()
-                || !intent.channel.bytes().all(|byte| {
-                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-                })
+                || !intent
+                    .channel
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
             {
                 return Err(StoreError::InvalidInput(
                     "notification intent identity or destination is invalid",
@@ -5629,9 +5628,7 @@ impl SqliteStore {
             }
 
             let payload_json = String::from_utf8(canonical_json(intent)?)
-                .map_err(|_| {
-                    StoreError::InvalidInput("notification intent JSON must be UTF-8")
-                })?;
+                .map_err(|_| StoreError::InvalidInput("notification intent JSON must be UTF-8"))?;
             let payload_digest = canonical_digest(intent)?;
             let existing: Option<(String, String)> = tx
                 .query_row(
@@ -5643,9 +5640,7 @@ impl SqliteStore {
                 .optional()?;
 
             if let Some((existing_json, existing_digest)) = existing {
-                if existing_json != payload_json
-                    || existing_digest != payload_digest.as_str()
-                {
+                if existing_json != payload_json || existing_digest != payload_digest.as_str() {
                     return Err(StoreError::InvalidInput(
                         "notification intent ID conflicts with persisted content",
                     ));
@@ -5718,16 +5713,21 @@ impl SqliteStore {
             )
             .optional()?;
 
-        let Some((intent_id, observation_id, project_id, payload_json, expected_digest, attempt_count)) = row else {
+        let Some((
+            intent_id,
+            observation_id,
+            project_id,
+            payload_json,
+            expected_digest,
+            attempt_count,
+        )) = row
+        else {
             tx.commit()?;
             return Ok(None);
         };
 
-        let intent: crate::notification::NotificationIntent =
-            serde_json::from_str(&payload_json)?;
-        if String::from_utf8(canonical_json(&intent)?)
-            .ok()
-            .as_deref()
+        let intent: crate::notification::NotificationIntent = serde_json::from_str(&payload_json)?;
+        if String::from_utf8(canonical_json(&intent)?).ok().as_deref()
             != Some(payload_json.as_str())
             || canonical_digest(&intent)?.as_str() != expected_digest
             || intent.intent_id.as_str() != intent_id
@@ -5799,12 +5799,9 @@ impl SqliteStore {
                 }
                 ("delivered", "delivered", None, None)
             }
-            crate::notification::NotificationDeliveryOutcome::RetryableFailure {
-                message,
-            } => {
+            crate::notification::NotificationDeliveryOutcome::RetryableFailure { message } => {
                 if message.trim().is_empty()
-                    || retry_at_unix_seconds
-                        .is_none_or(|value| value < completed_at_unix_seconds)
+                    || retry_at_unix_seconds.is_none_or(|value| value < completed_at_unix_seconds)
                 {
                     return Err(StoreError::InvalidInput(
                         "retryable notification failure requires a message and retry time",
@@ -5817,9 +5814,7 @@ impl SqliteStore {
                     Some(message.clone()),
                 )
             }
-            crate::notification::NotificationDeliveryOutcome::PermanentFailure {
-                message,
-            } => {
+            crate::notification::NotificationDeliveryOutcome::PermanentFailure { message } => {
                 if message.trim().is_empty() || retry_at_unix_seconds.is_some() {
                     return Err(StoreError::InvalidInput(
                         "permanent notification failure requires a message and no retry time",
@@ -5844,9 +5839,7 @@ impl SqliteStore {
             retry_at_unix_seconds,
         };
         let payload_json = String::from_utf8(canonical_json(&attempt)?)
-            .map_err(|_| {
-                StoreError::InvalidInput("notification attempt JSON must be UTF-8")
-            })?;
+            .map_err(|_| StoreError::InvalidInput("notification attempt JSON must be UTF-8"))?;
         let payload_digest = canonical_digest(&attempt)?;
 
         let tx = self
@@ -5937,9 +5930,7 @@ impl SqliteStore {
             let attempt: crate::notification::NotificationDeliveryAttempt =
                 serde_json::from_str(&payload_json)?;
             if attempt.attempt_number as i64 != ordinal
-                || String::from_utf8(canonical_json(&attempt)?)
-                    .ok()
-                    .as_deref()
+                || String::from_utf8(canonical_json(&attempt)?).ok().as_deref()
                     != Some(payload_json.as_str())
                 || canonical_digest(&attempt)?.as_str() != payload_digest
                 || attempt.intent_id != *intent_id
@@ -5948,12 +5939,12 @@ impl SqliteStore {
                     crate::notification::NotificationDeliveryOutcome::Delivered { .. } => {
                         outcome_name != "delivered"
                     }
-                    crate::notification::NotificationDeliveryOutcome::RetryableFailure { .. } => {
-                        outcome_name != "retryable_failure"
-                    }
-                    crate::notification::NotificationDeliveryOutcome::PermanentFailure { .. } => {
-                        outcome_name != "permanent_failure"
-                    }
+                    crate::notification::NotificationDeliveryOutcome::RetryableFailure {
+                        ..
+                    } => outcome_name != "retryable_failure",
+                    crate::notification::NotificationDeliveryOutcome::PermanentFailure {
+                        ..
+                    } => outcome_name != "permanent_failure",
                 }
             {
                 return Err(StoreError::InvalidInput(
