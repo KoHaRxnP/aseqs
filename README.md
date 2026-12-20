@@ -210,6 +210,20 @@ The command requires both an integrity-checked source identity and a verified im
 ./target/release/aseqs report <assessment-id>
 ```
 
+Compare two persisted assessments with:
+
+```sh
+./target/release/aseqs compare <before-assessment-id> <after-assessment-id>
+```
+
+The comparison loads each assessment's exact persisted policy and Evidence set,
+then reports policy/evidence/source/evaluator changes, gate and obligation
+transitions, newly added or removed Evidence, and explicit supersession links.
+It classifies only clear pass/satisfaction transitions as improvements or
+regressions; transitions among non-pass states remain incomparable. If policy
+and Evidence both changed, the report exposes both dimensions without claiming
+a causal attribution. See [the assessment comparison contract](docs/architecture/assessment-comparison.md).
+
 Run `aseqs help` for the command summary. Opaque revisions remain available for registration and bookkeeping, but the CLI refuses to assess them until a source identity has been captured and bound.
 
 ## Design principles
@@ -232,6 +246,7 @@ Run `aseqs help` for the command summary. Opaque revisions remain available for 
 - [Technology stack](docs/architecture/technology-stack.md)
 - [Core domain model](docs/architecture/domain-model.md)
 - [Deterministic policy evaluation](docs/architecture/policy-evaluation.md)
+- [Assessment comparison](docs/architecture/assessment-comparison.md)
 - [Canonical digest contract](docs/architecture/canonical-digests.md)
 - [SQLite storage contract](docs/architecture/sqlite-storage.md)
 - [Artifact store](docs/architecture/artifact-store.md)
