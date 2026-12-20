@@ -5620,15 +5620,16 @@ fn load_alert_observation(
     };
     let observation: crate::alert_observation::QualityAlertObservation =
         serde_json::from_str(&payload_json)?;
-    if String::from_utf8(canonical_json(&observation)?).ok().as_deref()
+    if String::from_utf8(canonical_json(&observation)?)
+        .ok()
+        .as_deref()
         != Some(payload_json.as_str())
         || canonical_digest(&observation)?.as_str() != payload_digest
         || observation.observation_id != observation_id
         || observation.project_id.as_str() != project_id
         || observation.alert_fingerprint.as_str() != fingerprint
         || observation.trend_digest.as_str() != trend_digest
-        || crate::incident::alert_fingerprint(&observation.alert)?
-            != observation.alert_fingerprint
+        || crate::incident::alert_fingerprint(&observation.alert)? != observation.alert_fingerprint
     {
         return Err(StoreError::AlertObservationIntegrity(
             "observation payload does not match its row or digest".to_owned(),
@@ -5649,12 +5650,11 @@ fn load_alert_observation(
         }
     }
     if let Some(incident_id) = &observation.incident_id {
-        let projection =
-            load_incident_projection(connection, incident_id)?.ok_or_else(|| {
-                StoreError::AlertObservationIntegrity(
-                    "observation references a missing incident".to_owned(),
-                )
-            })?;
+        let projection = load_incident_projection(connection, incident_id)?.ok_or_else(|| {
+            StoreError::AlertObservationIntegrity(
+                "observation references a missing incident".to_owned(),
+            )
+        })?;
         if projection.project_id != observation.project_id
             || projection.alert_fingerprint != observation.alert_fingerprint
         {
@@ -9027,7 +9027,10 @@ mod tests {
         let (existing, created) = store.record_alert_observation(&retry).unwrap();
         assert!(!created);
         assert_eq!(existing, observation);
-        assert_eq!(store.list_alert_observations(&project, 10).unwrap(), vec![observation.clone()]);
+        assert_eq!(
+            store.list_alert_observations(&project, 10).unwrap(),
+            vec![observation.clone()]
+        );
 
         assert!(
             store
@@ -9052,6 +9055,4 @@ mod tests {
             .unwrap();
         assert!(store.list_alert_observations(&project, 10).is_err());
     }
-
-
 }
