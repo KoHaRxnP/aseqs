@@ -396,9 +396,9 @@ fn compare_policy_obligations(before: &Policy, after: &Policy) -> Vec<PolicyObli
         .collect()
 }
 
-fn policy_obligation_map<'a>(
-    policy: &'a Policy,
-) -> BTreeMap<&'a str, (&'a str, &'a ObligationPolicy)> {
+fn policy_obligation_map(
+    policy: &Policy,
+) -> BTreeMap<&str, (&str, &ObligationPolicy)> {
     policy
         .gates
         .iter()
