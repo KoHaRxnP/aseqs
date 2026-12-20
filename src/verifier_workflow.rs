@@ -19,7 +19,7 @@ use crate::{
         MaterializationReconstructionError, reconstruct_source_materialization,
     },
     source_materialization::{SourceMaterializationError, load_verified_materialization},
-    storage::{SqliteStore, StoreError},
+    storage::{SqliteStore, StoreError, VerifierPlanInvocationBinding},
     verifier::{VerifierError, VerifierExecution, VerifierOutcome, VerifierSpec, execute_verifier},
 };
 
@@ -104,6 +104,44 @@ pub fn execute_verifier_for_revision(
     obligation_ids: Vec<String>,
     supersedes: Option<String>,
     supersession_reason: Option<String>,
+) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
+    execute_verifier_for_revision_inner(
+        store, artifacts, spec, project_id, revision_id, activity_id, obligation_ids,
+        supersedes, supersession_reason, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn execute_verifier_for_plan_invocation(
+    store: &mut SqliteStore,
+    artifacts: &ArtifactStore,
+    spec: &VerifierSpec,
+    project_id: &ProjectId,
+    revision_id: &RevisionId,
+    activity_id: impl Into<String>,
+    obligation_ids: Vec<String>,
+    supersedes: Option<String>,
+    supersession_reason: Option<String>,
+    binding: VerifierPlanInvocationBinding,
+) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
+    execute_verifier_for_revision_inner(
+        store, artifacts, spec, project_id, revision_id, activity_id, obligation_ids,
+        supersedes, supersession_reason, Some(binding),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_verifier_for_revision_inner(
+    store: &mut SqliteStore,
+    artifacts: &ArtifactStore,
+    spec: &VerifierSpec,
+    project_id: &ProjectId,
+    revision_id: &RevisionId,
+    activity_id: impl Into<String>,
+    obligation_ids: Vec<String>,
+    supersedes: Option<String>,
+    supersession_reason: Option<String>,
+    plan_binding: Option<VerifierPlanInvocationBinding>,
 ) -> Result<VerifierWorkflowResult, VerifierWorkflowError> {
     spec.validate()?;
     let activity_id = activity_id.into();
@@ -197,13 +235,32 @@ pub fn execute_verifier_for_revision(
         supersedes,
         supersession_reason,
     };
-    let evidence_payload_digest =
-        store.append_verifier_execution_evidence(artifacts, &execution, &evidence)?;
-    Ok(VerifierWorkflowResult {
-        execution,
-        evidence_id: evidence.id,
-        evidence_payload_digest,
-    })
+    let result = if let Some(binding) = plan_binding {
+        let workflow_payload = serde_json::json!({
+            "state": "completed",
+            "workflow": {
+                "execution": execution,
+                "evidence_id": evidence.id,
+                "evidence_payload_digest": crate::canonical::canonical_digest(&evidence)?
+            }
+        });
+        let digest = store.append_verifier_execution_evidence_for_plan(
+            artifacts, &execution, &evidence, &binding, &workflow_payload,
+        )?;
+        VerifierWorkflowResult {
+            execution,
+            evidence_id: evidence.id,
+            evidence_payload_digest: digest,
+        }
+    } else {
+        let digest = store.append_verifier_execution_evidence(artifacts, &execution, &evidence)?;
+        VerifierWorkflowResult {
+            execution,
+            evidence_id: evidence.id,
+            evidence_payload_digest: digest,
+        }
+    };
+    Ok(result)
 }
 
 #[cfg(all(test, unix))]
