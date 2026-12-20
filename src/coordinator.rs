@@ -719,6 +719,7 @@ mod tests {
         .unwrap();
         assert_eq!(recovery.completed_invocations, 0);
         assert_eq!(recovery.next_ordinal, 1);
+        assert_eq!(recovery.next_invocation_started, Some(false));
         assert_eq!(
             recovery.next_invocation_id.as_deref(),
             Some(interrupted_plan.invocations[1].id.as_str())
