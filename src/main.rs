@@ -99,11 +99,26 @@ fn run() -> Result<(), Box<dyn Error>> {
             )
         }
         "trend" => {
-            let assessment_ids = args.collect::<Vec<_>>();
-            if assessment_ids.len() < 2 {
-                return Err("usage: aseqs trend <assessment-id> <assessment-id>...".into());
+            let arguments = args.collect::<Vec<_>>();
+            if arguments.first().is_some_and(|argument| argument == "--history") {
+                let limit = match arguments.as_slice() {
+                    [_] => 20,
+                    [_, option, value] if option == "--limit" => value.parse::<usize>()?,
+                    _ => {
+                        return Err(
+                            "usage: aseqs trend --history [--limit <1..1000>]".into(),
+                        );
+                    }
+                };
+                trend_history(limit)
+            } else {
+                if arguments.len() < 2 {
+                    return Err(
+                        "usage: aseqs trend <assessment-id> <assessment-id>... | --history [--limit <1..1000>]".into(),
+                    );
+                }
+                trend(&arguments)
             }
-            trend(&assessment_ids)
         }
         "compare" => {
             let before_id = args
@@ -583,6 +598,20 @@ fn trend(assessment_ids: &[String]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn trend_history(limit: usize) -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let store = open_store()?;
+    let assessment_ids = store.list_assessment_ids(&config.project_id, limit)?;
+    if assessment_ids.len() < 2 {
+        return Err(format!(
+            "project history contains only {} assessment(s); at least two are required",
+            assessment_ids.len()
+        )
+        .into());
+    }
+    trend(&assessment_ids)
+}
+
 fn report(assessment_id: &str) -> Result<(), Box<dyn Error>> {
     let stored = open_store()?.load_assessment(assessment_id)?;
     print_json(&stored)?;
@@ -637,7 +666,7 @@ USAGE:
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs compare <before-assessment-id> <after-assessment-id>
-  aseqs trend <assessment-id> <assessment-id>...
+  aseqs trend <assessment-id> <assessment-id>...\n  aseqs trend --history [--limit <1..1000>]
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
@@ -646,7 +675,7 @@ verifier run and verifier plan execute only against the revision's CAS-reconstru
 verifier history displays the append-only ledger for a plan run.
 verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
-trend analyzes an explicitly ordered history of persisted assessments.
+trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }
