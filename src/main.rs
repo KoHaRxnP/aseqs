@@ -97,7 +97,13 @@ fn run() -> Result<(), Box<dyn Error>> {
                 output_path.as_deref(),
             )
         }
-        "trend" => {\n            let assessment_ids = args.collect::<Vec<_>>();\n            if assessment_ids.len() < 2 {\n                return Err("usage: aseqs trend <assessment-id> <assessment-id>...".into());\n            }\n            trend(&assessment_ids)\n        }\n        "compare" => {
+        "trend" => {
+            let assessment_ids = args.collect::<Vec<_>>();
+            if assessment_ids.len() < 2 {
+                return Err("usage: aseqs trend <assessment-id> <assessment-id>...".into());
+            }
+            trend(&assessment_ids)
+        }\n        "compare" => {
             let before_id = args
                 .next()
                 .ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
