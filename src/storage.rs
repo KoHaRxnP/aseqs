@@ -543,6 +543,14 @@ ADD COLUMN invocation_start_tracking INTEGER NOT NULL DEFAULT 0
 CHECK(invocation_start_tracking IN (0, 1));
 "#,
     ),
+    (
+        17,
+        r#"
+ALTER TABLE assessments
+ADD COLUMN evaluator_contract TEXT NOT NULL DEFAULT 'aseqs-evaluator/v1'
+CHECK(length(trim(evaluator_contract)) > 0);
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -589,6 +597,8 @@ pub enum StoreError {
     AssessmentIdentityMismatch(String),
     #[error("stored assessment input digest does not match its inputs: {0}")]
     InputDigestMismatch(String),
+    #[error("assessment requires unsupported evaluator contract: {0}")]
+    UnsupportedEvaluatorContract(String),
     #[error("verifier execution does not match its evidence: {0}")]
     VerifierEvidenceMismatch(String),
     #[error("artifact link for evidence {evidence_id} has no metadata row for {digest}")]
@@ -842,6 +852,7 @@ pub struct StoredAssessment {
     pub policy_digest: ContentDigest,
     pub input_digest: ContentDigest,
     pub output_digest: ContentDigest,
+    pub evaluator_contract: String,
     pub assessment: Assessment,
 }
 
@@ -4693,13 +4704,14 @@ impl SqliteStore {
         }
         tx.execute(
             "INSERT INTO assessments
-             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, source_binding_required, materialization_binding_required)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             (id, project_id, revision_id, policy_id, policy_digest, input_digest, output_digest, payload_json, source_binding_required, materialization_binding_required, evaluator_contract)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 assessment_id, project_id.as_str(), revision_id.as_str(), policy.id,
                 policy_digest.as_str(), input_digest.as_str(), output_digest.as_str(), assessment_json,
                 if source_digest.is_some() { 1_i64 } else { 0_i64 },
                 if materialization_digest.is_some() { 1_i64 } else { 0_i64 },
+                crate::evaluator::EVALUATOR_CONTRACT_VERSION,
             ],
         )?;
         for item in evidence {
@@ -4765,6 +4777,7 @@ impl SqliteStore {
             policy_digest,
             input_digest,
             output_digest,
+            evaluator_contract: crate::evaluator::EVALUATOR_CONTRACT_VERSION.to_owned(),
             assessment,
         })
     }
@@ -4776,7 +4789,8 @@ impl SqliteStore {
                 "SELECT a.policy_id, a.policy_digest, a.input_digest, a.output_digest,
                     a.payload_json, p.payload_json, a.project_id, a.revision_id,
                     ars.source_digest, a.source_binding_required,
-                    arm.manifest_digest, a.materialization_binding_required
+                    arm.manifest_digest, a.materialization_binding_required,
+                    a.evaluator_contract
              FROM assessments a
              JOIN policies p ON p.policy_id = a.policy_id AND p.digest = a.policy_digest
              LEFT JOIN assessment_revision_sources ars ON ars.assessment_id = a.id
@@ -4797,6 +4811,7 @@ impl SqliteStore {
                         row.get::<_, bool>(9)?,
                         row.get::<_, Option<String>>(10)?,
                         row.get::<_, bool>(11)?,
+                        row.get::<_, String>(12)?,
                     ))
                 },
             )
@@ -4805,6 +4820,9 @@ impl SqliteStore {
 
         let assessment: Assessment = serde_json::from_str(&row.4)?;
         let policy: Policy = serde_json::from_str(&row.5)?;
+        if row.12 != crate::evaluator::EVALUATOR_CONTRACT_VERSION {
+            return Err(StoreError::UnsupportedEvaluatorContract(row.12.clone()));
+        }
         if policy.id != row.0 {
             return Err(StoreError::PolicyIdentityMismatch(assessment_id.to_owned()));
         }
@@ -4950,6 +4968,7 @@ impl SqliteStore {
                 .map_err(|_| StoreError::InvalidInput("stored input digest is invalid"))?,
             output_digest: ContentDigest::parse(row.3)
                 .map_err(|_| StoreError::InvalidInput("stored output digest is invalid"))?,
+            evaluator_contract: row.12,
             assessment,
         })
     }
