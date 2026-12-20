@@ -118,10 +118,11 @@ that database. This sequence is a local database ordering, not a wall-clock
 timestamp and not comparable across database copies. If fewer than two
 assessments exist, the command reports that there is insufficient history.
 
-The caller supplies the order in explicit-ID mode. ASEQS does not sort by UUID, revision ID, or
-assumed timestamps. Every snapshot is loaded through the same integrity-checked
-comparison-snapshot path used by `compare`; all snapshots must belong to the
-same project. The sequence may span revisions and policy versions.
+The caller supplies the order in explicit-ID mode. ASEQS does not sort by
+UUID, revision ID, or assumed timestamps. Every snapshot is loaded through the
+same integrity-checked comparison-snapshot path used by `compare`; all snapshots
+must belong to the same project. The sequence may span revisions and policy
+versions.
 
 The report contains:
 
