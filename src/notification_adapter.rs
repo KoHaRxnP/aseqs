@@ -170,8 +170,19 @@ pub fn validate_notification_adapter_response(
 
 pub fn notification_adapter_outcome(
     response: &NotificationAdapterResponse,
-) -> (NotificationDeliveryOutcome, Option<u64>) {
-    match &response.result {
+    expected_adapter_id: &str,
+    expected_adapter_version: &str,
+    correlation_id: &str,
+    intent: &NotificationIntent,
+) -> Result<(NotificationDeliveryOutcome, Option<u64>), NotificationAdapterError> {
+    validate_notification_adapter_response(
+        response,
+        expected_adapter_id,
+        expected_adapter_version,
+        correlation_id,
+        intent,
+    )?;
+    let outcome = match &response.result {
         NotificationAdapterResult::Delivered { provider_receipt } => (
             NotificationDeliveryOutcome::Delivered {
                 provider_receipt: provider_receipt.clone(),
@@ -183,17 +194,18 @@ pub fn notification_adapter_outcome(
             retry_after_seconds,
         } => (
             NotificationDeliveryOutcome::RetryableFailure {
-                message: format!("adapter_retryable:{code}"),
+                message: format!("adapter_retryable:{}", code),
             },
             Some(*retry_after_seconds),
         ),
         NotificationAdapterResult::PermanentFailure { code } => (
             NotificationDeliveryOutcome::PermanentFailure {
-                message: format!("adapter_permanent:{code}"),
+                message: format!("adapter_permanent:{}", code),
             },
             None,
         ),
-    }
+    };
+    Ok(outcome)
 }
 
 fn valid_error_code(code: &str) -> bool {
@@ -321,12 +333,30 @@ mod tests {
     }
 
     #[test]
+    fn response_json_round_trips_with_flattened_result() {
+        let response = response(NotificationAdapterResult::RetryableFailure {
+            code: "rate_limited".into(),
+            retry_after_seconds: 45,
+        });
+        let encoded = serde_json::to_vec(&response).unwrap();
+        let decoded: NotificationAdapterResponse = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, response);
+    }
+
+    #[test]
     fn maps_only_machine_codes_into_durable_failure_text() {
         let retry = response(NotificationAdapterResult::RetryableFailure {
             code: "rate_limited".into(),
             retry_after_seconds: 30,
         });
-        let (outcome, delay) = notification_adapter_outcome(&retry);
+        let (outcome, delay) = notification_adapter_outcome(
+            &retry,
+            "example.webhook",
+            "1.2.3",
+            "corr_01",
+            &intent(),
+        )
+        .unwrap();
         assert_eq!(delay, Some(30));
         assert_eq!(
             outcome,
