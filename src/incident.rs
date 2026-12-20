@@ -48,7 +48,7 @@ pub struct IncidentProjection {
     pub last_event_id: String,
 }
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Error)]
 pub enum IncidentError {
     #[error("invalid incident or event identifier")]
     InvalidIdentifier,
@@ -65,6 +65,25 @@ pub enum IncidentError {
     #[error(transparent)]
     Canonicalization(#[from] CanonicalizationError),
 }
+
+impl PartialEq for IncidentError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::InvalidIdentifier, Self::InvalidIdentifier)
+            | (Self::EmptyStream, Self::EmptyStream)
+            | (Self::DuplicateEvent, Self::DuplicateEvent)
+            | (Self::IdentityMismatch, Self::IdentityMismatch)
+            | (Self::InvalidTransition, Self::InvalidTransition)
+            | (Self::EmptyDescription, Self::EmptyDescription) => true,
+            (Self::Canonicalization(left), Self::Canonicalization(right)) => {
+                left.to_string() == right.to_string()
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for IncidentError {}
 
 /// Stable identity for an alert class. Mutable counts/severity are deliberately
 /// excluded so recurring observations update one incident rather than opening
