@@ -241,7 +241,7 @@ fn execute_verifier_for_revision_inner(
             "workflow": {
                 "execution": execution,
                 "evidence_id": evidence.id,
-                "evidence_payload_digest": crate::canonical::canonical_digest(&evidence).map_err(StoreError::from)?
+                "evidence_payload_digest": crate::canonical::canonical_digest(&execution).map_err(StoreError::from)?
             }
         });
         let digest = store.append_verifier_execution_evidence_for_plan(
