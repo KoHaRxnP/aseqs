@@ -9,7 +9,7 @@ use crate::{
         compare_assessments,
     },
     domain::{Evidence, EvidenceOutcome, IndependenceLevel},
-    evaluator::{GateState, ObligationResult, ReasonCode},
+    evaluator::{GateState, ReasonCode},
     policy::{ObligationPolicy, Policy},
 };
 
@@ -126,7 +126,7 @@ pub fn explain_assessment_change(
     let before_obligations = obligation_decisions(before);
     let after_obligations = obligation_decisions(after);
 
-    let obligation_explanations = comparison
+    let obligation_explanations: Vec<ObligationExplanation> = comparison
         .obligations
         .iter()
         .map(|change| {
@@ -505,7 +505,7 @@ mod tests {
         canonical::ContentDigest,
         comparison::AssessmentComparisonSnapshot,
         domain::{EvidenceOutcome, IndependenceLevel, ProjectId, RevisionId},
-        evaluator::{Assessment, GateDecision, ObligationAssessment, ReasonCode},
+        evaluator::{Assessment, GateDecision, ObligationAssessment, ObligationResult, ReasonCode},
         policy::{GatePolicy, ObligationPolicy},
         storage::StoredAssessment,
     };
