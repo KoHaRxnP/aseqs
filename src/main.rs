@@ -285,28 +285,24 @@ fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<d
         .invocation_starts
         .iter()
         .filter(|start| !terminal_ordinals.contains(&start.ordinal))
-        .map(|start| serde_json::json!({
-            "ordinal": start.ordinal,
-            "invocation_id": start.invocation_id
-        }))
+        .map(|start| {
+            serde_json::json!({
+                "ordinal": start.ordinal,
+                "invocation_id": start.invocation_id
+            })
+        })
         .collect::<Vec<_>>();
     let completed = invocation_events
         .iter()
-        .filter(|event| {
-            event.event_type == aseqs::storage::VerifierPlanRunEventType::Completed
-        })
+        .filter(|event| event.event_type == aseqs::storage::VerifierPlanRunEventType::Completed)
         .count();
     let workflow_errors = invocation_events
         .iter()
-        .filter(|event| {
-            event.event_type == aseqs::storage::VerifierPlanRunEventType::WorkflowError
-        })
+        .filter(|event| event.event_type == aseqs::storage::VerifierPlanRunEventType::WorkflowError)
         .count();
     let not_run = invocation_events
         .iter()
-        .filter(|event| {
-            event.event_type == aseqs::storage::VerifierPlanRunEventType::NotRun
-        })
+        .filter(|event| event.event_type == aseqs::storage::VerifierPlanRunEventType::NotRun)
         .count();
     let outcome_count = |expected: &str| {
         invocation_events
