@@ -455,6 +455,28 @@ BEGIN
 END;
 "#,
     ),
+    (
+        14,
+        r#"
+CREATE TABLE verifier_plan_run_recoveries (
+    recovery_id TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL UNIQUE,
+    next_ordinal INTEGER NOT NULL CHECK(next_ordinal >= 0),
+    next_invocation_id TEXT,
+    completed_invocation_count INTEGER NOT NULL CHECK(completed_invocation_count >= 0),
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(run_id) REFERENCES verifier_plan_runs(run_id)
+);
+CREATE TRIGGER verifier_plan_run_recoveries_no_update
+BEFORE UPDATE ON verifier_plan_run_recoveries
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan run recovery records'); END;
+CREATE TRIGGER verifier_plan_run_recoveries_no_delete
+BEFORE DELETE ON verifier_plan_run_recoveries
+BEGIN SELECT RAISE(ABORT, 'append-only verifier plan run recovery records'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -822,6 +844,16 @@ pub struct VerifierPlanRunInvocationEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredVerifierPlanRunRecovery {
+    pub recovery_id: String,
+    pub next_ordinal: u64,
+    pub next_invocation_id: Option<String>,
+    pub completed_invocation_count: u64,
+    pub payload: serde_json::Value,
+    pub payload_digest: ContentDigest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredVerifierPlanRun {
     pub run_id: String,
     pub plan_id: String,
@@ -832,6 +864,7 @@ pub struct StoredVerifierPlanRun {
     pub materialization_digest: ContentDigest,
     pub events: Vec<StoredVerifierPlanRunEvent>,
     pub finalized: bool,
+    pub recovery: Option<StoredVerifierPlanRunRecovery>,
 }
 
 /// Local transactional persistence. Domain records are append-only; corrections
@@ -2958,6 +2991,115 @@ impl SqliteStore {
         })
     }
 
+    /// Record an idempotent interruption checkpoint without replaying or finalizing the run.
+    /// The redacted plan summary is insufficient to reconstruct the original invocation arguments,
+    /// environment values, executable paths, or other omitted fields; recovery is inspection-only.
+    pub fn record_verifier_plan_run_interruption(
+        &mut self,
+        run_id: &str,
+        reason: &str,
+    ) -> Result<StoredVerifierPlanRunRecovery, StoreError> {
+        validate_prefixed_uuid(run_id, "vpr")?;
+        if reason.trim().is_empty() {
+            return Err(StoreError::InvalidInput("interruption reason must not be empty"));
+        }
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let plan_json: String = tx.query_row(
+            "SELECT plan_json FROM verifier_plan_runs WHERE run_id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        ).optional()?.ok_or(StoreError::InvalidInput("unknown verifier plan run"))?;
+        let existing: Option<(String, i64, Option<String>, i64, String, String)> = tx.query_row(
+            "SELECT recovery_id, next_ordinal, next_invocation_id, completed_invocation_count,
+                    payload_json, payload_digest
+             FROM verifier_plan_run_recoveries WHERE run_id = ?1",
+            params![run_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        ).optional()?;
+        if let Some((recovery_id, ordinal, next_id, completed, payload_json, digest)) = existing {
+            let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+            let payload_digest = canonical_digest(&payload)?;
+            if payload_digest.as_str() != digest {
+                return Err(StoreError::InvalidInput("stored recovery payload digest mismatch"));
+            }
+            tx.commit()?;
+            return Ok(StoredVerifierPlanRunRecovery {
+                recovery_id,
+                next_ordinal: u64::try_from(ordinal).map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
+                next_invocation_id: next_id,
+                completed_invocation_count: u64::try_from(completed).map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
+                payload,
+                payload_digest,
+            });
+        }
+        let finalized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND event_type = 'finalized')",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        if finalized {
+            return Err(StoreError::InvalidInput("finalized verifier plan run cannot be recovered"));
+        }
+        let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+        let invocations = plan.get("invocations").and_then(serde_json::Value::as_array)
+            .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+        let next_ordinal: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND ordinal IS NOT NULL",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        let next_index = usize::try_from(next_ordinal)
+            .map_err(|_| StoreError::InvalidInput("recovery ordinal exceeds platform range"))?;
+        let next_invocation_id = invocations.get(next_index)
+            .and_then(|item| item.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let completed_invocation_count: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND event_type = 'completed'",
+            params![run_id],
+            |row| row.get(0),
+        )?;
+        let payload = serde_json::json!({
+            "status": "interrupted_incomplete",
+            "reason": reason,
+            "next_ordinal": next_ordinal,
+            "next_invocation_id": next_invocation_id,
+            "completed_invocation_count": completed_invocation_count,
+            "automatic_resume": false
+        });
+        let payload_json = String::from_utf8(canonical_json(&payload)?)
+            .map_err(|_| StoreError::InvalidInput("recovery payload JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(&payload)?;
+        let recovery_id = format!("vrc_{}", uuid::Uuid::now_v7());
+        tx.execute(
+            "INSERT INTO verifier_plan_run_recoveries
+             (recovery_id, run_id, next_ordinal, next_invocation_id,
+              completed_invocation_count, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                recovery_id,
+                run_id,
+                i64::try_from(next_ordinal).map_err(|_| StoreError::InvalidInput("recovery ordinal exceeds SQLite range"))?,
+                next_invocation_id,
+                i64::try_from(completed_invocation_count).map_err(|_| StoreError::InvalidInput("recovery count exceeds SQLite range"))?,
+                payload_json,
+                payload_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(StoredVerifierPlanRunRecovery {
+            recovery_id,
+            next_ordinal,
+            next_invocation_id,
+            completed_invocation_count,
+            payload,
+            payload_digest,
+        })
+    }
+
     /// Load a plan run and verify every immutable payload digest and event order.
     pub fn load_verifier_plan_run(
         &self,
@@ -3069,6 +3211,36 @@ impl SqliteStore {
         }
         let finalized = events.last().map(|event| event.event_type)
             == Some(VerifierPlanRunEventType::Finalized);
+        let recovery_row: Option<(String, i64, Option<String>, i64, String, String)> = self
+            .connection
+            .query_row(
+                "SELECT recovery_id, next_ordinal, next_invocation_id, completed_invocation_count,
+                        payload_json, payload_digest
+                 FROM verifier_plan_run_recoveries WHERE run_id = ?1",
+                params![run_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            )
+            .optional()?;
+        let recovery = recovery_row.map(|(recovery_id, ordinal, next_id, completed, payload_json, digest)| {
+            let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+            let payload_digest = canonical_digest(&payload)?;
+            if payload_digest.as_str() != digest {
+                return Err(StoreError::InvalidInput("stored recovery payload digest mismatch"));
+            }
+            Ok(StoredVerifierPlanRunRecovery {
+                recovery_id,
+                next_ordinal: u64::try_from(ordinal)
+                    .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
+                next_invocation_id: next_id,
+                completed_invocation_count: u64::try_from(completed)
+                    .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
+                payload,
+                payload_digest,
+            })
+        }).transpose()?;
+        if finalized && recovery.is_some() {
+            return Err(StoreError::InvalidInput("finalized plan run has an interruption recovery record"));
+        }
         Ok(Some(StoredVerifierPlanRun {
             run_id: run_id.to_owned(),
             plan_id,
@@ -3081,6 +3253,7 @@ impl SqliteStore {
             })?,
             events,
             finalized,
+            recovery,
         }))
     }
 
