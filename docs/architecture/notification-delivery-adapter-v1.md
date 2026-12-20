@@ -1,0 +1,97 @@
+# Notification Delivery Adapter Protocol v1
+
+**Status:** Protocol contract implemented; subprocess host and provider integrations are not implemented.
+
+## 1. Boundary
+
+A notification adapter performs one provider delivery for one durable outbox claim.
+It is not allowed to plan alerts, modify assessments, or make merge/release
+decisions. ASEQS owns intent identity, leases, retry scheduling, and durable
+attempt history. The adapter owns provider-specific request formatting and
+transport.
+
+The protocol is a subprocess interoperability boundary, not a sandbox. A future
+host runner must enforce process isolation, timeout, output bounds, a cleared
+environment, and explicit executable/argument configuration. Adapter code may
+otherwise inherit the host user's filesystem and network permissions.
+
+## 2. Transport and framing
+
+- One process per delivery attempt.
+- UTF-8 JSON Lines over stdin/stdout.
+- Exactly one request line and exactly one response line in v1.
+- stdout is protocol data only; any extra line or trailing non-whitespace output
+  is a protocol error.
+- stderr is diagnostic-only and is never parsed or persisted as delivery status.
+- The host rejects non-zero exit, timeout, missing/extra response, malformed
+  JSON, oversized output, or mismatched response metadata.
+- The host must not put secrets in argv or environment variables.
+
+## 3. Request
+
+The request includes protocol/version, correlation ID, configured adapter ID,
+stable intent ID, attempt number, channel, destination ID, opaque endpoint
+reference, immutable envelope and its digest.
+
+The idempotency_key is exactly the stable intent digest. Provider adapters must
+use it when the provider supports idempotency. Re-delivery after an uncertain
+network result is possible; delivery is at-least-once, not exactly-once.
+
+Credential material is runtime-only. A future host runner must resolve
+endpoint_ref through an explicit credential resolver and send resolved values
+only in the private stdin request. Credential values must not enter outbox
+payloads, CAS, command-line arguments, environment variables, diagnostics,
+traces, or durable attempt records. The adapter receives only the credentials
+needed for its configured destination. The current library defines the
+request type but does not resolve or send credentials.
+
+## 4. Response
+
+The response must echo protocol/version, message_type=result, correlation ID,
+configured adapter ID/version, intent ID, idempotency key, and channel.
+
+The result is one of:
+
+- delivered: optional bounded provider receipt.
+- retryable_failure: a lowercase machine-readable error code and a retry
+  delay hint from 1 to 86,400 seconds.
+- permanent_failure: a lowercase machine-readable error code.
+
+Free-form provider error messages are intentionally excluded. They commonly
+contain request fragments, addresses, tokens, or other sensitive material.
+ASEQS stores only validated machine codes for adapter failures. A retry delay
+is a hint; the host remains responsible for applying its retry policy and
+computing the absolute retry timestamp.
+
+## 5. Validation
+
+The protocol contract implementation validates:
+
+- protocol name/version and response message type;
+- exact correlation, intent, idempotency-key, and channel binding;
+- configured adapter identity and version;
+- machine-code syntax and bounded retry hints;
+- bounded, restricted provider receipt syntax.
+
+The process host must additionally validate exit status, framing, UTF-8,
+JSON parsing, stdout/stderr byte limits, timeout, and process cleanup.
+
+## 6. Authority and security
+
+- Adapter output is untrusted input.
+- An adapter cannot change the target intent or destination.
+- A response is only a candidate delivery result until validated and committed
+  through complete_notification_delivery.
+- Credentials are never persisted by this protocol.
+- A subprocess is not a security sandbox; OS-level restrictions are required
+  before running untrusted adapters.
+- Notification success/failure never changes Assessment, Gate, merge, or
+  release authorization.
+
+## 7. Current implementation boundary
+
+Implemented: typed request/response contract, strict response validation,
+safe machine-code outcome mapping, and unit tests.
+
+Not implemented: credential resolver, subprocess launcher, OS sandboxing,
+network provider adapters, automatic dispatch worker, and CLI dispatch commands.

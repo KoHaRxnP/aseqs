@@ -12,6 +12,7 @@ pub mod explanation;
 pub mod incident;
 pub mod materialization_reader;
 pub mod notification;
+pub mod notification_adapter;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
@@ -58,6 +59,13 @@ pub use incident::{
 pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
     reconstruct_source_materialization,
+};
+pub use notification_adapter::{
+    MAX_NOTIFICATION_RETRY_HINT_SECONDS, MAX_PROVIDER_RECEIPT_BYTES,
+    NOTIFICATION_ADAPTER_PROTOCOL, NOTIFICATION_ADAPTER_PROTOCOL_VERSION,
+    NotificationAdapterError, NotificationAdapterRequest, NotificationAdapterResponse,
+    NotificationAdapterResult, notification_adapter_outcome,
+    validate_notification_adapter_response,
 };
 pub use notification::{
     NOTIFICATION_ENVELOPE_VERSION, NotificationDeliveryAttempt, NotificationDeliveryClaim,

@@ -43,3 +43,12 @@ Prefixes are:
 - `policy.schema.json`: declarative gate and evidence policy.
 
 The adapter protocol schema is added alongside the adapter host implementation, before protocol ingestion is enabled.
+
+
+## Notification delivery adapter
+
+The JSONL adapter contract is documented in
+docs/architecture/notification-delivery-adapter-v1.md. Its Rust request and
+response types are validated by the notification_adapter module. Credential
+values are runtime-only request data and must never be stored in schemas,
+outbox records, evidence, or durable delivery history.

@@ -13,6 +13,12 @@ pub enum DigestFormatError {
 #[serde(transparent)]
 pub struct ContentDigest(String);
 
+impl std::fmt::Display for ContentDigest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 impl ContentDigest {
     pub fn parse(value: impl Into<String>) -> Result<Self, DigestFormatError> {
         let value = value.into();
