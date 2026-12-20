@@ -563,6 +563,8 @@ pub enum StoreError {
     Evaluation(#[from] EvaluationError),
     #[error(transparent)]
     Artifact(#[from] ArtifactStoreError),
+    #[error(transparent)]
+    Materialization(#[from] crate::source_materialization::SourceMaterializationError),
     #[error("migration {0} checksum differs from the applied migration")]
     MigrationChecksumMismatch(i64),
     #[error("database contains unsupported migration version {0}")]
@@ -4960,6 +4962,12 @@ impl SqliteStore {
         assessment_id: &str,
     ) -> Result<StoredAssessment, StoreError> {
         let stored = self.load_assessment(assessment_id)?;
+        if let Some(materialization_digest) = &stored.materialization_digest {
+            crate::source_materialization::load_verified_materialization(
+                artifacts,
+                materialization_digest,
+            )?;
+        }
         let evidence_ids = {
             let mut statement = self.connection.prepare(
                 "SELECT evidence_id FROM assessment_evidence
@@ -5996,7 +6004,8 @@ mod tests {
         ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
-        let (project, revision) = setup(&mut store);
+        let (project, revision, materialization) =
+            register_materialized_test_revision(&mut store, &artifacts);
         let policy = policy();
         let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
         store.append_evidence(&item).unwrap();
@@ -6006,11 +6015,12 @@ mod tests {
             .unwrap();
         let assessment_id = format!("ast_{}", uuid::Uuid::now_v7());
         store
-            .assess_and_store(
+            .assess_and_store_materialized(
                 &assessment_id,
                 &policy,
                 &project,
                 &revision,
+                &materialization,
                 std::slice::from_ref(&item),
             )
             .unwrap();
@@ -6029,6 +6039,17 @@ mod tests {
         assert!(matches!(
             store.load_verified_assessment(&artifacts, &assessment_id),
             Err(StoreError::Artifact(_))
+        ));
+        std::fs::write(artifacts.object_path(&artifact).unwrap(), b"assessment evidence artifact")
+            .unwrap();
+        std::fs::write(
+            artifacts.object_path(&materialization).unwrap(),
+            b"tampered materialization manifest",
+        )
+        .unwrap();
+        assert!(matches!(
+            store.load_verified_assessment(&artifacts, &assessment_id),
+            Err(StoreError::Materialization(_))
         ));
 
         drop(store);
