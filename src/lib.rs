@@ -67,10 +67,9 @@ pub use notification::{
     notification_title, plan_notification_intents,
 };
 pub use notification_adapter::{
-    MAX_NOTIFICATION_RETRY_HINT_SECONDS, MAX_PROVIDER_RECEIPT_BYTES,
-    NOTIFICATION_ADAPTER_PROTOCOL, NOTIFICATION_ADAPTER_PROTOCOL_VERSION,
-    NotificationAdapterError, NotificationAdapterRequest, NotificationAdapterResponse,
-    NotificationAdapterResult, notification_adapter_outcome,
+    MAX_NOTIFICATION_RETRY_HINT_SECONDS, MAX_PROVIDER_RECEIPT_BYTES, NOTIFICATION_ADAPTER_PROTOCOL,
+    NOTIFICATION_ADAPTER_PROTOCOL_VERSION, NotificationAdapterError, NotificationAdapterRequest,
+    NotificationAdapterResponse, NotificationAdapterResult, notification_adapter_outcome,
     validate_notification_adapter_response,
 };
 pub use policy::*;
