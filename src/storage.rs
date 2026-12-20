@@ -6052,8 +6052,11 @@ mod tests {
             store.load_verified_assessment(&artifacts, &assessment_id),
             Err(StoreError::Artifact(_))
         ));
-        std::fs::write(artifacts.object_path(&artifact).unwrap(), b"assessment evidence artifact")
-            .unwrap();
+        std::fs::write(
+            artifacts.object_path(&artifact).unwrap(),
+            b"assessment evidence artifact",
+        )
+        .unwrap();
         std::fs::write(
             artifacts.object_path(&materialization).unwrap(),
             b"tampered materialization manifest",
