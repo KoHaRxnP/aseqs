@@ -1,6 +1,6 @@
 # Notification Delivery Adapter Protocol v1
 
-**Status:** Protocol contract implemented; subprocess host and provider integrations are not implemented.
+**Status:** Protocol contract, bounded subprocess host, and outbox-backed single-item dispatcher implemented; provider integrations and a production credential store are not implemented.
 
 ## 1. Boundary
 
@@ -112,3 +112,30 @@ On Unix, the host creates and terminates a dedicated process group. On Windows,
 the current implementation terminates only the direct child; descendant
 process-tree cleanup still requires a Job Object implementation. This host is
 not a sandbox on any platform and is not yet suitable for untrusted adapters.
+
+
+## 9. Outbox dispatcher
+
+The library exposes `dispatch_one_notification`, which claims at most one due
+outbox item, selects a configured process specification by channel, invokes
+one adapter process, and commits the validated result through
+`complete_notification_delivery`. The caller supplies the worker ID and
+current Unix timestamp; the dispatcher does not read the system clock.
+
+The dispatcher applies a bounded retry policy. Adapter-provided retry hints are
+used only after protocol validation; process-level transient failures use a
+deterministic exponential delay capped at one hour. Configuration and protocol
+failures become permanent failures. Once the configured maximum attempt count
+is reached, a retryable failure is converted to a permanent failure. All
+persisted error messages are fixed machine-readable codes, not provider text.
+
+The outbox claim records an immutable delivery-start event before returning.
+Completed attempts are separately appended and linked to the exact start
+record. A process crash therefore leaves a visible start without a completion;
+the lease can expire and a later worker receives a new attempt number.
+
+This API dispatches only one item per call. It does not run a background loop,
+provide a CLI, configure a production secret manager, or install provider
+adapters. Callers must supply an explicit channel-to-process registry and a
+credential resolver. Notifications remain at-least-once, and the stable intent
+ID remains the provider idempotency key.
