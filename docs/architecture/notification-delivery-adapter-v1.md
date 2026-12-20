@@ -143,3 +143,13 @@ provide a CLI, configure a production secret manager, or install provider
 adapters. Callers must supply an explicit channel-to-process registry and a
 credential resolver. Notifications remain at-least-once, and the stable intent
 ID remains the provider idempotency key.
+
+
+## 10. Outbox inspection
+
+The CLI exposes `aseqs notification outbox [--limit N]`. It lists the current
+project's oldest outbox entries first, with a bounded limit (1–1,000). The
+summary deliberately omits `endpoint_ref`, lease tokens, lease owners,
+credentials, and provider diagnostics. Before returning each row, storage
+re-parses the canonical intent and verifies its content digest and identity.
+This is an inspection command only; it does not claim, retry, or dispatch work.
