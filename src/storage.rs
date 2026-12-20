@@ -3591,16 +3591,47 @@ impl SqliteStore {
                                 .and_then(|execution| execution.get("execution_id"))
                                 .and_then(serde_json::Value::as_str)
                                 != execution_id.as_deref()
+                            || !matches!(
+                                payload
+                                    .get("workflow")
+                                    .and_then(|workflow| workflow.get("execution"))
+                                    .and_then(|execution| execution.get("outcome"))
+                                    .and_then(serde_json::Value::as_str),
+                                Some("passed" | "failed" | "timed_out" | "spawn_error")
+                            )
                         {
                             return Err(StoreError::InvalidInput(
                                 "stored completed event payload does not match its bindings",
                             ));
                         }
                     }
-                    VerifierPlanRunEventType::WorkflowError | VerifierPlanRunEventType::NotRun => {
-                        if execution_id.is_some() || evidence_id.is_some() {
+                    VerifierPlanRunEventType::WorkflowError => {
+                        if execution_id.is_some()
+                            || evidence_id.is_some()
+                            || payload.get("state").and_then(serde_json::Value::as_str)
+                                != Some("workflow_error")
+                            || payload
+                                .get("message")
+                                .and_then(serde_json::Value::as_str)
+                                .is_none_or(str::is_empty)
+                        {
                             return Err(StoreError::InvalidInput(
-                                "non-completed event unexpectedly references execution data",
+                                "stored workflow-error event payload is invalid",
+                            ));
+                        }
+                    }
+                    VerifierPlanRunEventType::NotRun => {
+                        if execution_id.is_some()
+                            || evidence_id.is_some()
+                            || payload.get("state").and_then(serde_json::Value::as_str)
+                                != Some("not_run")
+                            || payload
+                                .get("reason")
+                                .and_then(serde_json::Value::as_str)
+                                .is_none_or(str::is_empty)
+                        {
+                            return Err(StoreError::InvalidInput(
+                                "stored not-run event payload is invalid",
                             ));
                         }
                     }
