@@ -3235,6 +3235,7 @@ impl SqliteStore {
             )
             .optional()?;
         if let Some((recovery_id, ordinal, next_id, completed, payload_json, digest)) = existing {
+            validate_prefixed_uuid(&recovery_id, "vrc")?;
             let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
             let payload_digest = canonical_digest(&payload)?;
             if payload_digest.as_str() != digest {
@@ -3242,17 +3243,97 @@ impl SqliteStore {
                     "stored recovery payload digest mismatch",
                 ));
             }
+            let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+            let invocations = plan
+                .get("invocations")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+            let next_ordinal = u64::try_from(ordinal)
+                .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?;
+            let completed_invocation_count = u64::try_from(completed)
+                .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?;
+            let expected_ordinal: u64 = tx.query_row(
+                "SELECT COUNT(*) FROM verifier_plan_run_events
+                 WHERE run_id = ?1 AND ordinal IS NOT NULL",
+                params![run_id],
+                |row| row.get(0),
+            )?;
+            let expected_completed: u64 = tx.query_row(
+                "SELECT COUNT(*) FROM verifier_plan_run_events
+                 WHERE run_id = ?1 AND event_type = 'completed'",
+                params![run_id],
+                |row| row.get(0),
+            )?;
+            let expected_next_id = usize::try_from(next_ordinal)
+                .ok()
+                .and_then(|index| invocations.get(index))
+                .and_then(|item| item.get("id"))
+                .and_then(serde_json::Value::as_str);
+            let start_tracking: i64 = tx.query_row(
+                "SELECT invocation_start_tracking FROM verifier_plan_runs WHERE run_id = ?1",
+                params![run_id],
+                |row| row.get(0),
+            )?;
+            let expected_next_started = match start_tracking {
+                0 => None,
+                1 => Some(tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM verifier_plan_invocation_starts
+                     WHERE run_id = ?1 AND ordinal = ?2)",
+                    params![
+                        run_id,
+                        i64::try_from(next_ordinal).map_err(|_| {
+                            StoreError::InvalidInput("recovery ordinal exceeds SQLite range")
+                        })?
+                    ],
+                    |row| row.get(0),
+                )?),
+                _ => {
+                    return Err(StoreError::InvalidInput(
+                        "stored invocation start tracking flag is invalid",
+                    ));
+                }
+            };
+            let payload_next_id = payload.get("next_invocation_id").and_then(|value| {
+                if value.is_null() {
+                    None
+                } else {
+                    value.as_str()
+                }
+            });
+            let payload_next_started = payload
+                .get("next_invocation_started")
+                .and_then(serde_json::Value::as_bool);
+            if payload.get("status").and_then(serde_json::Value::as_str)
+                != Some("interrupted_incomplete")
+                || payload.get("automatic_resume").and_then(serde_json::Value::as_bool)
+                    != Some(false)
+                || payload
+                    .get("reason")
+                    .and_then(serde_json::Value::as_str)
+                    .is_none_or(|value| value.trim().is_empty())
+                || next_ordinal != expected_ordinal
+                || next_id.as_deref() != expected_next_id
+                || completed_invocation_count != expected_completed
+                || payload.get("next_ordinal").and_then(serde_json::Value::as_u64)
+                    != Some(next_ordinal)
+                || payload_next_id != expected_next_id
+                || payload
+                    .get("completed_invocation_count")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(completed_invocation_count)
+                || payload_next_started != expected_next_started
+            {
+                return Err(StoreError::InvalidInput(
+                    "stored recovery checkpoint does not match the plan ledger",
+                ));
+            }
             tx.commit()?;
             return Ok(StoredVerifierPlanRunRecovery {
                 recovery_id,
-                next_ordinal: u64::try_from(ordinal)
-                    .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
+                next_ordinal,
                 next_invocation_id: next_id,
-                next_invocation_started: payload
-                    .get("next_invocation_started")
-                    .and_then(serde_json::Value::as_bool),
-                completed_invocation_count: u64::try_from(completed)
-                    .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
+                next_invocation_started: expected_next_started,
+                completed_invocation_count,
                 payload,
                 payload_digest,
             });
@@ -7468,6 +7549,12 @@ mod tests {
         assert!(
             store.load_verifier_plan_run(&run_id).is_err(),
             "recovery payload must agree with the durable invocation start ledger"
+        );
+        assert!(
+            store
+                .record_verifier_plan_run_interruption(&run_id, "repeat inspection")
+                .is_err(),
+            "idempotent recovery must not return a forged checkpoint"
         );
     }
 
