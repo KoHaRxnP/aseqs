@@ -157,10 +157,12 @@ deadline; setup and persistence add overhead. Output limits bound retained CAS
 bytes while child streams are drained. These conservative limits are currently
 fixed defaults.
 
-Each plan execution receives a unique `vpr_` run identifier. Migrations 12–13
+Each plan execution receives a unique `vpr_` run identifier. Migrations 12–15
 persist a redacted plan audit summary, the full original plan digest, target
-materialization, a start event, each invocation result as it completes, and a
-final report event in append-only SQLite ledger tables. Argument values and
+materialization, a run start event, a separate append-only start record before
+each invocation, each terminal invocation result, and a final report event.
+A start record without a terminal result identifies an invocation whose outcome
+is unknown after interruption; ASEQS never automatically replays it. Argument values and
 environment values are not copied into the plan summary. Completed invocation
 events bind to their persisted VerifierExecution and Evidence. An unfinished
 run remains inspectable after a crash and is not automatically replayed. A narrow crash window remains between
