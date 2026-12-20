@@ -5767,6 +5767,7 @@ impl SqliteStore {
         retry_at_unix_seconds: Option<u64>,
     ) -> Result<crate::notification::NotificationDeliveryAttempt, StoreError> {
         if completed_at_unix_seconds < claim.claimed_at_unix_seconds
+            || completed_at_unix_seconds > claim.lease_until_unix_seconds
             || completed_at_unix_seconds > i64::MAX as u64
             || retry_at_unix_seconds.is_some_and(|value| value > i64::MAX as u64)
         {
@@ -9539,13 +9540,31 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        let reclaimed = store
+            .claim_notification_delivery("worker-b", 15, 5)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reclaimed.attempt_number, 1);
+        assert!(
+            store
+                .complete_notification_delivery(
+                    &first,
+                    crate::notification::NotificationDeliveryOutcome::Delivered {
+                        provider_receipt: None,
+                    },
+                    16,
+                    None,
+                )
+                .is_err(),
+            "an expired lease cannot complete after another worker reclaimed it"
+        );
         store
             .complete_notification_delivery(
-                &first,
+                &reclaimed,
                 crate::notification::NotificationDeliveryOutcome::RetryableFailure {
                     message: "temporary provider failure".to_owned(),
                 },
-                12,
+                16,
                 Some(20),
             )
             .unwrap();
