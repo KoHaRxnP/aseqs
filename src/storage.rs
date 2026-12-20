@@ -589,6 +589,8 @@ pub enum StoreError {
     InputDigestMismatch(String),
     #[error("verifier execution does not match its evidence: {0}")]
     VerifierEvidenceMismatch(String),
+    #[error("artifact link for evidence {evidence_id} has no metadata row for {digest}")]
+    ArtifactLinkMetadataMissing { evidence_id: String, digest: String },
     #[error("artifact link for evidence {evidence_id} does not match CAS object {digest}")]
     ArtifactLinkIntegrityMismatch { evidence_id: String, digest: String },
     #[error("invalid storage input: {0}")]
@@ -2717,20 +2719,24 @@ impl SqliteStore {
         let mut statement = self.connection.prepare(
             "SELECT ea.evidence_id, ea.digest, ao.size_bytes, ea.role
              FROM evidence_artifacts ea
-             JOIN artifact_objects ao ON ao.digest = ea.digest
+             LEFT JOIN artifact_objects ao ON ao.digest = ea.digest
              WHERE ea.evidence_id = ?1 ORDER BY ea.digest, ea.role",
         )?;
         let rows = statement.query_map(params![evidence_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
+                row.get::<_, Option<i64>>(2)?,
                 row.get::<_, String>(3)?,
             ))
         })?;
         let mut links = Vec::new();
         for row in rows {
             let (evidence_id, digest, size, role) = row?;
+            let size = size.ok_or(StoreError::ArtifactLinkMetadataMissing {
+                evidence_id: evidence_id.clone(),
+                digest: digest.clone(),
+            })?;
             let size_bytes = u64::try_from(size)
                 .map_err(|_| StoreError::InvalidInput("stored artifact size is negative"))?;
             links.push(ArtifactLink {
