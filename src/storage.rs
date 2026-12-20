@@ -1012,6 +1012,37 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// List the newest persisted assessment IDs for a project in insertion order.
+    ///
+    /// SQLite's append-only insertion sequence is used as the local assessment
+    /// chronology. This is not a wall-clock timestamp and is not comparable
+    /// across separate database files.
+    pub fn list_assessment_ids(
+        &self,
+        project_id: &ProjectId,
+        limit: usize,
+    ) -> Result<Vec<String>, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput(
+                "assessment history limit must be between 1 and 1000",
+            ));
+        }
+        let limit = i64::try_from(limit)
+            .map_err(|_| StoreError::InvalidInput("assessment history limit is out of range"))?;
+        let mut statement = self.connection.prepare(
+            "SELECT id FROM (
+                SELECT id, inserted_sequence
+                FROM assessments
+                WHERE project_id = ?1
+                ORDER BY inserted_sequence DESC
+                LIMIT ?2
+             )
+             ORDER BY inserted_sequence ASC",
+        )?;
+        let rows = statement.query_map(params![project_id.as_str(), limit], |row| row.get(0))?;
+        rows.collect::<Result<Vec<String>, _>>().map_err(StoreError::from)
+    }
+
     /// Check whether a logical revision is registered for the given project.
     pub fn has_revision(
         &self,
@@ -6069,6 +6100,31 @@ mod tests {
             .unwrap();
         assert_eq!(saved.assessment.gates[0].state, GateState::Pass);
         assert_eq!(store.load_assessment(&id).unwrap(), saved);
+    }
+
+    #[test]
+    fn assessment_history_returns_latest_ids_in_insertion_order() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            let id = format!("ast_{}", uuid::Uuid::now_v7());
+            store
+                .assess_and_store(&id, &policy, &project, &revision, std::slice::from_ref(&item))
+                .unwrap();
+            ids.push(id);
+        }
+
+        assert_eq!(store.list_assessment_ids(&project, 2).unwrap(), ids[1..]);
+        assert_eq!(store.list_assessment_ids(&project, 10).unwrap(), ids);
+        assert!(matches!(
+            store.list_assessment_ids(&project, 0),
+            Err(StoreError::InvalidInput(_))
+        ));
     }
 
     #[test]
