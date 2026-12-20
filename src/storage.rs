@@ -5214,7 +5214,7 @@ impl SqliteStore {
                 ));
             }
             if current.status != IncidentStatus::Resolved
-                && matches!(event.action, IncidentEventAction::Opened)
+                && matches!(&event.action, IncidentEventAction::Opened)
             {
                 return Err(StoreError::InvalidInput(
                     "an existing active incident cannot be opened again",
@@ -8582,4 +8582,150 @@ mod tests {
             "loading must reject a run containing both recovery and finalization"
         );
     }
+
+    fn incident_alert() -> crate::alerts::QualityAlert {
+        crate::alerts::QualityAlert {
+            severity: crate::alerts::QualityAlertSeverity::Warning,
+            kind: crate::alerts::QualityAlertKind::PolicyChurn {
+                policy_change_count: 3,
+            },
+        }
+    }
+
+    fn incident_event(
+        project_id: &ProjectId,
+        incident_id: &str,
+        alert: &crate::alerts::QualityAlert,
+        action: crate::incident::IncidentEventAction,
+    ) -> crate::incident::IncidentEvent {
+        crate::incident::IncidentEvent {
+            event_id: format!("iev_{}", uuid::Uuid::now_v7()),
+            incident_id: incident_id.to_owned(),
+            project_id: project_id.clone(),
+            alert_fingerprint: crate::incident::alert_fingerprint(alert).unwrap(),
+            action,
+        }
+    }
+
+    #[test]
+    fn persists_and_projects_incident_lifecycle() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, _) = setup(&mut store);
+        let alert = incident_alert();
+        let incident_id = format!("inc_{}", uuid::Uuid::now_v7());
+
+        let opened = incident_event(
+            &project,
+            &incident_id,
+            &alert,
+            crate::incident::IncidentEventAction::Opened,
+        );
+        let projection = store.append_incident_event(&opened, &alert).unwrap();
+        assert_eq!(projection.status, crate::incident::IncidentStatus::Open);
+
+        let acknowledged = incident_event(
+            &project,
+            &incident_id,
+            &alert,
+            crate::incident::IncidentEventAction::Acknowledged {
+                actor: "operator".to_owned(),
+                note: "investigating".to_owned(),
+            },
+        );
+        store
+            .append_incident_event(&acknowledged, &alert)
+            .unwrap();
+
+        let resolved = incident_event(
+            &project,
+            &incident_id,
+            &alert,
+            crate::incident::IncidentEventAction::Resolved {
+                actor: "operator".to_owned(),
+                resolution: "policy stabilized".to_owned(),
+            },
+        );
+        store.append_incident_event(&resolved, &alert).unwrap();
+
+        let reopened = incident_event(
+            &project,
+            &incident_id,
+            &alert,
+            crate::incident::IncidentEventAction::Reopened {
+                actor: "monitor".to_owned(),
+                reason: "alert recurred".to_owned(),
+            },
+        );
+        let projection = store.append_incident_event(&reopened, &alert).unwrap();
+        assert_eq!(projection.status, crate::incident::IncidentStatus::Open);
+        assert_eq!(projection.reopen_count, 1);
+        assert_eq!(projection.event_count, 4);
+
+        let loaded = store.load_incident(&incident_id).unwrap().unwrap();
+        assert_eq!(loaded, projection);
+        assert_eq!(store.list_incidents(&project).unwrap(), vec![projection]);
+    }
+
+    #[test]
+    fn rejects_a_second_active_incident_for_the_same_alert() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, _) = setup(&mut store);
+        let alert = incident_alert();
+        let first_id = format!("inc_{}", uuid::Uuid::now_v7());
+        let first = incident_event(
+            &project,
+            &first_id,
+            &alert,
+            crate::incident::IncidentEventAction::Opened,
+        );
+        store.append_incident_event(&first, &alert).unwrap();
+
+        let second = incident_event(
+            &project,
+            &format!("inc_{}", uuid::Uuid::now_v7()),
+            &alert,
+            crate::incident::IncidentEventAction::Opened,
+        );
+        assert!(store.append_incident_event(&second, &alert).is_err());
+    }
+
+    #[test]
+    fn incident_event_ledger_is_append_only_and_load_detects_tampering() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, _) = setup(&mut store);
+        let alert = incident_alert();
+        let incident_id = format!("inc_{}", uuid::Uuid::now_v7());
+        let event = incident_event(
+            &project,
+            &incident_id,
+            &alert,
+            crate::incident::IncidentEventAction::Opened,
+        );
+        store.append_incident_event(&event, &alert).unwrap();
+
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE incident_events SET event_json = '{}' WHERE event_id = ?1",
+                    params![event.event_id],
+                )
+                .is_err()
+        );
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER incident_events_no_update;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE incident_events SET event_json = '{}' WHERE event_id = ?1",
+                params![event.event_id],
+            )
+            .unwrap();
+        assert!(store.load_incident(&incident_id).is_err());
+    }
+
+
 }
