@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
@@ -358,16 +358,14 @@ fn terminate_child(child: &mut std::process::Child) {
 
 #[cfg(unix)]
 fn terminate_adapter_process_group(process_id: u32) {
-    let result = unsafe { libc::kill(-(process_id as i32), libc::SIGKILL) };
-    if result == -1 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(libc::ESRCH) { /* best-effort cleanup */ }
-    }
+    // SAFETY: this targets only the process group created for this adapter.
+    let _ = unsafe { libc::kill(-(process_id as i32), libc::SIGKILL) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use crate::{
         alerts::{QualityAlert, QualityAlertKind, QualityAlertSeverity},
         canonical::ContentDigest,
