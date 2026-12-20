@@ -3015,33 +3015,55 @@ impl SqliteStore {
     ) -> Result<StoredVerifierPlanRunRecovery, StoreError> {
         validate_prefixed_uuid(run_id, "vpr")?;
         if reason.trim().is_empty() {
-            return Err(StoreError::InvalidInput("interruption reason must not be empty"));
+            return Err(StoreError::InvalidInput(
+                "interruption reason must not be empty",
+            ));
         }
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let plan_json: String = tx.query_row(
-            "SELECT plan_json FROM verifier_plan_runs WHERE run_id = ?1",
-            params![run_id],
-            |row| row.get(0),
-        ).optional()?.ok_or(StoreError::InvalidInput("unknown verifier plan run"))?;
-        let existing: Option<(String, i64, Option<String>, i64, String, String)> = tx.query_row(
-            "SELECT recovery_id, next_ordinal, next_invocation_id, completed_invocation_count,
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let plan_json: String = tx
+            .query_row(
+                "SELECT plan_json FROM verifier_plan_runs WHERE run_id = ?1",
+                params![run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::InvalidInput("unknown verifier plan run"))?;
+        let existing: Option<(String, i64, Option<String>, i64, String, String)> = tx
+            .query_row(
+                "SELECT recovery_id, next_ordinal, next_invocation_id, completed_invocation_count,
                     payload_json, payload_digest
              FROM verifier_plan_run_recoveries WHERE run_id = ?1",
-            params![run_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
-        ).optional()?;
+                params![run_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
         if let Some((recovery_id, ordinal, next_id, completed, payload_json, digest)) = existing {
             let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
             let payload_digest = canonical_digest(&payload)?;
             if payload_digest.as_str() != digest {
-                return Err(StoreError::InvalidInput("stored recovery payload digest mismatch"));
+                return Err(StoreError::InvalidInput(
+                    "stored recovery payload digest mismatch",
+                ));
             }
             tx.commit()?;
             return Ok(StoredVerifierPlanRunRecovery {
                 recovery_id,
-                next_ordinal: u64::try_from(ordinal).map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
+                next_ordinal: u64::try_from(ordinal)
+                    .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
                 next_invocation_id: next_id,
-                completed_invocation_count: u64::try_from(completed).map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
+                completed_invocation_count: u64::try_from(completed)
+                    .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
                 payload,
                 payload_digest,
             });
@@ -3053,10 +3075,14 @@ impl SqliteStore {
             |row| row.get(0),
         )?;
         if finalized {
-            return Err(StoreError::InvalidInput("finalized verifier plan run cannot be recovered"));
+            return Err(StoreError::InvalidInput(
+                "finalized verifier plan run cannot be recovered",
+            ));
         }
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
-        let invocations = plan.get("invocations").and_then(serde_json::Value::as_array)
+        let invocations = plan
+            .get("invocations")
+            .and_then(serde_json::Value::as_array)
             .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
         let next_ordinal: u64 = tx.query_row(
             "SELECT COUNT(*) FROM verifier_plan_run_events
@@ -3066,7 +3092,8 @@ impl SqliteStore {
         )?;
         let next_index = usize::try_from(next_ordinal)
             .map_err(|_| StoreError::InvalidInput("recovery ordinal exceeds platform range"))?;
-        let next_invocation_id = invocations.get(next_index)
+        let next_invocation_id = invocations
+            .get(next_index)
             .and_then(|item| item.get("id"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
@@ -3096,9 +3123,12 @@ impl SqliteStore {
             params![
                 recovery_id,
                 run_id,
-                i64::try_from(next_ordinal).map_err(|_| StoreError::InvalidInput("recovery ordinal exceeds SQLite range"))?,
+                i64::try_from(next_ordinal).map_err(|_| StoreError::InvalidInput(
+                    "recovery ordinal exceeds SQLite range"
+                ))?,
                 next_invocation_id,
-                i64::try_from(completed_invocation_count).map_err(|_| StoreError::InvalidInput("recovery count exceeds SQLite range"))?,
+                i64::try_from(completed_invocation_count)
+                    .map_err(|_| StoreError::InvalidInput("recovery count exceeds SQLite range"))?,
                 payload_json,
                 payload_digest.as_str()
             ],
@@ -3303,12 +3333,7 @@ impl SqliteStore {
         execution: &VerifierExecution,
         evidence: &Evidence,
     ) -> Result<ContentDigest, StoreError> {
-        self.append_verifier_execution_evidence_inner(
-            artifacts,
-            execution,
-            evidence,
-            None,
-        )
+        self.append_verifier_execution_evidence_inner(artifacts, execution, evidence, None)
     }
 
     pub fn append_verifier_execution_evidence_for_plan(
@@ -3502,11 +3527,9 @@ impl SqliteStore {
                 .ok_or(StoreError::InvalidInput(
                     "completed plan event payload is invalid",
                 ))?;
-            let payload_execution = workflow
-                .get("execution")
-                .ok_or(StoreError::InvalidInput(
-                    "completed plan event has no execution",
-                ))?;
+            let payload_execution = workflow.get("execution").ok_or(StoreError::InvalidInput(
+                "completed plan event has no execution",
+            ))?;
             let payload_execution_value = serde_json::to_value(execution)?;
             let payload_evidence_id = workflow
                 .get("evidence_id")
