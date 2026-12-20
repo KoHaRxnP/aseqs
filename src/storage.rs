@@ -3677,6 +3677,48 @@ impl SqliteStore {
                 "verifier plan run has no start event",
             ));
         }
+        for event in events
+            .iter()
+            .filter(|event| event.event_type == VerifierPlanRunEventType::Completed)
+        {
+            let evidence_id = event
+                .evidence_id
+                .as_deref()
+                .ok_or(StoreError::InvalidInput(
+                    "completed plan event has no Evidence binding",
+                ))?;
+            let stored = self
+                .load_verifier_execution(evidence_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "completed plan event references a missing verifier execution",
+                ))?;
+            let workflow = event
+                .payload
+                .get("workflow")
+                .ok_or(StoreError::InvalidInput(
+                    "completed plan event has no workflow payload",
+                ))?;
+            let event_execution = workflow
+                .get("execution")
+                .ok_or(StoreError::InvalidInput(
+                    "completed plan event has no execution payload",
+                ))?;
+            let event_execution_digest = workflow
+                .get("evidence_payload_digest")
+                .and_then(serde_json::Value::as_str);
+            if stored.evidence_id != evidence_id
+                || event.execution_id.as_deref() != Some(stored.execution.execution_id.as_str())
+                || stored.execution.project_id.as_str() != project
+                || stored.execution.revision_id.as_str() != revision
+                || stored.execution.materialization_digest.as_str() != materialization
+                || event_execution != &serde_json::to_value(&stored.execution)?
+                || event_execution_digest != Some(stored.payload_digest.as_str())
+            {
+                return Err(StoreError::InvalidInput(
+                    "completed plan event does not match its persisted verifier execution",
+                ));
+            }
+        }
         let invocation_count = plan
             .get("invocations")
             .and_then(serde_json::Value::as_array)
