@@ -3235,7 +3235,86 @@ impl SqliteStore {
                         "stored plan event order is invalid",
                     ));
                 }
+                let expected_invocation_id = plan
+                    .get("invocations")
+                    .and_then(serde_json::Value::as_array)
+                    .and_then(|items| {
+                        usize::try_from(value)
+                            .ok()
+                            .and_then(|index| items.get(index))
+                    })
+                    .and_then(|item| item.get("id"))
+                    .and_then(serde_json::Value::as_str);
+                if invocation_id.as_deref() != expected_invocation_id {
+                    return Err(StoreError::InvalidInput(
+                        "stored invocation event does not match the declared plan",
+                    ));
+                }
+                if !matches!(
+                    event_type,
+                    VerifierPlanRunEventType::Completed
+                        | VerifierPlanRunEventType::WorkflowError
+                        | VerifierPlanRunEventType::NotRun
+                ) {
+                    return Err(StoreError::InvalidInput(
+                        "stored invocation event has an invalid event type",
+                    ));
+                }
+                match event_type {
+                    VerifierPlanRunEventType::Completed => {
+                        if execution_id.is_none()
+                            || evidence_id.is_none()
+                            || payload.get("state").and_then(serde_json::Value::as_str)
+                                != Some("completed")
+                            || payload
+                                .get("workflow")
+                                .and_then(|workflow| workflow.get("execution"))
+                                .is_none()
+                            || payload
+                                .get("workflow")
+                                .and_then(|workflow| workflow.get("evidence_id"))
+                                .and_then(serde_json::Value::as_str)
+                                != evidence_id.as_deref()
+                        {
+                            return Err(StoreError::InvalidInput(
+                                "stored completed event payload does not match its bindings",
+                            ));
+                        }
+                    }
+                    VerifierPlanRunEventType::WorkflowError
+                    | VerifierPlanRunEventType::NotRun => {
+                        if execution_id.is_some() || evidence_id.is_some() {
+                            return Err(StoreError::InvalidInput(
+                                "non-completed event unexpectedly references execution data",
+                            ));
+                        }
+                    }
+                    _ => unreachable!(),
+                }
                 expected_ordinal += 1;
+            } else if event_type == VerifierPlanRunEventType::Started {
+                if !events.is_empty()
+                    || invocation_id.is_some()
+                    || execution_id.is_some()
+                    || evidence_id.is_some()
+                {
+                    return Err(StoreError::InvalidInput(
+                        "stored start event is not the first event or has invocation bindings",
+                    ));
+                }
+            } else if event_type == VerifierPlanRunEventType::Finalized {
+                if invocation_id.is_some()
+                    || execution_id.is_some()
+                    || evidence_id.is_some()
+                {
+                    return Err(StoreError::InvalidInput(
+                        "stored finalization event has invocation bindings",
+                    ));
+                }
+            } else {
+                return Err(StoreError::InvalidInput(
+                    "stored invocation event is missing its ordinal",
+                ));
             }
             events.push(StoredVerifierPlanRunEvent {
                 event_id,
@@ -3253,8 +3332,33 @@ impl SqliteStore {
                 "verifier plan run has no start event",
             ));
         }
-        let finalized = events.last().map(|event| event.event_type)
-            == Some(VerifierPlanRunEventType::Finalized);
+        let invocation_count = plan
+            .get("invocations")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len)
+            .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+        let started_count = events
+            .iter()
+            .filter(|event| event.event_type == VerifierPlanRunEventType::Started)
+            .count();
+        let finalized_count = events
+            .iter()
+            .filter(|event| event.event_type == VerifierPlanRunEventType::Finalized)
+            .count();
+        if started_count != 1
+            || events.first().map(|event| event.event_type)
+                != Some(VerifierPlanRunEventType::Started)
+            || finalized_count > 1
+            || (finalized_count == 1
+                && (events.last().map(|event| event.event_type)
+                    != Some(VerifierPlanRunEventType::Finalized)
+                    || expected_ordinal != invocation_count as u64))
+        {
+            return Err(StoreError::InvalidInput(
+                "stored verifier plan event state sequence is invalid",
+            ));
+        }
+        let finalized = finalized_count == 1;
         let recovery_row: Option<(String, i64, Option<String>, i64, String, String)> = self
             .connection
             .query_row(
@@ -3284,15 +3388,44 @@ impl SqliteStore {
                             "stored recovery payload digest mismatch",
                         ));
                     }
+                    let next_ordinal = u64::try_from(ordinal)
+                        .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?;
+                    let completed_invocation_count = u64::try_from(completed)
+                        .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?;
+                    let payload_next_ordinal = payload
+                        .get("next_ordinal")
+                        .and_then(serde_json::Value::as_u64);
+                    let payload_next_id = payload
+                        .get("next_invocation_id")
+                        .and_then(|value| {
+                            if value.is_null() {
+                                None
+                            } else {
+                                value.as_str()
+                            }
+                        });
+                    let payload_completed = payload
+                        .get("completed_invocation_count")
+                        .and_then(serde_json::Value::as_u64);
+                    if payload.get("status").and_then(serde_json::Value::as_str)
+                            != Some("interrupted_incomplete")
+                        || payload.get("automatic_resume").and_then(serde_json::Value::as_bool)
+                            != Some(false)
+                        || payload.get("reason").and_then(serde_json::Value::as_str)
+                            .is_none_or(|reason| reason.trim().is_empty())
+                        || payload_next_ordinal != Some(next_ordinal)
+                        || payload_next_id != next_id.as_deref()
+                        || payload_completed != Some(completed_invocation_count)
+                    {
+                        return Err(StoreError::InvalidInput(
+                            "stored recovery payload does not match its record columns",
+                        ));
+                    }
                     Ok(StoredVerifierPlanRunRecovery {
                         recovery_id,
-                        next_ordinal: u64::try_from(ordinal).map_err(|_| {
-                            StoreError::InvalidInput("stored recovery ordinal is invalid")
-                        })?,
+                        next_ordinal,
                         next_invocation_id: next_id,
-                        completed_invocation_count: u64::try_from(completed).map_err(|_| {
-                            StoreError::InvalidInput("stored recovery count is invalid")
-                        })?,
+                        completed_invocation_count,
                         payload,
                         payload_digest,
                     })
