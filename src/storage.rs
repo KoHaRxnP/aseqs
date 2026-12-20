@@ -4965,7 +4965,8 @@ impl SqliteStore {
                 "SELECT evidence_id FROM assessment_evidence
                  WHERE assessment_id = ?1 ORDER BY evidence_id ASC",
             )?;
-            let rows = statement.query_map(params![assessment_id], |row| row.get::<_, String>(0))?;
+            let rows =
+                statement.query_map(params![assessment_id], |row| row.get::<_, String>(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
@@ -5969,7 +5970,10 @@ mod tests {
 
     #[test]
     fn verified_assessment_checks_linked_artifact_bytes_and_sizes() {
-        let root = std::env::temp_dir().join(format!("aseqs-verified-assessment-{}", uuid::Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-verified-assessment-{}",
+            uuid::Uuid::now_v7()
+        ));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision) = setup(&mut store);
@@ -5991,11 +5995,17 @@ mod tests {
             )
             .unwrap();
 
-        assert!(store
-            .load_verified_assessment(&artifacts, &assessment_id)
-            .is_ok());
+        assert!(
+            store
+                .load_verified_assessment(&artifacts, &assessment_id)
+                .is_ok()
+        );
 
-        std::fs::write(artifacts.object_path(&artifact).unwrap(), b"tampered artifact").unwrap();
+        std::fs::write(
+            artifacts.object_path(&artifact).unwrap(),
+            b"tampered artifact",
+        )
+        .unwrap();
         assert!(matches!(
             store.load_verified_assessment(&artifacts, &assessment_id),
             Err(StoreError::Artifact(_))
