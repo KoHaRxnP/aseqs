@@ -9015,9 +9015,10 @@ mod tests {
         let (project, _) = setup(&mut store);
         let alert = incident_alert();
         let fingerprint = crate::incident::alert_fingerprint(&alert).unwrap();
+        let alert_policy = crate::alerts::QualityAlertPolicy::default();
         let trend_digest = canonical_digest(&serde_json::json!({
             "assessment_ids": [],
-            "policy": "default"
+            "alert_policy": alert_policy
         }))
         .unwrap();
         let observation = crate::alert_observation::QualityAlertObservation {
@@ -9026,7 +9027,7 @@ mod tests {
             alert_fingerprint: fingerprint,
             trend_digest,
             assessment_ids: Vec::new(),
-            alert_policy: crate::alerts::QualityAlertPolicy::default(),
+            alert_policy,
             observed_at_unix_seconds: 1_800_000_000,
             alert: alert.clone(),
             incident_id: None,
