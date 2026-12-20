@@ -443,12 +443,12 @@ mod tests {
             analyze_quality_trend(&[]),
             Err(TrendError::InsufficientAssessments)
         );
-        let mut other = snapshot("unused", "ast_two", ObligationResult::Satisfied);
+        let mut other = snapshot("ast_two", ObligationResult::Satisfied);
         other.stored.assessment.project_id =
             ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ac").unwrap();
         assert_eq!(
             analyze_quality_trend(&[
-                snapshot("unused", "ast_one", ObligationResult::Failed),
+                snapshot("ast_one", ObligationResult::Failed),
                 other,
             ]),
             Err(TrendError::ProjectMismatch)
