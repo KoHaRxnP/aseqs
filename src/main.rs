@@ -637,6 +637,7 @@ USAGE:
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs compare <before-assessment-id> <after-assessment-id>
+  aseqs trend <assessment-id> <assessment-id>...
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
