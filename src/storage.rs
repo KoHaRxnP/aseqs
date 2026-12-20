@@ -5697,9 +5697,9 @@ impl SqliteStore {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, String, String, i64)> = tx
+        let row: Option<(String, String, String, String, String, i64)> = tx
             .query_row(
-                "SELECT intent_id, payload_json, payload_digest, attempt_count
+                "SELECT intent_id, observation_id, project_id, payload_json, payload_digest, attempt_count
                  FROM notification_outbox
                  WHERE (status = 'pending' AND next_attempt_at <= ?1)
                     OR (status = 'leased' AND lease_until <= ?1)
@@ -5711,12 +5711,14 @@ impl SqliteStore {
                         row.get(1)?,
                         row.get(2)?,
                         row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
                     ))
                 },
             )
             .optional()?;
 
-        let Some((intent_id, payload_json, expected_digest, attempt_count)) = row else {
+        let Some((intent_id, observation_id, project_id, payload_json, expected_digest, attempt_count)) = row else {
             tx.commit()?;
             return Ok(None);
         };
@@ -5729,6 +5731,18 @@ impl SqliteStore {
             != Some(payload_json.as_str())
             || canonical_digest(&intent)?.as_str() != expected_digest
             || intent.intent_id.as_str() != intent_id
+            || intent.observation_id != observation_id
+        {
+            return Err(StoreError::InvalidInput(
+                "notification outbox payload integrity check failed",
+            ));
+        }
+        let observation = load_alert_observation(&tx, &observation_id)?.ok_or(
+            StoreError::InvalidInput("notification outbox observation is missing"),
+        )?;
+        if observation.project_id.as_str() != project_id
+            || observation.alert_fingerprint != intent.alert_fingerprint
+            || intent.envelope.alert != observation.alert
         {
             return Err(StoreError::InvalidInput(
                 "notification outbox payload integrity check failed",
@@ -5904,20 +5918,22 @@ impl SqliteStore {
         intent_id: &ContentDigest,
     ) -> Result<Vec<crate::notification::NotificationDeliveryAttempt>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT attempt_number, payload_json, payload_digest
+            "SELECT attempt_id, attempt_number, outcome, payload_json, payload_digest
              FROM notification_delivery_attempts WHERE intent_id = ?1
              ORDER BY attempt_number ASC",
         )?;
         let rows = statement.query_map(params![intent_id.as_str()], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
         let mut attempts = Vec::new();
         for row in rows {
-            let (ordinal, payload_json, payload_digest) = row?;
+            let (attempt_id, ordinal, outcome_name, payload_json, payload_digest) = row?;
             let attempt: crate::notification::NotificationDeliveryAttempt =
                 serde_json::from_str(&payload_json)?;
             if attempt.attempt_number as i64 != ordinal
@@ -5927,6 +5943,18 @@ impl SqliteStore {
                     != Some(payload_json.as_str())
                 || canonical_digest(&attempt)?.as_str() != payload_digest
                 || attempt.intent_id != *intent_id
+                || attempt.attempt_id != attempt_id
+                || match &attempt.outcome {
+                    crate::notification::NotificationDeliveryOutcome::Delivered { .. } => {
+                        outcome_name != "delivered"
+                    }
+                    crate::notification::NotificationDeliveryOutcome::RetryableFailure { .. } => {
+                        outcome_name != "retryable_failure"
+                    }
+                    crate::notification::NotificationDeliveryOutcome::PermanentFailure { .. } => {
+                        outcome_name != "permanent_failure"
+                    }
+                }
             {
                 return Err(StoreError::InvalidInput(
                     "notification delivery attempt integrity check failed",
