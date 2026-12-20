@@ -1,10 +1,12 @@
 use std::{env, error::Error, fs, path::Path, process};
 
 use aseqs::{
-    ArtifactStore, ContentDigest, Evidence, Policy, ProjectId, RevisionId, SqliteStore,
-    StoredRevisionSource, VerifierPlan, VerifierSpec, analyze_quality_trend, capture_source,
+    ArtifactStore, ContentDigest, Evidence, IncidentEvent, IncidentEventAction, IncidentStatus,
+    Policy, ProjectId, QualityAlertPolicy, RevisionId, SqliteStore, StoredRevisionSource,
+    VerifierPlan, VerifierSpec, analyze_quality_trend, capture_source,
     capture_source_materialized, domain::validate_prefixed_uuid, execute_verifier_for_revision,
-    execute_verifier_plan, explain_assessment_change, load_verified_materialization,
+    execute_verifier_plan, evaluate_quality_alerts, explain_assessment_change,
+    load_verified_materialization, match_alerts_to_incidents, alert_fingerprint,
     reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
     validate_evidence_set,
 };
@@ -119,6 +121,25 @@ fn run() -> Result<(), Box<dyn Error>> {
                     );
                 }
                 trend(&arguments)
+            }
+        }
+        "incident" => {
+            let Some(action) = args.next() else {
+                return Err("usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ...".into());
+            };
+            match action.as_str() {
+                "list" => {
+                    if args.next().is_some() {
+                        return Err("usage: aseqs incident list".into());
+                    }
+                    incident_list()
+                }
+                "history" => incident_history(&mut args),
+                "acknowledge" => incident_transition(&mut args, IncidentTransition::Acknowledge),
+                "resolve" => incident_transition(&mut args, IncidentTransition::Resolve),
+                "reopen" => incident_transition(&mut args, IncidentTransition::Reopen),
+                "sync" => incident_sync(&mut args),
+                _ => Err("usage: aseqs incident <list|history|acknowledge|resolve|reopen|sync> ...".into()),
             }
         }
         "compare" => {
@@ -504,6 +525,191 @@ fn verifier_run(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn E
     Ok(())
 }
 
+
+#[derive(Clone, Copy)]
+enum IncidentTransition {
+    Acknowledge,
+    Resolve,
+    Reopen,
+}
+
+fn incident_list() -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let store = open_store()?;
+    print_json(&store.list_incidents(&config.project_id)?)?;
+    Ok(())
+}
+
+fn incident_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let incident_id = required_option(args, "--incident")?;
+    if args.next().is_some() {
+        return Err("usage: aseqs incident history --incident <incident-id>".into());
+    }
+    validate_prefixed_uuid(&incident_id, "inc")?;
+    let store = open_store()?;
+    let projection = store
+        .load_incident(&incident_id)?
+        .ok_or_else(|| format!("incident not found: {incident_id}"))?;
+    let events = store.load_incident_events(&incident_id)?;
+    print_json(&serde_json::json!({
+        "projection": projection,
+        "events": events
+    }))?;
+    Ok(())
+}
+
+fn incident_transition(
+    args: &mut impl Iterator<Item = String>,
+    transition: IncidentTransition,
+) -> Result<(), Box<dyn Error>> {
+    let incident_id = required_option(args, "--incident")?;
+    validate_prefixed_uuid(&incident_id, "inc")?;
+    let actor = required_option(args, "--actor")?;
+    if actor.trim().is_empty() {
+        return Err("--actor must not be empty".into());
+    }
+    let action = match transition {
+        IncidentTransition::Acknowledge => {
+            let note = required_option(args, "--note")?;
+            if note.trim().is_empty() {
+                return Err("--note must not be empty".into());
+            }
+            IncidentEventAction::Acknowledged { actor, note }
+        }
+        IncidentTransition::Resolve => {
+            let resolution = required_option(args, "--resolution")?;
+            if resolution.trim().is_empty() {
+                return Err("--resolution must not be empty".into());
+            }
+            IncidentEventAction::Resolved { actor, resolution }
+        }
+        IncidentTransition::Reopen => {
+            let reason = required_option(args, "--reason")?;
+            if reason.trim().is_empty() {
+                return Err("--reason must not be empty".into());
+            }
+            IncidentEventAction::Reopened { actor, reason }
+        }
+    };
+    if args.next().is_some() {
+        return Err("unexpected argument; run 'aseqs help' for usage".into());
+    }
+
+    let mut store = open_store()?;
+    let projection = store
+        .load_incident(&incident_id)?
+        .ok_or_else(|| format!("incident not found: {incident_id}"))?;
+    let event = IncidentEvent {
+        event_id: format!("iev_{}", uuid::Uuid::now_v7()),
+        incident_id,
+        project_id: projection.project_id.clone(),
+        alert_fingerprint: projection.alert_fingerprint.clone(),
+        action,
+    };
+    let updated = store.append_incident_event(&event, &projection.alert)?;
+    print_json(&updated)?;
+    Ok(())
+}
+
+fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let mut limit = 20usize;
+    let mut policy_path = None;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--history" => {}
+            "--limit" if limit == 20 => {
+                limit = args.next().ok_or("missing value for --limit")?.parse()?;
+            }
+            "--policy" if policy_path.is_none() => {
+                policy_path = Some(args.next().ok_or("missing value for --policy")?);
+            }
+            _ => return Err(format!("unexpected or duplicate option: {option}").into()),
+        }
+    }
+    if !(2..=1000).contains(&limit) {
+        return Err("assessment history limit must be between 2 and 1000".into());
+    }
+
+    let config = load_project_config()?;
+    let mut store = open_store()?;
+    let assessment_ids = store.list_assessment_ids(&config.project_id, limit)?;
+    if assessment_ids.len() < 2 {
+        return Err(format!(
+            "project history contains only {} assessment(s); at least two are required",
+            assessment_ids.len()
+        )
+        .into());
+    }
+    let snapshots = assessment_ids
+        .iter()
+        .map(|id| store.load_assessment_comparison_snapshot(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let trend = analyze_quality_trend(&snapshots)?;
+    let policy = match policy_path {
+        Some(path) => read_json::<QualityAlertPolicy>(path)?,
+        None => QualityAlertPolicy::default(),
+    };
+    let alerts = evaluate_quality_alerts(&trend, &policy)?;
+    let incidents = store.list_incidents(&config.project_id)?;
+    let matches = match_alerts_to_incidents(&alerts, &incidents)?;
+    let by_id = incidents
+        .iter()
+        .map(|incident| (incident.incident_id.as_str(), incident))
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    let mut opened = Vec::new();
+    let mut reopened = Vec::new();
+    let mut already_active = Vec::new();
+    for (alert, matched_id) in matches {
+        let (incident_id, action) = match matched_id {
+            None => {
+                let incident_id = format!("inc_{}", uuid::Uuid::now_v7());
+                (incident_id, IncidentEventAction::Opened)
+            }
+            Some(incident_id) => {
+                let existing = by_id
+                    .get(incident_id.as_str())
+                    .ok_or("matched incident disappeared from the loaded snapshot")?;
+                if existing.status == IncidentStatus::Resolved {
+                    (
+                        incident_id,
+                        IncidentEventAction::Reopened {
+                            actor: "aseqs-cli".to_owned(),
+                            reason: "alert observed again during incident synchronization".to_owned(),
+                        },
+                    )
+                } else {
+                    already_active.push(incident_id);
+                    continue;
+                }
+            }
+        };
+        let event = IncidentEvent {
+            event_id: format!("iev_{}", uuid::Uuid::now_v7()),
+            incident_id: incident_id.clone(),
+            project_id: config.project_id.clone(),
+            alert_fingerprint: alert_fingerprint(&alert)?,
+            action,
+        };
+        store.append_incident_event(&event, &alert)?;
+        if event.action == IncidentEventAction::Opened {
+            opened.push(incident_id);
+        } else {
+            reopened.push(incident_id);
+        }
+    }
+
+    print_json(&serde_json::json!({
+        "assessment_ids": assessment_ids,
+        "alert_count": alerts.len(),
+        "alerts": alerts,
+        "opened_incidents": opened,
+        "reopened_incidents": reopened,
+        "already_active_incidents": already_active
+    }))?;
+    Ok(())
+}
+
 fn assess(
     revision_value: &str,
     policy_path: &str,
@@ -671,6 +877,12 @@ USAGE:
   aseqs report <assessment-id>
   aseqs compare <before-assessment-id> <after-assessment-id>
   aseqs trend <assessment-id> <assessment-id>...\n  aseqs trend --history [--limit <2..1000>]
+  aseqs incident list
+  aseqs incident history --incident <incident-id>
+  aseqs incident acknowledge --incident <id> --actor <label> --note <text>
+  aseqs incident resolve --incident <id> --actor <label> --resolution <text>
+  aseqs incident reopen --incident <id> --actor <label> --reason <text>
+  aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
@@ -680,6 +892,8 @@ verifier history displays the append-only ledger for a plan run.
 verifier recover records an interruption checkpoint; it never resumes or replays verifiers.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
+incident sync derives alerts from persisted assessment history and opens or reopens matching incidents; actor labels are not authenticated.
+Incident event history is append-only and status is derived from validated events.
 Verifier specs and plans are JSON files; verifier processes are not OS-sandboxed."#
     );
 }

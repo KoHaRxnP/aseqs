@@ -51,6 +51,32 @@ To reconstruct the exact captured source tree without consulting the original wo
 
 The destination must not already exist. Reconstruction reads only the revision-bound manifest and CAS objects. Unresolved Git LFS pointers remain pointer files; they are never hydrated. The command emits the manifest digest and reconstruction counts as JSON.
 
+
+### Incident lifecycle
+
+List incidents and inspect their validated event history:
+
+```sh
+./target/release/aseqs incident list
+./target/release/aseqs incident history --incident <incident-id>
+./target/release/aseqs incident acknowledge --incident <incident-id> --actor <label> --note "investigating"
+./target/release/aseqs incident resolve --incident <incident-id> --actor <label> --resolution "verified fix"
+./target/release/aseqs incident reopen --incident <incident-id> --actor <label> --reason "alert recurred"
+```
+
+Synchronize deterministic quality alerts from the latest persisted assessment
+history. The default alert policy can be overridden with a JSON policy file:
+
+```sh
+./target/release/aseqs incident sync --history --limit 20
+./target/release/aseqs incident sync --history --policy alert-policy.json
+```
+
+Synchronization opens new incidents and reopens resolved incidents when their
+stable alert fingerprints recur. Existing active incidents are reported without
+adding duplicate lifecycle events. Actor labels are audit metadata supplied by
+the caller, not authenticated identities.
+
 ### Run a verifier against a captured revision
 
 Create a verifier specification JSON file. The executable must be an absolute path;

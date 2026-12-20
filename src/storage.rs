@@ -5284,6 +5284,15 @@ impl SqliteStore {
         load_incident_projection(&self.connection, incident_id)
     }
 
+    /// Load the complete validated event stream for an incident.
+    pub fn load_incident_events(
+        &self,
+        incident_id: &str,
+    ) -> Result<Vec<crate::incident::IncidentEvent>, StoreError> {
+        validate_prefixed_uuid(incident_id, "inc")?;
+        load_incident_events(&self.connection, incident_id)
+    }
+
     /// List incident projections for a project in first-event insertion order.
     pub fn list_incidents(
         &self,
@@ -6226,7 +6235,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 17);
+        assert_eq!(store.schema_version().unwrap(), 18);
     }
 
     #[test]

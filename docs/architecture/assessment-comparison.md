@@ -183,9 +183,12 @@ counts map to the same fingerprint, allowing recurring observations to refer
 to one incident. The fingerprint is not a proof that two observations share a
 root cause.
 
-The current implementation provides the domain model, event-stream validator,
-projection, and matching API. It does **not yet persist incident events in
-SQLite**, automatically create incidents from CLI alert output, or authenticate
-actor identities. Callers must retain the event stream and supply events in
-ledger order. Incident status is operational metadata and never changes
+Incident events are persisted in SQLite through an append-only event ledger.
+Each event and its alert snapshot are canonicalized and digest-checked when
+loaded. Per-incident sequence numbers are contiguous, state transitions are
+validated transactionally, and the database rejects a second active incident
+for the same project and alert fingerprint. The CLI exposes incident history
+and lifecycle actions; alert-to-incident synchronization is available through
+the incident sync command. Actor labels are caller-provided and are not
+authenticated. Incident status is operational metadata and never changes
 Assessment, Gate, merge, or release decisions.
