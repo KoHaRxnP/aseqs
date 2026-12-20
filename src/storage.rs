@@ -9497,7 +9497,8 @@ mod tests {
         let trend_digest = canonical_digest(&serde_json::json!({
             "assessment_ids": [],
             "alert_policy": alert_policy
-        })).unwrap();
+        }))
+        .unwrap();
         let observation = crate::alert_observation::QualityAlertObservation {
             observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
             project_id: project,
@@ -9521,36 +9522,59 @@ mod tests {
                 enabled: true,
             }],
         };
-        let intents = crate::notification::plan_notification_intents(&observation, &policy).unwrap();
+        let intents =
+            crate::notification::plan_notification_intents(&observation, &policy).unwrap();
         assert_eq!(intents.len(), 1);
         assert_eq!(store.enqueue_notification_intents(&intents, 10).unwrap(), 1);
         assert_eq!(store.enqueue_notification_intents(&intents, 11).unwrap(), 0);
 
-        let first = store.claim_notification_delivery("worker-a", 10, 5).unwrap().unwrap();
+        let first = store
+            .claim_notification_delivery("worker-a", 10, 5)
+            .unwrap()
+            .unwrap();
         assert_eq!(first.attempt_number, 1);
-        assert!(store.claim_notification_delivery("worker-b", 10, 5).unwrap().is_none());
-        store.complete_notification_delivery(
-            &first,
-            crate::notification::NotificationDeliveryOutcome::RetryableFailure {
-                message: "temporary provider failure".to_owned(),
-            },
-            12,
-            Some(20),
-        ).unwrap();
-        assert!(store.claim_notification_delivery("worker-b", 19, 5).unwrap().is_none());
+        assert!(
+            store
+                .claim_notification_delivery("worker-b", 10, 5)
+                .unwrap()
+                .is_none()
+        );
+        store
+            .complete_notification_delivery(
+                &first,
+                crate::notification::NotificationDeliveryOutcome::RetryableFailure {
+                    message: "temporary provider failure".to_owned(),
+                },
+                12,
+                Some(20),
+            )
+            .unwrap();
+        assert!(
+            store
+                .claim_notification_delivery("worker-b", 19, 5)
+                .unwrap()
+                .is_none()
+        );
 
-        let second = store.claim_notification_delivery("worker-b", 20, 5).unwrap().unwrap();
+        let second = store
+            .claim_notification_delivery("worker-b", 20, 5)
+            .unwrap()
+            .unwrap();
         assert_eq!(second.attempt_number, 2);
-        store.complete_notification_delivery(
-            &second,
-            crate::notification::NotificationDeliveryOutcome::Delivered {
-                provider_receipt: Some("receipt-2".to_owned()),
-            },
-            21,
-            None,
-        ).unwrap();
+        store
+            .complete_notification_delivery(
+                &second,
+                crate::notification::NotificationDeliveryOutcome::Delivered {
+                    provider_receipt: Some("receipt-2".to_owned()),
+                },
+                21,
+                None,
+            )
+            .unwrap();
 
-        let history = store.list_notification_delivery_attempts(&intents[0].intent_id).unwrap();
+        let history = store
+            .list_notification_delivery_attempts(&intents[0].intent_id)
+            .unwrap();
         assert_eq!(history.len(), 2);
         assert!(matches!(
             &history[0].outcome,
@@ -9560,16 +9584,26 @@ mod tests {
             &history[1].outcome,
             crate::notification::NotificationDeliveryOutcome::Delivered { .. }
         ));
-        let status: String = store.connection.query_row(
-            "SELECT status FROM notification_outbox WHERE intent_id = ?1",
-            params![intents[0].intent_id.as_str()],
-            |row| row.get(0),
-        ).unwrap();
+
+        let status: String = store
+            .connection
+            .query_row(
+                "SELECT status FROM notification_outbox WHERE intent_id = ?1",
+                params![intents[0].intent_id.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(status, "delivered");
-        assert!(store.connection.execute(
-            "UPDATE notification_delivery_attempts SET outcome = 'delivered' WHERE intent_id = ?1",
-            params![intents[0].intent_id.as_str()],
-        ).is_err());
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE notification_delivery_attempts
+                     SET outcome = 'delivered' WHERE intent_id = ?1",
+                    params![intents[0].intent_id.as_str()],
+                )
+                .is_err()
+        );
     }
 
 }
