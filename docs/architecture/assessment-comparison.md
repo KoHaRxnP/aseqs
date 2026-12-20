@@ -168,3 +168,24 @@ severity and stable alert key. Callers may disable the sustained-regression
 rule or provide different thresholds. Alerts are advisory observations only:
 they do not alter Assessment results, gate decisions, merge authorization, or
 release authorization. They do not establish why a regression occurred.
+
+
+## Quality incident lifecycle model
+
+The `incident` module defines a deterministic projection over an ordered,
+append-only incident event stream. Supported transitions are Opened,
+Acknowledged, Resolved, and Reopened. Invalid transitions, duplicate event IDs,
+identity changes, and empty actor/rationale fields are rejected.
+
+An alert fingerprint identifies the stable alert class rather than its
+observation counts or severity. For example, policy-churn alerts with different
+counts map to the same fingerprint, allowing recurring observations to refer
+to one incident. The fingerprint is not a proof that two observations share a
+root cause.
+
+The current implementation provides the domain model, event-stream validator,
+projection, and matching API. It does **not yet persist incident events in
+SQLite**, automatically create incidents from CLI alert output, or authenticate
+actor identities. Callers must retain the event stream and supply events in
+ledger order. Incident status is operational metadata and never changes
+Assessment, Gate, merge, or release decisions.
