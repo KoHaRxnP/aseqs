@@ -123,6 +123,9 @@ pub struct VerifierPlanRecoveryReport {
     pub completed_invocations: u64,
     pub next_ordinal: u64,
     pub next_invocation_id: Option<String>,
+    /// None for legacy runs; Some(true) means started but no terminal result,
+    /// Some(false) means the next invocation was never started.
+    pub next_invocation_started: Option<bool>,
     pub recovery: StoredVerifierPlanRunRecovery,
     pub automatic_resume: bool,
 }
@@ -244,6 +247,7 @@ pub fn recover_interrupted_verifier_plan_run(
         completed_invocations,
         next_ordinal: recovery.next_ordinal,
         next_invocation_id: recovery.next_invocation_id.clone(),
+        next_invocation_started: recovery.next_invocation_started,
         recovery,
         automatic_resume: false,
     })
@@ -764,6 +768,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(in_flight_recovery.next_ordinal, 0);
+        assert_eq!(in_flight_recovery.next_invocation_started, Some(true));
         assert_eq!(
             in_flight_recovery.next_invocation_id.as_deref(),
             Some(interrupted_plan.invocations[0].id.as_str())
