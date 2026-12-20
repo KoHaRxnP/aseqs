@@ -524,6 +524,15 @@ WHEN EXISTS (
     WHERE run_id = NEW.run_id AND event_type = 'finalized'
 )
 BEGIN SELECT RAISE(ABORT, 'verifier plan run is already finalized'); END;
+CREATE TRIGGER verifier_plan_completed_requires_invocation_start
+BEFORE INSERT ON verifier_plan_run_events
+WHEN NEW.event_type = 'completed' AND NOT EXISTS (
+    SELECT 1 FROM verifier_plan_invocation_starts s
+    WHERE s.run_id = NEW.run_id
+      AND s.ordinal = NEW.ordinal
+      AND s.invocation_id = NEW.invocation_id
+)
+BEGIN SELECT RAISE(ABORT, 'completed invocation has no durable start record'); END;
 "#,
     ),
 ];
@@ -5322,7 +5331,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 14);
+        assert_eq!(store.schema_version().unwrap(), 15);
     }
 
     #[test]
