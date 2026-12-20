@@ -4376,7 +4376,11 @@ impl SqliteStore {
         };
         if evidence.project_id != execution.project_id
             || evidence.revision_id.as_ref() != Some(&execution.revision_id)
+            || !evidence.revision_is_known
+            || evidence.independence != IndependenceLevel::ExternalTool
             || evidence.outcome != expected_outcome
+            || evidence.activity_id != execution.activity_id
+            || evidence.obligation_ids != execution.obligation_ids
             || project_column != execution.project_id.as_str()
             || revision_column != execution.revision_id.as_str()
             || materialization_column != execution.materialization_digest.as_str()
@@ -5567,6 +5571,49 @@ mod tests {
         assert_eq!(links.len(), 2);
         assert!(links.iter().any(|link| link.role == "verifier_stdout"));
         assert!(links.iter().any(|link| link.role == "verifier_stderr"));
+        drop(store);
+        drop(artifacts);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verifier_execution_load_rejects_digest_consistent_evidence_scope_tampering() {
+        let root = std::env::temp_dir().join(format!(
+            "aseqs-verifier-scope-tamper-{}",
+            uuid::Uuid::now_v7()
+        ));
+        let artifacts = ArtifactStore::open(&root).unwrap();
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision, materialization) =
+            register_materialized_test_revision(&mut store, &artifacts);
+        let execution = verifier_execution(
+            &artifacts,
+            &project,
+            &revision,
+            &materialization,
+            VerifierOutcome::Passed,
+        );
+        let evidence = verifier_evidence(&project, &revision, EvidenceOutcome::Passed, &execution);
+        store
+            .append_verifier_execution_evidence(&artifacts, &execution, &evidence)
+            .unwrap();
+
+        let mut tampered = evidence.clone();
+        tampered.activity_id = format!("act_{}", uuid::Uuid::now_v7());
+        let payload = String::from_utf8(canonical_json(&tampered).unwrap()).unwrap();
+        let digest = canonical_digest(&tampered).unwrap();
+        store.connection.execute_batch(
+            "DROP TRIGGER evidence_no_update;"
+        ).unwrap();
+        store.connection.execute(
+            "UPDATE evidence SET payload_json = ?1, payload_digest = ?2 WHERE id = ?3",
+            params![payload, digest.as_str(), evidence.id],
+        ).unwrap();
+
+        assert!(matches!(
+            store.load_verifier_execution(&evidence.id),
+            Err(StoreError::VerifierEvidenceMismatch(_))
+        ));
         drop(store);
         drop(artifacts);
         std::fs::remove_dir_all(root).unwrap();
