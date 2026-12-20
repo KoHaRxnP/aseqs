@@ -427,13 +427,25 @@ fn cli_runs_verifier_against_captured_materialization() {
     assert_eq!(stored_history["run"]["run_id"], run_id);
     assert_eq!(stored_history["run"]["finalized"], true);
     assert_eq!(stored_history["run"]["events"].as_array().unwrap().len(), 4);
-    assert_eq!(stored_history["diagnostics"]["declared_invocation_count"], 2);
-    assert_eq!(stored_history["diagnostics"]["terminal_invocation_count"], 2);
+    assert_eq!(
+        stored_history["diagnostics"]["declared_invocation_count"],
+        2
+    );
+    assert_eq!(
+        stored_history["diagnostics"]["terminal_invocation_count"],
+        2
+    );
     assert_eq!(stored_history["diagnostics"]["completed_count"], 2);
     assert_eq!(stored_history["diagnostics"]["outcome_counts"]["passed"], 2);
     assert_eq!(stored_history["diagnostics"]["outcome_counts"]["failed"], 0);
-    assert_eq!(stored_history["diagnostics"]["outcome_counts"]["timed_out"], 0);
-    assert_eq!(stored_history["diagnostics"]["outcome_counts"]["spawn_error"], 0);
+    assert_eq!(
+        stored_history["diagnostics"]["outcome_counts"]["timed_out"],
+        0
+    );
+    assert_eq!(
+        stored_history["diagnostics"]["outcome_counts"]["spawn_error"],
+        0
+    );
     assert_eq!(stored_history["diagnostics"]["workflow_error_count"], 0);
     assert_eq!(stored_history["diagnostics"]["not_run_count"], 0);
     assert_eq!(
