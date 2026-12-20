@@ -5882,7 +5882,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 16);
+        assert_eq!(store.schema_version().unwrap(), 17);
     }
 
     #[test]
@@ -6092,6 +6092,43 @@ mod tests {
         drop(store);
         drop(artifacts);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn assessment_load_rejects_unknown_evaluator_contract() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, revision) = setup(&mut store);
+        let policy = policy();
+        let item = evidence(&project, &revision, &policy, EvidenceOutcome::Passed);
+        store.append_evidence(&item).unwrap();
+        let id = format!("ast_{}", uuid::Uuid::now_v7());
+        store
+            .assess_and_store(
+                &id,
+                &policy,
+                &project,
+                &revision,
+                std::slice::from_ref(&item),
+            )
+            .unwrap();
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER assessments_no_update;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE assessments SET evaluator_contract = 'aseqs-evaluator/v999' WHERE id = ?1",
+                params![id],
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.load_assessment(&id),
+            Err(StoreError::UnsupportedEvaluatorContract(version))
+                if version == "aseqs-evaluator/v999"
+        ));
     }
 
     #[test]
