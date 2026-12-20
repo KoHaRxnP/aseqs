@@ -283,7 +283,10 @@ fn classify_pattern(transitions: &[TrendTransition]) -> TrendPattern {
         .count();
     let mixed = transitions
         .iter()
-        .any(|item| item.direction == OverallDirection::Mixed || item.direction == OverallDirection::Incomparable);
+        .any(|item| {
+            item.direction == OverallDirection::Mixed
+                || item.direction == OverallDirection::Incomparable
+        });
     if mixed || (improved > 0 && regressed > 0) {
         return TrendPattern::MixedOrVolatile;
     }
@@ -356,7 +359,9 @@ mod tests {
                 }],
             }],
         };
-        let digest = |ch: char| ContentDigest::parse(format!("sha256:{}", ch.to_string().repeat(64))).unwrap();
+        let digest = |ch: char| {
+            ContentDigest::parse(format!("sha256:{}", ch.to_string().repeat(64))).unwrap()
+        };
         AssessmentComparisonSnapshot {
             stored: crate::storage::StoredAssessment {
                 id: assessment_id.into(),
@@ -423,7 +428,8 @@ mod tests {
     fn rejects_short_or_cross_project_history() {
         assert_eq!(analyze_quality_trend(&[]), Err(TrendError::InsufficientAssessments));
         let mut other = snapshot("unused", "ast_two", ObligationResult::Satisfied);
-        other.stored.assessment.project_id = ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ac").unwrap();
+        other.stored.assessment.project_id =
+            ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ac").unwrap();
         assert_eq!(
             analyze_quality_trend(&[
                 snapshot("unused", "ast_one", ObligationResult::Failed),
