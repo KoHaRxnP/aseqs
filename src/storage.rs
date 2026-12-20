@@ -7479,6 +7479,76 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tracked_history_rejects_malformed_workflow_error_payload() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 2);
+
+        store
+            .start_verifier_plan_run_invocation(&run_id, 0, &invocation_ids[0])
+            .unwrap();
+        store
+            .append_verifier_plan_run_invocation(
+                &run_id,
+                &VerifierPlanRunInvocationEvent {
+                    ordinal: 0,
+                    invocation_id: invocation_ids[0].clone(),
+                    event_type: VerifierPlanRunEventType::WorkflowError,
+                    payload: serde_json::json!({
+                        "state": "workflow_error",
+                        "message": "synthetic"
+                    }),
+                    execution_id: None,
+                    evidence_id: None,
+                },
+            )
+            .unwrap();
+        store
+            .append_verifier_plan_run_invocation(
+                &run_id,
+                &VerifierPlanRunInvocationEvent {
+                    ordinal: 1,
+                    invocation_id: invocation_ids[1].clone(),
+                    event_type: VerifierPlanRunEventType::NotRun,
+                    payload: serde_json::json!({
+                        "state": "not_run",
+                        "reason": "stopped after workflow error"
+                    }),
+                    execution_id: None,
+                    evidence_id: None,
+                },
+            )
+            .unwrap();
+
+        let malformed = serde_json::json!({
+            "state": "completed",
+            "message": "synthetic"
+        });
+        let payload_json = String::from_utf8(canonical_json(&malformed).unwrap()).unwrap();
+        let payload_digest = canonical_digest(&malformed).unwrap();
+        store
+            .connection
+            .execute_batch("DROP TRIGGER verifier_plan_run_events_no_update;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE verifier_plan_run_events
+                 SET payload_json = ?1, payload_digest = ?2
+                 WHERE run_id = ?3 AND ordinal = 0",
+                params![payload_json, payload_digest.as_str(), run_id],
+            )
+            .unwrap();
+
+        assert!(
+            store.load_verifier_plan_run(&run_id).is_err(),
+            "a digest-consistent but semantically malformed workflow-error payload must be rejected"
+        );
+    }
+
     fn create_tracked_plan_run_for_recovery_test(
         store: &mut SqliteStore,
         artifacts: &ArtifactStore,
