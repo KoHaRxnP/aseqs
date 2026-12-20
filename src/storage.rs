@@ -8804,16 +8804,6 @@ mod tests {
         );
         let history = store.load_artifact_retirement_events(&digest).unwrap();
         assert_eq!(history.len(), 2);
-        assert_eq!(history[0].attempt_number, 2);
-        assert_eq!(history[1].attempt_number, 3);
-        let starts = store
-            .list_notification_delivery_starts(&intents[0].intent_id)
-            .unwrap();
-        assert_eq!(starts.len(), 3);
-        assert_eq!(
-            starts.iter().map(|start| start.attempt_number).collect::<Vec<_>>(),
-            vec![1, 2, 3]
-        );
         assert_eq!(history[0].state, ArtifactRetirementState::CandidateRecorded);
         assert_eq!(history[1], authorized);
         assert!(artifacts.object_path(&digest).unwrap().exists());
@@ -9745,6 +9735,16 @@ mod tests {
             .list_notification_delivery_attempts(&intents[0].intent_id)
             .unwrap();
         assert_eq!(history.len(), 2);
+        assert_eq!(history[0].attempt_number, 2);
+        assert_eq!(history[1].attempt_number, 3);
+        let starts = store
+            .list_notification_delivery_starts(&intents[0].intent_id)
+            .unwrap();
+        assert_eq!(starts.len(), 3);
+        assert_eq!(
+            starts.iter().map(|start| start.attempt_number).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
         assert!(matches!(
             &history[0].outcome,
             crate::notification::NotificationDeliveryOutcome::RetryableFailure { .. }
