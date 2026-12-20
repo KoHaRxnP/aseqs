@@ -586,6 +586,15 @@ mod tests {
         assert!(!audit_summary.contains("private-environment-value"));
         assert!(audit_summary.contains("ASEQS_TEST_SECRET"));
         assert_eq!(stored_run.events.len(), 4);
+        assert_eq!(stored_run.invocation_starts.len(), 2);
+        assert_eq!(
+            stored_run.invocation_starts[0].invocation_id,
+            plan.invocations[0].id
+        );
+        assert_eq!(
+            stored_run.invocation_starts[1].invocation_id,
+            plan.invocations[1].id
+        );
         assert_eq!(
             stored_run.events[1].event_type,
             VerifierPlanRunEventType::Completed
@@ -641,6 +650,11 @@ mod tests {
             .expect("fail-fast plan run should be durable");
         assert!(stopped_run.finalized);
         assert_eq!(stopped_run.events.len(), 4);
+        assert_eq!(stopped_run.invocation_starts.len(), 1);
+        assert_eq!(
+            stopped_run.invocation_starts[0].invocation_id,
+            fail_fast_plan.invocations[0].id
+        );
         assert_eq!(
             stopped_run.events[1].event_type,
             VerifierPlanRunEventType::Completed
@@ -674,6 +688,11 @@ mod tests {
                 &interrupted_digest,
             )
             .unwrap();
+        store.start_verifier_plan_run_invocation(
+            &interrupted_run_id,
+            0,
+            &interrupted_plan.invocations[0].id,
+        ).unwrap();
         persist_invocation_report(
             &mut store,
             &interrupted_run_id,
