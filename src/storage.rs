@@ -3730,6 +3730,26 @@ impl SqliteStore {
                     let payload_completed = payload
                         .get("completed_invocation_count")
                         .and_then(serde_json::Value::as_u64);
+                    let start_tracking: bool = self.connection.query_row(
+                        "SELECT invocation_start_tracking FROM verifier_plan_runs WHERE run_id = ?1",
+                        params![run_id],
+                        |row| row.get::<_, i64>(0).map(|value| value != 0),
+                    )?;
+                    let expected_next_started = if start_tracking {
+                        Some(self.connection.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM verifier_plan_invocation_starts
+                             WHERE run_id = ?1 AND ordinal = ?2)",
+                            params![run_id, i64::try_from(next_ordinal).map_err(|_| {
+                                StoreError::InvalidInput("recovery ordinal exceeds SQLite range")
+                            })?],
+                            |row| row.get(0),
+                        )?)
+                    } else {
+                        None
+                    };
+                    let payload_next_started = payload
+                        .get("next_invocation_started")
+                        .and_then(serde_json::Value::as_bool);
                     if payload.get("status").and_then(serde_json::Value::as_str)
                         != Some("interrupted_incomplete")
                         || payload
@@ -3743,6 +3763,7 @@ impl SqliteStore {
                         || payload_next_ordinal != Some(next_ordinal)
                         || payload_next_id != next_id.as_deref()
                         || payload_completed != Some(completed_invocation_count)
+                        || payload_next_started != expected_next_started
                     {
                         return Err(StoreError::InvalidInput(
                             "stored recovery payload does not match its record columns",
@@ -3752,6 +3773,7 @@ impl SqliteStore {
                         recovery_id,
                         next_ordinal,
                         next_invocation_id: next_id,
+                        next_invocation_started: expected_next_started,
                         completed_invocation_count,
                         payload,
                         payload_digest,
