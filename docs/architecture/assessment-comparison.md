@@ -240,27 +240,3 @@ supported. The current implementation provides persistence and worker
 coordination APIs only; it does not make network requests, resolve secrets, or
 authorize external delivery. Notification outcomes cannot affect Assessment,
 Gate, merge, or release decisions.
-
-## Durable notification outbox and delivery attempts
-
-Migration 20 adds a durable SQLite outbox and append-only delivery-attempt
-ledger. Enqueueing is idempotent by deterministic intent digest and verifies
-the referenced immutable alert observation and versioned envelope. A delivery
-worker claims one due item under an immediate transaction with a bounded lease.
-Expired leases can be reclaimed; completion requires the current lease token
-and expected attempt ordinal, preventing stale workers from overwriting a
-newer claim.
-
-Each completed attempt is appended with a canonical payload and digest in the
-same transaction that updates the outbox projection. Retryable failures return
-to pending with an explicit caller-supplied retry timestamp; permanent failures
-enter a dead-letter state; successful deliveries become delivered. Delivery
-attempts cannot be updated or deleted by SQLite triggers.
-
-This is an at-least-once delivery protocol, not exactly-once delivery. A worker
-can lose its lease after a provider accepts a request but before ASEQS records
-success. Provider adapters should therefore pass the stable intent digest as
-an idempotency key whenever supported. The outbox stores only opaque endpoint
-references and does not perform network requests, resolve secrets, or authorize
-external delivery. Delivery remains operational metadata and cannot affect
-quality assessments or gate decisions.
