@@ -3280,6 +3280,23 @@ impl SqliteStore {
         if let Some((binding, workflow_payload)) = plan_event {
             validate_prefixed_uuid(&binding.run_id, "vpr")?;
             validate_prefixed_uuid(&binding.invocation_id, "vin")?;
+            let workflow = workflow_payload.get("workflow")
+                .ok_or(StoreError::InvalidInput("completed plan event payload is invalid"))?;
+            let payload_execution = workflow.get("execution")
+                .ok_or(StoreError::InvalidInput("completed plan event has no execution"))?;
+            let payload_execution_value = serde_json::to_value(execution)?;
+            let payload_evidence_id = workflow.get("evidence_id").and_then(serde_json::Value::as_str);
+            let payload_execution_digest = workflow.get("evidence_payload_digest")
+                .and_then(serde_json::Value::as_str);
+            if workflow_payload.get("state").and_then(serde_json::Value::as_str) != Some("completed")
+                || payload_execution != &payload_execution_value
+                || payload_evidence_id != Some(evidence.id.as_str())
+                || payload_execution_digest != Some(execution_digest.as_str())
+            {
+                return Err(StoreError::InvalidInput(
+                    "completed plan event payload does not match persisted execution and Evidence",
+                ));
+            }
             let (plan_json, run_project, run_revision, run_materialization): (String, String, String, String) =
                 tx.query_row(
                     "SELECT plan_json, project_id, revision_id, materialization_digest
