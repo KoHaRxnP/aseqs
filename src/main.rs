@@ -130,6 +130,15 @@ fn run() -> Result<(), Box<dyn Error>> {
                 trend(&arguments)
             }
         }
+        "notification" => {
+            let Some(action) = args.next() else {
+                return Err("usage: aseqs notification outbox [--limit <1..1000>]".into());
+            };
+            match action.as_str() {
+                "outbox" => notification_outbox(&mut args),
+                _ => Err("usage: aseqs notification outbox [--limit <1..1000>]".into()),
+            }
+        }
         "incident" => {
             let Some(action) = args.next() else {
                 return Err(
@@ -544,6 +553,30 @@ enum IncidentTransition {
     Acknowledge,
     Resolve,
     Reopen,
+}
+
+fn notification_outbox(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let mut limit = 100usize;
+    if let Some(option) = args.next() {
+        if option != "--limit" {
+            return Err("usage: aseqs notification outbox [--limit <1..1000>]".into());
+        }
+        limit = args.next().ok_or("missing value for --limit")?.parse()?;
+        if args.next().is_some() {
+            return Err("unexpected argument; run 'aseqs help' for usage".into());
+        }
+    }
+    if !(1..=1_000).contains(&limit) {
+        return Err("notification outbox limit must be between 1 and 1000".into());
+    }
+    let config = load_project_config()?;
+    let store = open_store()?;
+    let entries = store.list_notification_outbox(&config.project_id, limit)?;
+    print_json(&serde_json::json!({
+        "count": entries.len(),
+        "entries": entries
+    }))?;
+    Ok(())
 }
 
 fn incident_list() -> Result<(), Box<dyn Error>> {
