@@ -63,6 +63,9 @@ pub fn assessment_digest(assessment: &Assessment) -> Result<ContentDigest, Canon
     canonical_digest(assessment)
 }
 
+/// Stable identifier for the deterministic evaluator semantics used by assessments.
+pub const EVALUATOR_CONTRACT_VERSION: &str = "aseqs-evaluator/v1";
+
 pub const ASSESSMENT_INPUT_DIGEST_CONTRACT: &str = "aseqs-assessment-input/v1";
 
 #[derive(Serialize)]
