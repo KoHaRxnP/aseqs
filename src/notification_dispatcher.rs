@@ -89,11 +89,9 @@ pub fn dispatch_one_notification(
             return Err(NotificationDispatchError::InvalidPolicy);
         }
     }
-    let Some(claim) = store.claim_notification_delivery(
-        worker_id,
-        now_unix_seconds,
-        policy.lease_seconds,
-    )? else {
+    let Some(claim) =
+        store.claim_notification_delivery(worker_id, now_unix_seconds, policy.lease_seconds)?
+    else {
         return Ok(NotificationDispatchResult::Empty);
     };
 
@@ -133,12 +131,7 @@ pub fn dispatch_one_notification(
     };
 
     let intent_id = claim.intent.intent_id.to_string();
-    let attempt = store.complete_notification_delivery(
-        &claim,
-        outcome,
-        completed_at,
-        retry_at,
-    )?;
+    let attempt = store.complete_notification_delivery(&claim, outcome, completed_at, retry_at)?;
 
     Ok(NotificationDispatchResult::Completed { intent_id, attempt })
 }
