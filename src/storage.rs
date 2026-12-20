@@ -3795,9 +3795,9 @@ impl SqliteStore {
             for event in events.iter().filter(|event| event.ordinal.is_some()) {
                 match event.event_type {
                     VerifierPlanRunEventType::Completed => {
-                        if not_run_seen {
+                        if not_run_seen || fail_fast_triggered {
                             return Err(StoreError::InvalidInput(
-                                "completed invocation follows a not-run invocation",
+                                "completed invocation follows a fail-fast or not-run invocation",
                             ));
                         }
                         let outcome = event
@@ -3814,9 +3814,9 @@ impl SqliteStore {
                         }
                     }
                     VerifierPlanRunEventType::WorkflowError => {
-                        if not_run_seen {
+                        if not_run_seen || fail_fast_triggered {
                             return Err(StoreError::InvalidInput(
-                                "workflow error follows a not-run invocation",
+                                "workflow error follows a fail-fast or not-run invocation",
                             ));
                         }
                         if stop_on_non_pass {
@@ -7410,6 +7410,46 @@ mod tests {
                 "tracked history with {event_type} and no start/fail-fast predecessor must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn tracked_fail_fast_history_rejects_results_after_first_non_pass() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 2);
+
+        for (ordinal, invocation_id) in invocation_ids.iter().enumerate() {
+            store
+                .start_verifier_plan_run_invocation(
+                    &run_id,
+                    ordinal as u64,
+                    invocation_id,
+                )
+                .unwrap();
+            store
+                .append_verifier_plan_run_invocation(
+                    &run_id,
+                    &VerifierPlanRunInvocationEvent {
+                        ordinal: ordinal as u64,
+                        invocation_id: invocation_id.clone(),
+                        event_type: VerifierPlanRunEventType::WorkflowError,
+                        payload: serde_json::json!({
+                            "state": "workflow_error",
+                            "message": "synthetic"
+                        }),
+                        execution_id: None,
+                        evidence_id: None,
+                    },
+                )
+                .unwrap();
+        }
+
+        assert!(
+            store.load_verifier_plan_run(&run_id).is_err(),
+            "a fail-fast run must not record a second executed result after its first non-pass"
+        );
     }
 
     fn create_tracked_plan_run_for_recovery_test(
