@@ -3361,11 +3361,11 @@ impl SqliteStore {
         run_id: &str,
     ) -> Result<Option<StoredVerifierPlanRun>, StoreError> {
         validate_prefixed_uuid(run_id, "vpr")?;
-        let row: Option<(String, String, String, String, String, String, String, i64)> = self
+        let row: Option<(String, String, String, String, String, String, String)> = self
             .connection
             .query_row(
                 "SELECT plan_id, plan_digest, plan_json, project_id, revision_id,
-                        materialization_digest, plan_payload_digest, invocation_start_tracking
+                        materialization_digest, plan_payload_digest
                  FROM verifier_plan_runs WHERE run_id = ?1",
                 params![run_id],
                 |row| {
@@ -3377,7 +3377,6 @@ impl SqliteStore {
                         row.get(4)?,
                         row.get(5)?,
                         row.get(6)?,
-                        row.get(7)?,
                     ))
                 },
             )
@@ -3390,11 +3389,15 @@ impl SqliteStore {
             revision,
             materialization,
             payload_digest,
-            start_tracking_value,
         )) = row
         else {
             return Ok(None);
         };
+        let start_tracking_value: i64 = self.connection.query_row(
+            "SELECT invocation_start_tracking FROM verifier_plan_runs WHERE run_id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        )?;
         let invocation_start_tracking = match start_tracking_value {
             0 => false,
             1 => true,
