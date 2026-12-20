@@ -3366,7 +3366,8 @@ impl SqliteStore {
             let finalized: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
                  WHERE run_id = ?1 AND event_type = 'finalized')",
-                params![binding.run_id], |row| row.get(0),
+                params![binding.run_id],
+                |row| row.get(0),
             )?;
             if binding.ordinal != existing_count || finalized {
                 return Err(StoreError::InvalidInput(
