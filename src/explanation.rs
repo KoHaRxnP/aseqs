@@ -647,10 +647,20 @@ mod tests {
     #[test]
     fn explanation_identifies_specific_policy_field_changes() {
         let evidence = vec![];
-        let before = make_snapshot("ast_before", ObligationResult::Inconclusive, GateState::Inconclusive, evidence.clone(), vec![
-            "act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()
-        ]);
-        let mut after = make_snapshot("ast_after", ObligationResult::Inconclusive, GateState::Inconclusive, evidence, vec![]);
+        let before = make_snapshot(
+            "ast_before",
+            ObligationResult::Inconclusive,
+            GateState::Inconclusive,
+            evidence.clone(),
+            vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
+        );
+        let mut after = make_snapshot(
+            "ast_after",
+            ObligationResult::Inconclusive,
+            GateState::Inconclusive,
+            evidence,
+            vec!["act_018f1f2a-7b3c-7abc-8def-0123456789ac".into()],
+        );
         after.stored.policy_digest = ContentDigest::parse(
             "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         )
