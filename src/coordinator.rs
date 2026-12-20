@@ -551,6 +551,20 @@ mod tests {
             stored_run.events[2].event_type,
             VerifierPlanRunEventType::Completed
         );
+        for (index, event) in stored_run.events[1..3].iter().enumerate() {
+            let InvocationState::Completed { workflow } = &report.reports[index].state else {
+                panic!("expected completed invocation");
+            };
+            assert_eq!(
+                event.execution_id.as_deref(),
+                Some(workflow.execution.execution_id.as_str())
+            );
+            assert_eq!(event.evidence_id.as_deref(), Some(workflow.evidence_id.as_str()));
+            assert_eq!(
+                event.payload,
+                serde_json::to_value(&report.reports[index].state).unwrap()
+            );
+        }
         assert_eq!(
             stored_run.events[3].event_type,
             VerifierPlanRunEventType::Finalized
