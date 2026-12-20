@@ -82,6 +82,14 @@ a changed history or policy produces a new observation. Use
 `incident observations` to inspect this history. Actor labels are audit
 metadata supplied by the caller, not authenticated identities.
 
+The Rust library also exposes deterministic notification planning and a
+durable SQLite outbox API. Applications can enqueue intents, claim due work
+with bounded leases, record delivered/retryable/permanent outcomes, and inspect
+the immutable delivery-attempt history. This API does not send network
+requests or resolve destination secrets; provider adapters remain an explicit
+integration boundary. Delivery is at-least-once, so adapters should use the
+intent digest as a provider idempotency key when supported.
+
 ### Run a verifier against a captured revision
 
 Create a verifier specification JSON file. The executable must be an absolute path;
