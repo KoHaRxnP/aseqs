@@ -365,6 +365,7 @@ fn terminate_adapter_process_group(process_id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::{
         alerts::{QualityAlert, QualityAlertKind, QualityAlertSeverity},
         canonical::ContentDigest,
@@ -375,6 +376,7 @@ mod tests {
     };
     use std::path::Path;
 
+    #[cfg(unix)]
     struct EmptyResolver;
     #[cfg(unix)]
     impl NotificationCredentialResolver for EmptyResolver {
