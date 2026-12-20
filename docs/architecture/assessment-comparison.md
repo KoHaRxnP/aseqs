@@ -1,0 +1,73 @@
+# Assessment comparison
+
+ASEQS compares two integrity-checked, persisted assessment snapshots. The comparison
+is deterministic and reports the dimensions that changed; it does not infer a
+single causal explanation when multiple input dimensions changed together.
+
+## Inputs
+
+The comparison loader:
+
+1. Loads each assessment through the normal integrity path.
+2. Verifies the assessment output digest and evaluator contract.
+3. Recomputes the assessment from its persisted policy and exactly the Evidence
+   records linked through `assessment_evidence`.
+4. Verifies policy, input, and Evidence digests and source/materialization bindings.
+5. Returns the assessment, its exact policy version, and its exact linked Evidence set.
+
+It deliberately does not use all Evidence currently stored for a project. An
+assessment is compared using the immutable inputs that actually produced it.
+
+## Reported dimensions
+
+- Project and revision identity changes.
+- Policy digest changes.
+- Evidence-set additions and removals.
+- Explicit supersession when a newly added Evidence record supersedes a record
+  present in the earlier assessment.
+- Source and materialization binding changes.
+- Evaluator contract changes.
+- Gate state changes.
+- Obligation result changes, gate placement, accepted Evidence IDs, and whether
+  reason-code/supporting-Evidence basis changed.
+
+The Evidence delta is set-based. Evidence IDs are immutable; a correction is a
+new Evidence record linked with `supersedes`, not an in-place mutation.
+
+## Conservative classification
+
+Gate classification only treats `pass -> non-pass` as a regression and
+`non-pass -> pass` as an improvement. Transitions among non-pass gate states
+are `incomparable`.
+
+Obligation classification only treats `satisfied -> non-satisfied` as a
+regression and `non-satisfied -> satisfied` as an improvement. Transitions
+among `failed`, `inconclusive`, `blocked`, and `exempted` are
+`incomparable`. Added and removed gates/obligations are reported as
+`added` or `removed`, not silently ranked.
+
+This avoids inventing an ordering between materially different forms of
+uncertainty, blockage, failure, or exemption.
+
+## Causality and limitations
+
+A policy change can alter an assessment without any Evidence change. An Evidence
+change can alter an assessment under an unchanged policy. If both changed, the
+report exposes both flags and the per-gate/per-obligation decision deltas, but
+does not claim which change caused a particular result. The report is an
+explanation trace, not a causal experiment.
+
+A change in evaluator contract is reported separately. Comparison does not
+replay an older evaluator implementation; assessments whose contract cannot be
+loaded by the current implementation are rejected by the normal load path.
+
+## CLI
+
+Compare two assessment IDs stored in the current project's `.aseqs/state.sqlite`:
+
+```sh
+aseqs compare <before-assessment-id> <after-assessment-id>
+```
+
+The command emits the structured comparison as JSON. Both IDs must refer to
+persisted assessments available in the same database.
