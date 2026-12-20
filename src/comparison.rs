@@ -229,9 +229,9 @@ pub fn compare_assessments(
     }
 }
 
-fn obligation_map<'a>(
-    snapshot: &'a AssessmentComparisonSnapshot,
-) -> BTreeMap<&'a str, (&'a str, &'a crate::evaluator::ObligationAssessment)> {
+fn obligation_map(
+    snapshot: &AssessmentComparisonSnapshot,
+) -> BTreeMap<&str, (&str, &crate::evaluator::ObligationAssessment)> {
     snapshot
         .stored
         .assessment
