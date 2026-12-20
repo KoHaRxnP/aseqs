@@ -13,6 +13,7 @@ pub mod incident;
 pub mod materialization_reader;
 pub mod notification;
 pub mod notification_adapter;
+pub mod notification_adapter_host;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
@@ -65,6 +66,14 @@ pub use notification::{
     NotificationDeliveryOutcome, NotificationDeliveryStart, NotificationDestination,
     NotificationEnvelope, NotificationError, NotificationIntent, NotificationPolicy,
     notification_title, plan_notification_intents,
+};
+pub use notification_adapter_host::{
+    MAX_NOTIFICATION_ADAPTER_REQUEST_BYTES, MAX_NOTIFICATION_ADAPTER_STDERR_BYTES,
+    MAX_NOTIFICATION_ADAPTER_STDOUT_BYTES, MAX_NOTIFICATION_ADAPTER_TIMEOUT_MS,
+    MAX_NOTIFICATION_CREDENTIALS, MAX_NOTIFICATION_CREDENTIAL_BYTES,
+    NotificationAdapterHostError, NotificationAdapterProcessResult,
+    NotificationAdapterProcessSpec, NotificationCredentialError,
+    NotificationCredentialResolver, run_notification_adapter,
 };
 pub use notification_adapter::{
     MAX_NOTIFICATION_RETRY_HINT_SECONDS, MAX_PROVIDER_RECEIPT_BYTES, NOTIFICATION_ADAPTER_PROTOCOL,

@@ -95,3 +95,20 @@ safe machine-code outcome mapping, and unit tests.
 
 Not implemented: credential resolver, subprocess launcher, OS sandboxing,
 network provider adapters, automatic dispatch worker, and CLI dispatch commands.
+
+## 8. Subprocess host implementation
+
+The library provides `NotificationAdapterProcessSpec`,
+`NotificationCredentialResolver`, and `run_notification_adapter`.
+The host requires an absolute executable and working-directory path, clears the
+inherited environment, applies only explicitly configured non-secret variables,
+sends one bounded JSONL request on stdin, and accepts one bounded JSONL response
+on stdout. stderr is drained and counted but its contents are discarded.
+Credential resolution is injected through a trait and bounded before use.
+The response is validated before a typed delivery outcome is returned; callers
+must still commit that outcome through the outbox API while the lease is valid.
+
+On Unix, the host creates and terminates a dedicated process group. On Windows,
+the current implementation terminates only the direct child; descendant
+process-tree cleanup still requires a Job Object implementation. This host is
+not a sandbox on any platform and is not yet suitable for untrusted adapters.
