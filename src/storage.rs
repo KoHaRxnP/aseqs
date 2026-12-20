@@ -3382,15 +3382,27 @@ impl SqliteStore {
                 },
             )
             .optional()?;
-        let Some((plan_id, digest, plan_json, project, revision, materialization, payload_digest, start_tracking_value)) =
-            row
+        let Some((
+            plan_id,
+            digest,
+            plan_json,
+            project,
+            revision,
+            materialization,
+            payload_digest,
+            start_tracking_value,
+        )) = row
         else {
             return Ok(None);
         };
         let invocation_start_tracking = match start_tracking_value {
             0 => false,
             1 => true,
-            _ => return Err(StoreError::InvalidInput("stored invocation start tracking flag is invalid")),
+            _ => {
+                return Err(StoreError::InvalidInput(
+                    "stored invocation start tracking flag is invalid",
+                ));
+            }
         };
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
         let actual_payload_digest = canonical_digest(&plan)?;
@@ -3694,7 +3706,9 @@ impl SqliteStore {
             let stop_on_non_pass = plan
                 .get("stop_on_non_pass")
                 .and_then(serde_json::Value::as_bool)
-                .ok_or(StoreError::InvalidInput("stored verifier plan stop policy is invalid"))?;
+                .ok_or(StoreError::InvalidInput(
+                    "stored verifier plan stop policy is invalid",
+                ))?;
             let mut fail_fast_triggered = false;
             let mut not_run_seen = false;
             for event in events.iter().filter(|event| event.ordinal.is_some()) {
