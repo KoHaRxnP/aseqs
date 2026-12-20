@@ -535,6 +535,14 @@ WHEN NEW.event_type = 'completed' AND NOT EXISTS (
 BEGIN SELECT RAISE(ABORT, 'completed invocation has no durable start record'); END;
 "#,
     ),
+    (
+        16,
+        r#"
+ALTER TABLE verifier_plan_runs
+ADD COLUMN invocation_start_tracking INTEGER NOT NULL DEFAULT 0
+CHECK(invocation_start_tracking IN (0, 1));
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -915,6 +923,9 @@ pub struct StoredVerifierPlanRunRecovery {
     pub recovery_id: String,
     pub next_ordinal: u64,
     pub next_invocation_id: Option<String>,
+    /// Some(true/false) when this run was created with invocation-start tracking;
+    /// None for legacy runs where the distinction cannot be reconstructed.
+    pub next_invocation_started: Option<bool>,
     pub completed_invocation_count: u64,
     pub payload: serde_json::Value,
     pub payload_digest: ContentDigest,
@@ -2823,8 +2834,8 @@ impl SqliteStore {
         tx.execute(
             "INSERT INTO verifier_plan_runs
              (run_id, plan_id, plan_digest, plan_json, project_id, revision_id,
-              materialization_digest, plan_payload_digest)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+              materialization_digest, plan_payload_digest, invocation_start_tracking)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
             params![
                 run_id,
                 plan_id,
@@ -3237,6 +3248,9 @@ impl SqliteStore {
                 next_ordinal: u64::try_from(ordinal)
                     .map_err(|_| StoreError::InvalidInput("stored recovery ordinal is invalid"))?,
                 next_invocation_id: next_id,
+                next_invocation_started: payload
+                    .get("next_invocation_started")
+                    .and_then(serde_json::Value::as_bool),
                 completed_invocation_count: u64::try_from(completed)
                     .map_err(|_| StoreError::InvalidInput("stored recovery count is invalid"))?,
                 payload,
@@ -3272,6 +3286,23 @@ impl SqliteStore {
             .and_then(|item| item.get("id"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
+        let start_tracking: bool = tx.query_row(
+            "SELECT invocation_start_tracking FROM verifier_plan_runs WHERE run_id = ?1",
+            params![run_id],
+            |row| row.get::<_, i64>(0).map(|value| value != 0),
+        )?;
+        let next_invocation_started = if start_tracking {
+            Some(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM verifier_plan_invocation_starts
+                 WHERE run_id = ?1 AND ordinal = ?2)",
+                params![run_id, i64::try_from(next_ordinal).map_err(|_| {
+                    StoreError::InvalidInput("recovery ordinal exceeds SQLite range")
+                })?],
+                |row| row.get(0),
+            )?)
+        } else {
+            None
+        };
         let completed_invocation_count: u64 = tx.query_row(
             "SELECT COUNT(*) FROM verifier_plan_run_events
              WHERE run_id = ?1 AND event_type = 'completed'",
@@ -3283,6 +3314,7 @@ impl SqliteStore {
             "reason": reason,
             "next_ordinal": next_ordinal,
             "next_invocation_id": next_invocation_id.clone(),
+            "next_invocation_started": next_invocation_started,
             "completed_invocation_count": completed_invocation_count,
             "automatic_resume": false
         });
@@ -3313,6 +3345,7 @@ impl SqliteStore {
             recovery_id,
             next_ordinal,
             next_invocation_id,
+            next_invocation_started,
             completed_invocation_count,
             payload,
             payload_digest,
