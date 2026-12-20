@@ -217,10 +217,11 @@ Compare two persisted assessments with:
 ```
 
 The comparison loads each assessment's exact persisted policy and Evidence set,
-then reports policy/evidence/source/evaluator changes, gate and obligation
-transitions, newly added or removed Evidence, and explicit supersession links.
-It classifies only clear pass/satisfaction transitions as improvements or
-regressions; transitions among non-pass states remain incomparable. If policy
+then emits a Quality Change Explanation with gate and obligation transitions,
+reason-code meanings, per-obligation Evidence dispositions, field-level policy
+changes, and explicit supersession links. It classifies only clear
+pass/satisfaction transitions as improvements or regressions; structural or
+incomparable changes prevent an overconfident aggregate direction. If policy
 and Evidence both changed, the report exposes both dimensions without claiming
 a causal attribution. See [the assessment comparison contract](docs/architecture/assessment-comparison.md).
 
