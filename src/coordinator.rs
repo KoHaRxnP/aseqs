@@ -740,31 +740,38 @@ mod tests {
         // A durable start with no terminal event is an unknown in-flight result,
         // not an invocation that can safely be replayed or marked not_run.
         let in_flight_run_id = format!("vpr_{}", uuid::Uuid::now_v7());
-        store.start_verifier_plan_run(
-            &in_flight_run_id,
-            &interrupted_json,
-            &project,
-            &revision,
-            &materialization_digest,
-            &interrupted_digest,
-        ).unwrap();
-        store.start_verifier_plan_run_invocation(
-            &in_flight_run_id,
-            0,
-            &interrupted_plan.invocations[0].id,
-        ).unwrap();
+        store
+            .start_verifier_plan_run(
+                &in_flight_run_id,
+                &interrupted_json,
+                &project,
+                &revision,
+                &materialization_digest,
+                &interrupted_digest,
+            )
+            .unwrap();
+        store
+            .start_verifier_plan_run_invocation(
+                &in_flight_run_id,
+                0,
+                &interrupted_plan.invocations[0].id,
+            )
+            .unwrap();
         let in_flight_recovery = recover_interrupted_verifier_plan_run(
             &mut store,
             &in_flight_run_id,
             "simulated termination after invocation start",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(in_flight_recovery.next_ordinal, 0);
         assert_eq!(
             in_flight_recovery.next_invocation_id.as_deref(),
             Some(interrupted_plan.invocations[0].id.as_str())
         );
-        let in_flight_run = store.load_verifier_plan_run(&in_flight_run_id)
-            .unwrap().unwrap();
+        let in_flight_run = store
+            .load_verifier_plan_run(&in_flight_run_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(in_flight_run.events.len(), 1);
         assert_eq!(in_flight_run.invocation_starts.len(), 1);
         assert_eq!(in_flight_run.invocation_starts[0].ordinal, 0);
