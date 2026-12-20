@@ -68,6 +68,12 @@ The binding is written in the same SQLite transaction as the assessment and its 
 Legacy library APIs remain available for unbound and source-only assessments. They are explicitly distinguishable in the returned `StoredAssessment` through optional `source_digest` and `materialization_digest` fields. The CLI uses only the materialization-bound path.
 
 
+## Evaluator contract identity (migration 17)
+
+Every persisted assessment records an explicit evaluator contract identifier (`aseqs-evaluator/v1`). This identifier names the deterministic semantics used to produce the assessment; it is separate from the policy digest and from the normalized-input digest. Existing rows are assigned the v1 identifier by the migration because all earlier stored assessments were produced by the original evaluator implementation.
+
+Loading an assessment is permitted only when its evaluator contract is supported by the running implementation. Unknown identifiers fail closed with `UnsupportedEvaluatorContract`; ASEQS does not silently reinterpret an old assessment using whatever evaluator happens to be current. When evaluator semantics change, introduce a new contract identifier and an explicit implementation/compatibility path before accepting assessments under it. A version label alone is not historical replay: retaining old evaluator implementations or an independently verifiable evaluator artifact remains necessary for long-term reproduction.
+
 ## Verified assessment loading
 
 `SqliteStore::load_assessment(...)` verifies the SQLite assessment, policy, evidence payloads, deterministic evaluation result, and source/materialization bindings. It does not access the filesystem CAS. Call `load_verified_assessment(&artifact_store, ...)` when the caller needs artifact-backed assurance: for materialization-bound assessments, this recursively verifies the immutable manifest and all content objects, then checks that the manifest HEAD and workspace digest match the captured source identity. It also verifies every artifact link attached to every Evidence record against the CAS bytes and recorded size. If an Evidence record has a deterministic verifier execution, the verified load additionally checks the execution payload, outcome/scope binding, stdout/stderr digests and sizes, and exact verifier artifact-link set. Missing or corrupt CAS objects, source/materialization disagreement, and mismatched link metadata are returned as errors; they are never treated as successful verification.
