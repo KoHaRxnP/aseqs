@@ -106,7 +106,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     [_, option, value] if option == "--limit" => value.parse::<usize>()?,
                     _ => {
                         return Err(
-                            "usage: aseqs trend --history [--limit <1..1000>]".into(),
+                            "usage: aseqs trend --history [--limit <2..1000>]".into(),
                         );
                     }
                 };
@@ -114,7 +114,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             } else {
                 if arguments.len() < 2 {
                     return Err(
-                        "usage: aseqs trend <assessment-id> <assessment-id>... | --history [--limit <1..1000>]".into(),
+                        "usage: aseqs trend <assessment-id> <assessment-id>... | --history [--limit <2..1000>]".into(),
                     );
                 }
                 trend(&arguments)
@@ -599,6 +599,9 @@ fn trend(assessment_ids: &[String]) -> Result<(), Box<dyn Error>> {
 }
 
 fn trend_history(limit: usize) -> Result<(), Box<dyn Error>> {
+    if !(2..=1000).contains(&limit) {
+        return Err("assessment history limit must be between 2 and 1000".into());
+    }
     let config = load_project_config()?;
     let store = open_store()?;
     let assessment_ids = store.list_assessment_ids(&config.project_id, limit)?;
@@ -666,7 +669,7 @@ USAGE:
   aseqs assess --revision <revision-id> --policy <policy.json> --evidence <evidence.json> [--out <report.json>]
   aseqs report <assessment-id>
   aseqs compare <before-assessment-id> <after-assessment-id>
-  aseqs trend <assessment-id> <assessment-id>...\n  aseqs trend --history [--limit <1..1000>]
+  aseqs trend <assessment-id> <assessment-id>...\n  aseqs trend --history [--limit <2..1000>]
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
