@@ -3305,7 +3305,9 @@ impl SqliteStore {
                 .and_then(serde_json::Value::as_bool);
             if payload.get("status").and_then(serde_json::Value::as_str)
                 != Some("interrupted_incomplete")
-                || payload.get("automatic_resume").and_then(serde_json::Value::as_bool)
+                || payload
+                    .get("automatic_resume")
+                    .and_then(serde_json::Value::as_bool)
                     != Some(false)
                 || payload
                     .get("reason")
@@ -3314,7 +3316,9 @@ impl SqliteStore {
                 || next_ordinal != expected_ordinal
                 || next_id.as_deref() != expected_next_id
                 || completed_invocation_count != expected_completed
-                || payload.get("next_ordinal").and_then(serde_json::Value::as_u64)
+                || payload
+                    .get("next_ordinal")
+                    .and_then(serde_json::Value::as_u64)
                     != Some(next_ordinal)
                 || payload_next_id != expected_next_id
                 || payload
