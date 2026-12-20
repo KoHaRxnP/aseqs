@@ -78,6 +78,17 @@ pub fn dispatch_one_notification(
     resolver: &dyn NotificationCredentialResolver,
 ) -> Result<NotificationDispatchResult, NotificationDispatchError> {
     policy.validate()?;
+    for (channel, spec) in adapters_by_channel {
+        if channel.is_empty()
+            || !channel
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+            || spec.validate().is_err()
+            || policy.lease_seconds < spec.timeout_ms.div_ceil(1_000).saturating_add(5)
+        {
+            return Err(NotificationDispatchError::InvalidPolicy);
+        }
+    }
     let Some(claim) = store.claim_notification_delivery(
         worker_id,
         now_unix_seconds,
