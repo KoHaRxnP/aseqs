@@ -5000,6 +5000,26 @@ impl SqliteStore {
         Ok(stored)
     }
 
+    #[cfg(test)]
+    pub(crate) fn replace_verifier_plan_event_payload_for_test(
+        &self,
+        event_id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<(), StoreError> {
+        let payload_json = String::from_utf8(canonical_json(payload)?)
+            .map_err(|_| StoreError::InvalidInput("plan event JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(payload)?;
+        self.connection
+            .execute_batch("DROP TRIGGER verifier_plan_run_events_no_update;")?;
+        self.connection.execute(
+            "UPDATE verifier_plan_run_events
+             SET payload_json = ?1, payload_digest = ?2
+             WHERE event_id = ?3",
+            params![payload_json, payload_digest.as_str(), event_id],
+        )?;
+        Ok(())
+    }
+
     pub fn schema_version(&self) -> Result<i64, StoreError> {
         Ok(self.connection.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
