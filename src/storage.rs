@@ -6004,7 +6004,9 @@ impl SqliteStore {
         limit: usize,
     ) -> Result<Vec<NotificationOutboxSummary>, StoreError> {
         if !(1..=1_000).contains(&limit) {
-            return Err(StoreError::InvalidInput("notification outbox limit must be between 1 and 1000"));
+            return Err(StoreError::InvalidInput(
+                "notification outbox limit must be between 1 and 1000",
+            ));
         }
         let mut statement = self.connection.prepare(
             "SELECT intent_id, payload_json, payload_digest, status, attempt_count,
@@ -6028,27 +6030,41 @@ impl SqliteStore {
         })?;
         let mut summaries = Vec::new();
         for row in rows {
-            let (intent_id, payload_json, payload_digest, status, attempts, next_attempt, delivered_at, last_error) = row?;
-            let intent: crate::notification::NotificationIntent = serde_json::from_str(&payload_json)?;
-            if String::from_utf8(canonical_json(&intent)?).ok().as_deref() != Some(payload_json.as_str())
+            let (
+                intent_id,
+                payload_json,
+                payload_digest,
+                status,
+                attempts,
+                next_attempt,
+                delivered_at,
+                last_error,
+            ) = row?;
+            let intent: crate::notification::NotificationIntent =
+                serde_json::from_str(&payload_json)?;
+            if String::from_utf8(canonical_json(&intent)?).ok().as_deref()
+                != Some(payload_json.as_str())
                 || canonical_digest(&intent)?.as_str() != payload_digest
                 || intent.intent_id.as_str() != intent_id
             {
-                return Err(StoreError::InvalidInput("notification outbox payload integrity check failed"));
+                return Err(StoreError::InvalidInput(
+                    "notification outbox payload integrity check failed",
+                ));
             }
             summaries.push(NotificationOutboxSummary {
                 intent_id: intent.intent_id,
                 channel: intent.channel,
                 destination_id: intent.destination_id,
                 status,
-                attempt_count: u32::try_from(attempts)
-                    .map_err(|_| StoreError::InvalidInput("notification attempt count is invalid"))?,
-                next_attempt_at_unix_seconds: u64::try_from(next_attempt)
-                    .map_err(|_| StoreError::InvalidInput("notification retry timestamp is invalid"))?,
-                delivered_at_unix_seconds: delivered_at
-                    .map(u64::try_from)
-                    .transpose()
-                    .map_err(|_| StoreError::InvalidInput("notification delivery timestamp is invalid"))?,
+                attempt_count: u32::try_from(attempts).map_err(|_| {
+                    StoreError::InvalidInput("notification attempt count is invalid")
+                })?,
+                next_attempt_at_unix_seconds: u64::try_from(next_attempt).map_err(|_| {
+                    StoreError::InvalidInput("notification retry timestamp is invalid")
+                })?,
+                delivered_at_unix_seconds: delivered_at.map(u64::try_from).transpose().map_err(
+                    |_| StoreError::InvalidInput("notification delivery timestamp is invalid"),
+                )?,
                 last_error_code: last_error,
             });
         }
