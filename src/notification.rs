@@ -1,0 +1,248 @@
+//! Deterministic notification routing and immutable delivery intent model.
+//!
+//! This module plans notifications from persisted alert observations. It does not
+//! perform network I/O, read credentials, or affect quality assessments.
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::{
+    alert_observation::QualityAlertObservation,
+    alerts::{QualityAlert, QualityAlertKind, QualityAlertSeverity},
+    canonical::{CanonicalizationError, ContentDigest, canonical_digest},
+};
+
+pub const NOTIFICATION_ENVELOPE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDestination {
+    /// Stable caller-assigned destination identifier (not a secret).
+    pub id: String,
+    /// Provider-neutral channel identifier, e.g. "webhook", "email", or "slack".
+    pub channel: String,
+    /// Opaque reference to externally managed configuration/credentials.
+    /// The referenced secret material must never be copied into ASEQS records.
+    pub endpoint_ref: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationPolicy {
+    pub enabled: bool,
+    pub minimum_severity: QualityAlertSeverity,
+    pub destinations: Vec<NotificationDestination>,
+}
+
+impl Default for NotificationPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            minimum_severity: QualityAlertSeverity::Critical,
+            destinations: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationEnvelope {
+    pub schema_version: u32,
+    pub observation_id: String,
+    pub alert_fingerprint: ContentDigest,
+    pub alert: QualityAlert,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationIntent {
+    /// Stable digest identity; repeated planning for the same observation and
+    /// destination yields the same value.
+    pub intent_id: ContentDigest,
+    pub observation_id: String,
+    pub destination_id: String,
+    pub channel: String,
+    pub endpoint_ref: String,
+    pub alert_fingerprint: ContentDigest,
+    pub envelope: NotificationEnvelope,
+    pub envelope_digest: ContentDigest,
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum NotificationError {
+    #[error("notification destination identifiers must be non-empty and unique")]
+    InvalidDestination,
+    #[error("notification channel must be a lowercase identifier")]
+    InvalidChannel,
+    #[error(transparent)]
+    Canonicalization(#[from] CanonicalizationError),
+}
+
+/// Create deterministic, secret-free notification intents for one persisted
+/// alert observation. The returned intents are plans only: callers must persist
+/// them in an outbox before attempting delivery.
+///
+/// Severity ordering is Warning < Critical. A disabled policy or a below-
+/// threshold observation produces no intents.
+pub fn plan_notification_intents(
+    observation: &QualityAlertObservation,
+    policy: &NotificationPolicy,
+) -> Result<Vec<NotificationIntent>, NotificationError> {
+    if !policy.enabled || observation.alert.severity < policy.minimum_severity {
+        return Ok(Vec::new());
+    }
+
+    let mut seen = BTreeSet::new();
+    let mut destinations = policy
+        .destinations
+        .iter()
+        .filter(|destination| destination.enabled)
+        .collect::<Vec<_>>();
+    destinations.sort_by(|left, right| left.id.cmp(&right.id));
+
+    let envelope = NotificationEnvelope {
+        schema_version: NOTIFICATION_ENVELOPE_VERSION,
+        observation_id: observation.observation_id.clone(),
+        alert_fingerprint: observation.alert_fingerprint.clone(),
+        alert: observation.alert.clone(),
+    };
+    let envelope_digest = canonical_digest(&envelope)?;
+    let mut intents = Vec::with_capacity(destinations.len());
+
+    for destination in destinations {
+        if destination.id.trim().is_empty()
+            || destination.endpoint_ref.trim().is_empty()
+            || !seen.insert(destination.id.as_str())
+        {
+            return Err(NotificationError::InvalidDestination);
+        }
+        if destination.channel.is_empty()
+            || !destination
+                .channel
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Err(NotificationError::InvalidChannel);
+        }
+
+        let identity = serde_json::json!({
+            "contract": "aseqs-notification-intent/v1",
+            "observation_id": observation.observation_id,
+            "destination_id": destination.id,
+        });
+        let intent_id = canonical_digest(&identity)?;
+        intents.push(NotificationIntent {
+            intent_id,
+            observation_id: observation.observation_id.clone(),
+            destination_id: destination.id.clone(),
+            channel: destination.channel.clone(),
+            endpoint_ref: destination.endpoint_ref.clone(),
+            alert_fingerprint: observation.alert_fingerprint.clone(),
+            envelope: envelope.clone(),
+            envelope_digest: envelope_digest.clone(),
+        });
+    }
+    Ok(intents)
+}
+
+/// Return a short human-readable summary without embedding provider credentials
+/// or destination configuration.
+pub fn notification_title(alert: &QualityAlert) -> &'static str {
+    match &alert.kind {
+        QualityAlertKind::RecurringObligationFailure { .. } => {
+            "Recurring quality obligation failure"
+        }
+        QualityAlertKind::SustainedRegression => "Sustained quality regression",
+        QualityAlertKind::PolicyChurn { .. } => "Frequent quality policy changes",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        alert_observation::QualityAlertObservation,
+        alerts::{QualityAlertKind, QualityAlertPolicy, QualityAlertSeverity},
+        canonical::ContentDigest,
+        domain::ProjectId,
+    };
+
+    fn observation() -> QualityAlertObservation {
+        let fingerprint = ContentDigest::parse(format!("sha256:{}", "a".repeat(64))).unwrap();
+        QualityAlertObservation {
+            observation_id: "aob_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            project_id: ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap(),
+            alert_fingerprint: fingerprint.clone(),
+            trend_digest: fingerprint,
+            assessment_ids: vec!["ast_018f1f2a-7b3c-7abc-8def-0123456789ab".into()],
+            alert_policy: QualityAlertPolicy::default(),
+            observed_at_unix_seconds: 1,
+            alert: QualityAlert {
+                severity: QualityAlertSeverity::Critical,
+                kind: QualityAlertKind::SustainedRegression,
+            },
+            incident_id: None,
+        }
+    }
+
+    fn policy() -> NotificationPolicy {
+        NotificationPolicy {
+            enabled: true,
+            minimum_severity: QualityAlertSeverity::Warning,
+            destinations: vec![
+                NotificationDestination {
+                    id: "dst_b".into(),
+                    channel: "webhook".into(),
+                    endpoint_ref: "secret://notifications/b".into(),
+                    enabled: true,
+                },
+                NotificationDestination {
+                    id: "dst_a".into(),
+                    channel: "email".into(),
+                    endpoint_ref: "secret://notifications/a".into(),
+                    enabled: true,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn planning_is_deterministic_and_sorts_destinations() {
+        let first = plan_notification_intents(&observation(), &policy()).unwrap();
+        let second = plan_notification_intents(&observation(), &policy()).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].destination_id, "dst_a");
+    }
+
+    #[test]
+    fn disabled_policy_and_below_threshold_suppress_intents() {
+        let mut disabled = policy();
+        disabled.enabled = false;
+        assert!(plan_notification_intents(&observation(), &disabled).unwrap().is_empty());
+
+        let mut threshold = policy();
+        threshold.minimum_severity = QualityAlertSeverity::Critical;
+        let mut lower = observation();
+        lower.alert.severity = QualityAlertSeverity::Warning;
+        assert!(plan_notification_intents(&lower, &threshold).unwrap().is_empty());
+    }
+
+    #[test]
+    fn duplicate_destination_ids_are_rejected() {
+        let mut duplicate = policy();
+        duplicate.destinations[1].id = duplicate.destinations[0].id.clone();
+        assert_eq!(
+            plan_notification_intents(&observation(), &duplicate),
+            Err(NotificationError::InvalidDestination)
+        );
+    }
+
+    #[test]
+    fn channel_names_are_validated() {
+        let mut invalid = policy();
+        invalid.destinations[0].channel = "Webhook/V1".into();
+        assert_eq!(
+            plan_notification_intents(&observation(), &invalid),
+            Err(NotificationError::InvalidChannel)
+        );
+    }
+}
