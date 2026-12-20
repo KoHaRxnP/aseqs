@@ -12,6 +12,7 @@ pub mod policy;
 pub mod source;
 pub mod source_materialization;
 pub mod storage;
+pub mod trend;
 pub mod verifier;
 pub mod verifier_workflow;
 pub use artifact_store::{
@@ -69,4 +70,9 @@ pub use verifier::{
 
 pub use verifier_workflow::{
     VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
+};
+
+pub use trend::{
+    AssessmentTrendPoint, IndependenceCount, QualityTrend, RecurringObligationFailure,
+    TrendError, TrendPattern, TrendTransition, analyze_quality_trend,
 };
