@@ -20,8 +20,8 @@ use crate::{
     canonical::{CanonicalizationError, ContentDigest, canonical_digest, canonical_json},
     domain::{ProjectId, RevisionId, validate_prefixed_uuid},
     storage::{
-        SqliteStore, StoreError, VerifierPlanInvocationBinding, VerifierPlanRunEventType,
-        StoredVerifierPlanRunRecovery, VerifierPlanRunInvocationEvent,
+        SqliteStore, StoreError, StoredVerifierPlanRunRecovery, VerifierPlanInvocationBinding,
+        VerifierPlanRunEventType, VerifierPlanRunInvocationEvent,
     },
     verifier::{VerifierOutcome, VerifierSpec},
     verifier_workflow::{VerifierWorkflowResult, execute_verifier_for_plan_invocation},
@@ -601,7 +601,10 @@ mod tests {
                 event.execution_id.as_deref(),
                 Some(workflow.execution.execution_id.as_str())
             );
-            assert_eq!(event.evidence_id.as_deref(), Some(workflow.evidence_id.as_str()));
+            assert_eq!(
+                event.evidence_id.as_deref(),
+                Some(workflow.evidence_id.as_str())
+            );
             assert_eq!(
                 event.payload,
                 serde_json::to_value(&report.reports[index].state).unwrap()
@@ -652,8 +655,8 @@ mod tests {
             stop_on_non_pass: false,
         };
         let interrupted_summary = verifier_plan_audit_summary(&interrupted_plan);
-        let interrupted_json = String::from_utf8(canonical_json(&interrupted_summary).unwrap())
-            .unwrap();
+        let interrupted_json =
+            String::from_utf8(canonical_json(&interrupted_summary).unwrap()).unwrap();
         let interrupted_digest = canonical_digest(&interrupted_plan).unwrap();
         let interrupted_run_id = format!("vpr_{}", uuid::Uuid::now_v7());
         let materialization_digest = store
@@ -701,7 +704,10 @@ mod tests {
             "repeated inspection",
         )
         .unwrap();
-        assert_eq!(recovery.recovery.recovery_id, repeated_recovery.recovery.recovery_id);
+        assert_eq!(
+            recovery.recovery.recovery_id,
+            repeated_recovery.recovery.recovery_id
+        );
         let recovered_run = store
             .load_verifier_plan_run(&interrupted_run_id)
             .unwrap()
