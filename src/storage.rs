@@ -3361,11 +3361,11 @@ impl SqliteStore {
         run_id: &str,
     ) -> Result<Option<StoredVerifierPlanRun>, StoreError> {
         validate_prefixed_uuid(run_id, "vpr")?;
-        let row: Option<(String, String, String, String, String, String, String)> = self
+        let row: Option<(String, String, String, String, String, String, String, i64)> = self
             .connection
             .query_row(
                 "SELECT plan_id, plan_digest, plan_json, project_id, revision_id,
-                        materialization_digest, plan_payload_digest
+                        materialization_digest, plan_payload_digest, invocation_start_tracking
                  FROM verifier_plan_runs WHERE run_id = ?1",
                 params![run_id],
                 |row| {
@@ -3377,14 +3377,20 @@ impl SqliteStore {
                         row.get(4)?,
                         row.get(5)?,
                         row.get(6)?,
+                        row.get(7)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((plan_id, digest, plan_json, project, revision, materialization, payload_digest)) =
+        let Some((plan_id, digest, plan_json, project, revision, materialization, payload_digest, start_tracking_value)) =
             row
         else {
             return Ok(None);
+        };
+        let invocation_start_tracking = match start_tracking_value {
+            0 => false,
+            1 => true,
+            _ => return Err(StoreError::InvalidInput("stored invocation start tracking flag is invalid")),
         };
         let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
         let actual_payload_digest = canonical_digest(&plan)?;
@@ -3663,7 +3669,7 @@ impl SqliteStore {
             }
         }
         let has_start_ledger = !invocation_starts.is_empty();
-        if has_start_ledger {
+        if invocation_start_tracking || has_start_ledger {
             for event in events.iter().filter(|event| event.ordinal.is_some()) {
                 let started = invocation_starts
                     .iter()
@@ -3681,6 +3687,56 @@ impl SqliteStore {
                     return Err(StoreError::InvalidInput(
                         "not-run invocation has a durable start record",
                     ));
+                }
+            }
+        }
+        if invocation_start_tracking {
+            let stop_on_non_pass = plan
+                .get("stop_on_non_pass")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(StoreError::InvalidInput("stored verifier plan stop policy is invalid"))?;
+            let mut fail_fast_triggered = false;
+            let mut not_run_seen = false;
+            for event in events.iter().filter(|event| event.ordinal.is_some()) {
+                match event.event_type {
+                    VerifierPlanRunEventType::Completed => {
+                        if not_run_seen {
+                            return Err(StoreError::InvalidInput(
+                                "completed invocation follows a not-run invocation",
+                            ));
+                        }
+                        let outcome = event
+                            .payload
+                            .get("workflow")
+                            .and_then(|workflow| workflow.get("execution"))
+                            .and_then(|execution| execution.get("outcome"))
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or(StoreError::InvalidInput(
+                                "completed invocation has no execution outcome",
+                            ))?;
+                        if stop_on_non_pass && outcome != "passed" {
+                            fail_fast_triggered = true;
+                        }
+                    }
+                    VerifierPlanRunEventType::WorkflowError => {
+                        if not_run_seen {
+                            return Err(StoreError::InvalidInput(
+                                "workflow error follows a not-run invocation",
+                            ));
+                        }
+                        if stop_on_non_pass {
+                            fail_fast_triggered = true;
+                        }
+                    }
+                    VerifierPlanRunEventType::NotRun => {
+                        if !stop_on_non_pass || !fail_fast_triggered {
+                            return Err(StoreError::InvalidInput(
+                                "not-run invocation has no preceding fail-fast condition",
+                            ));
+                        }
+                        not_run_seen = true;
+                    }
+                    _ => unreachable!(),
                 }
             }
         }
@@ -3733,12 +3789,7 @@ impl SqliteStore {
                     let payload_completed = payload
                         .get("completed_invocation_count")
                         .and_then(serde_json::Value::as_u64);
-                    let start_tracking: bool = self.connection.query_row(
-                        "SELECT invocation_start_tracking FROM verifier_plan_runs WHERE run_id = ?1",
-                        params![run_id],
-                        |row| row.get::<_, i64>(0).map(|value| value != 0),
-                    )?;
-                    let expected_next_started = if start_tracking {
+                    let expected_next_started = if invocation_start_tracking {
                         Some(self.connection.query_row(
                             "SELECT EXISTS(SELECT 1 FROM verifier_plan_invocation_starts
                              WHERE run_id = ?1 AND ordinal = ?2)",
@@ -7198,4 +7249,67 @@ mod tests {
             Err(StoreError::EvidencePayloadMismatch(_))
         ));
     }
+
+    #[test]
+    fn tracked_plan_history_rejects_terminal_events_without_valid_start_state() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (project, revision, materialization) =
+            register_materialized_test_revision(&mut store, &artifacts);
+
+        for event_type in ["workflow_error", "not_run"] {
+            let run_id = format!("vpr_{}", uuid::Uuid::now_v7());
+            let plan_id = format!("vpl_{}", uuid::Uuid::now_v7());
+            let invocation_id = format!("vin_{}", uuid::Uuid::now_v7());
+            let plan = serde_json::json!({
+                "id": plan_id,
+                "stop_on_non_pass": true,
+                "invocations": [{"id": invocation_id}]
+            });
+            let plan_json = String::from_utf8(canonical_json(&plan).unwrap()).unwrap();
+            let plan_digest = canonical_digest(&plan).unwrap();
+            store
+                .start_verifier_plan_run(
+                    &run_id,
+                    &plan_json,
+                    &project,
+                    &revision,
+                    &materialization,
+                    &plan_digest,
+                )
+                .unwrap();
+
+            let payload = if event_type == "workflow_error" {
+                serde_json::json!({"state": "workflow_error", "message": "synthetic"})
+            } else {
+                serde_json::json!({"state": "not_run", "reason": "synthetic"})
+            };
+            let payload_json = String::from_utf8(canonical_json(&payload).unwrap()).unwrap();
+            let payload_digest = canonical_digest(&payload).unwrap();
+            store
+                .connection
+                .execute(
+                    "INSERT INTO verifier_plan_run_events
+                     (event_id, run_id, ordinal, invocation_id, event_type,
+                      payload_json, payload_digest)
+                     VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)",
+                    params![
+                        format!("pev_{}", uuid::Uuid::now_v7()),
+                        run_id,
+                        invocation_id,
+                        event_type,
+                        payload_json,
+                        payload_digest.as_str()
+                    ],
+                )
+                .unwrap();
+
+            assert!(
+                store.load_verifier_plan_run(&run_id).is_err(),
+                "tracked history with {event_type} and no start/fail-fast predecessor must be rejected"
+            );
+        }
+    }
+
 }
