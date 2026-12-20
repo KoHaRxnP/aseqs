@@ -491,6 +491,41 @@ WHEN EXISTS (
 BEGIN SELECT RAISE(ABORT, 'finalized verifier plan run cannot be recovered'); END;
 "#,
     ),
+    (
+        15,
+        r#"
+CREATE TABLE verifier_plan_invocation_starts (
+    start_id TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+    invocation_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(run_id, ordinal),
+    FOREIGN KEY(run_id) REFERENCES verifier_plan_runs(run_id)
+);
+CREATE TRIGGER verifier_plan_invocation_starts_no_update
+BEFORE UPDATE ON verifier_plan_invocation_starts
+BEGIN SELECT RAISE(ABORT, 'append-only verifier invocation start ledger'); END;
+CREATE TRIGGER verifier_plan_invocation_starts_no_delete
+BEFORE DELETE ON verifier_plan_invocation_starts
+BEGIN SELECT RAISE(ABORT, 'append-only verifier invocation start ledger'); END;
+CREATE TRIGGER verifier_plan_invocation_starts_no_insert_after_recovery
+BEFORE INSERT ON verifier_plan_invocation_starts
+WHEN EXISTS (
+    SELECT 1 FROM verifier_plan_run_recoveries WHERE run_id = NEW.run_id
+)
+BEGIN SELECT RAISE(ABORT, 'verifier plan run has an interruption checkpoint'); END;
+CREATE TRIGGER verifier_plan_invocation_starts_no_insert_after_finalization
+BEFORE INSERT ON verifier_plan_invocation_starts
+WHEN EXISTS (
+    SELECT 1 FROM verifier_plan_run_events
+    WHERE run_id = NEW.run_id AND event_type = 'finalized'
+)
+BEGIN SELECT RAISE(ABORT, 'verifier plan run is already finalized'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -858,6 +893,15 @@ pub struct VerifierPlanRunInvocationEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredVerifierPlanInvocationStart {
+    pub start_id: String,
+    pub ordinal: u64,
+    pub invocation_id: String,
+    pub payload: serde_json::Value,
+    pub payload_digest: ContentDigest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredVerifierPlanRunRecovery {
     pub recovery_id: String,
     pub next_ordinal: u64,
@@ -877,6 +921,7 @@ pub struct StoredVerifierPlanRun {
     pub revision_id: RevisionId,
     pub materialization_digest: ContentDigest,
     pub events: Vec<StoredVerifierPlanRunEvent>,
+    pub invocation_starts: Vec<StoredVerifierPlanInvocationStart>,
     pub finalized: bool,
     pub recovery: Option<StoredVerifierPlanRunRecovery>,
 }
@@ -2805,6 +2850,72 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Durably record that the coordinator has begun processing an invocation.
+    /// This is committed before workflow setup or process launch, so an
+    /// unfinished start is conservatively treated as having an unknown outcome.
+    pub fn start_verifier_plan_run_invocation(
+        &mut self,
+        run_id: &str,
+        ordinal: u64,
+        invocation_id: &str,
+    ) -> Result<StoredVerifierPlanInvocationStart, StoreError> {
+        validate_prefixed_uuid(run_id, "vpr")?;
+        validate_prefixed_uuid(invocation_id, "vin")?;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let plan_json: String = tx.query_row(
+            "SELECT plan_json FROM verifier_plan_runs WHERE run_id = ?1",
+            params![run_id],
+            |row| row.get(0),
+        ).optional()?.ok_or(StoreError::InvalidInput("unknown verifier plan run"))?;
+        let plan: serde_json::Value = serde_json::from_str(&plan_json)?;
+        let invocations = plan.get("invocations").and_then(serde_json::Value::as_array)
+            .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
+        let index = usize::try_from(ordinal)
+            .map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds platform range"))?;
+        if invocations.get(index).and_then(|item| item.get("id"))
+            .and_then(serde_json::Value::as_str) != Some(invocation_id) {
+            return Err(StoreError::InvalidInput("invocation start does not match declared plan order"));
+        }
+        let terminal_count: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND ordinal IS NOT NULL",
+            params![run_id], |row| row.get(0),
+        )?;
+        let start_count: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM verifier_plan_invocation_starts WHERE run_id = ?1",
+            params![run_id], |row| row.get(0),
+        )?;
+        let finalized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
+             WHERE run_id = ?1 AND event_type = 'finalized')",
+            params![run_id], |row| row.get(0),
+        )?;
+        if finalized || ordinal != terminal_count || start_count != terminal_count {
+            return Err(StoreError::InvalidInput("invocation start is out of order or another invocation is unresolved"));
+        }
+        let payload = serde_json::json!({
+            "status": "invocation_started",
+            "ordinal": ordinal,
+            "invocation_id": invocation_id
+        });
+        let payload_json = String::from_utf8(canonical_json(&payload)?)
+            .map_err(|_| StoreError::InvalidInput("invocation start JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(&payload)?;
+        let start_id = format!("pvs_{}", uuid::Uuid::now_v7());
+        tx.execute(
+            "INSERT INTO verifier_plan_invocation_starts
+             (start_id, run_id, ordinal, invocation_id, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![start_id, run_id, i64::try_from(ordinal)
+                .map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds SQLite range"))?,
+                invocation_id, payload_json, payload_digest.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(StoredVerifierPlanInvocationStart {
+            start_id, ordinal, invocation_id: invocation_id.to_owned(), payload, payload_digest
+        })
+    }
+
     /// Append one ordered invocation result. Completed events must bind an
     /// already-persisted verifier execution and its Evidence.
     pub fn append_verifier_plan_run_invocation(
@@ -2883,6 +2994,21 @@ impl SqliteStore {
             return Err(StoreError::InvalidInput(
                 "invocation events must be appended in declared order",
             ));
+        }
+        let started: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM verifier_plan_invocation_starts
+             WHERE run_id = ?1 AND ordinal = ?2 AND invocation_id = ?3)",
+            params![run_id, i64::try_from(ordinal).map_err(|_| StoreError::InvalidInput(
+                "invocation ordinal exceeds SQLite range"
+            ))?, invocation_id],
+            |row| row.get(0),
+        )?;
+        if matches!(event_type, VerifierPlanRunEventType::Completed | VerifierPlanRunEventType::WorkflowError)
+            && !started {
+            return Err(StoreError::InvalidInput("invocation result has no durable start record"));
+        }
+        if event_type == VerifierPlanRunEventType::NotRun && started {
+            return Err(StoreError::InvalidInput("not-run invocation unexpectedly has a start record"));
         }
         let finalized: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
@@ -3361,6 +3487,71 @@ impl SqliteStore {
             ));
         }
         let finalized = finalized_count == 1;
+        let mut invocation_starts = Vec::new();
+        {
+            let mut statement = self.connection.prepare(
+                "SELECT start_id, ordinal, invocation_id, payload_json, payload_digest
+                 FROM verifier_plan_invocation_starts WHERE run_id = ?1 ORDER BY ordinal"
+            )?;
+            let rows = statement.query_map(params![run_id], |row| Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            )))?;
+            let terminal_events = events.iter().filter(|event| event.ordinal.is_some())
+                .map(|event| (event.ordinal.unwrap(), event.invocation_id.as_deref(), event.event_type))
+                .collect::<Vec<_>>();
+            let mut expected_start_ordinal = 0_u64;
+            for row in rows {
+                let (start_id, ordinal, invocation_id, payload_json, digest) = row?;
+                validate_prefixed_uuid(&start_id, "pvs")?;
+                let ordinal = u64::try_from(ordinal)
+                    .map_err(|_| StoreError::InvalidInput("stored invocation start ordinal is invalid"))?;
+                if ordinal != expected_start_ordinal {
+                    return Err(StoreError::InvalidInput("stored invocation start order is invalid"));
+                }
+                let expected_id = plan.get("invocations").and_then(serde_json::Value::as_array)
+                    .and_then(|items| usize::try_from(ordinal).ok().and_then(|i| items.get(i)))
+                    .and_then(|item| item.get("id")).and_then(serde_json::Value::as_str);
+                if expected_id != Some(invocation_id.as_str()) {
+                    return Err(StoreError::InvalidInput("stored invocation start does not match the declared plan"));
+                }
+                let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+                let payload_digest = canonical_digest(&payload)?;
+                if payload_digest.as_str() != digest
+                    || payload.get("status").and_then(serde_json::Value::as_str) != Some("invocation_started")
+                    || payload.get("ordinal").and_then(serde_json::Value::as_u64) != Some(ordinal)
+                    || payload.get("invocation_id").and_then(serde_json::Value::as_str) != Some(invocation_id.as_str()) {
+                    return Err(StoreError::InvalidInput("stored invocation start payload is invalid"));
+                }
+                if let Some((_, terminal_id, terminal_type)) = terminal_events.iter().find(|(o, _, _)| *o == ordinal) {
+                    if *terminal_id != Some(invocation_id.as_str())
+                        || *terminal_type == VerifierPlanRunEventType::NotRun {
+                        return Err(StoreError::InvalidInput("stored invocation start conflicts with its terminal event"));
+                    }
+                } else if ordinal != expected_ordinal {
+                    return Err(StoreError::InvalidInput("stored invocation start has no terminal event at the next ordinal"));
+                }
+                invocation_starts.push(StoredVerifierPlanInvocationStart {
+                    start_id, ordinal, invocation_id, payload, payload_digest
+                });
+                expected_start_ordinal += 1;
+            }
+        }
+        let has_start_ledger = !invocation_starts.is_empty();
+        if has_start_ledger {
+            for event in events.iter().filter(|event| event.ordinal.is_some()) {
+                let started = invocation_starts.iter().any(|start| Some(start.ordinal) == event.ordinal);
+                if matches!(event.event_type, VerifierPlanRunEventType::Completed | VerifierPlanRunEventType::WorkflowError) && !started {
+                    return Err(StoreError::InvalidInput("terminal invocation event has no durable start record"));
+                }
+                if event.event_type == VerifierPlanRunEventType::NotRun && started {
+                    return Err(StoreError::InvalidInput("not-run invocation has a durable start record"));
+                }
+            }
+        }
         let recovery_row: Option<(String, i64, Option<String>, i64, String, String)> = self
             .connection
             .query_row(
@@ -3479,6 +3670,7 @@ impl SqliteStore {
                 StoreError::InvalidInput("stored plan materialization digest is invalid")
             })?,
             events,
+            invocation_starts,
             finalized,
             recovery,
         }))
