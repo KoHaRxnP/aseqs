@@ -551,7 +551,6 @@ ADD COLUMN evaluator_contract TEXT NOT NULL DEFAULT 'aseqs-evaluator/v1'
 CHECK(length(trim(evaluator_contract)) > 0);
 "#,
     ),
-
     (
         18,
         r#"
@@ -585,7 +584,7 @@ CREATE TRIGGER incident_events_no_delete BEFORE DELETE ON incident_events
 BEGIN SELECT RAISE(ABORT, 'append-only incident event ledger'); END;
 "#,
     ),
- ];
+];
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -5185,7 +5184,9 @@ impl SqliteStore {
         event: &crate::incident::IncidentEvent,
         alert: &crate::alerts::QualityAlert,
     ) -> Result<crate::incident::IncidentProjection, StoreError> {
-        use crate::incident::{IncidentEventAction, IncidentStatus, alert_fingerprint, project_incident};
+        use crate::incident::{
+            IncidentEventAction, IncidentStatus, alert_fingerprint, project_incident,
+        };
 
         let fingerprint = alert_fingerprint(alert)?;
         if fingerprint != event.alert_fingerprint {
@@ -5294,18 +5295,18 @@ impl SqliteStore {
              WHERE project_id = ?1 AND sequence = 0
              ORDER BY inserted_sequence",
         )?;
-        let rows = statement.query_map(params![project_id.as_str()], |row| {
-            row.get::<_, String>(0)
-        })?;
+        let rows =
+            statement.query_map(params![project_id.as_str()], |row| row.get::<_, String>(0))?;
         let ids = rows.collect::<Result<Vec<_>, _>>()?;
         drop(statement);
 
         let mut incidents = Vec::with_capacity(ids.len());
         for id in ids {
-            let projection = load_incident_projection(&self.connection, &id)?
-                .ok_or_else(|| StoreError::IncidentIntegrity(
+            let projection = load_incident_projection(&self.connection, &id)?.ok_or_else(|| {
+                StoreError::IncidentIntegrity(
                     "first event disappeared while listing incidents".to_owned(),
-                ))?;
+                )
+            })?;
             if &projection.project_id != project_id {
                 return Err(StoreError::IncidentIntegrity(
                     "incident project differs from its query scope".to_owned(),
@@ -5426,8 +5427,16 @@ fn load_incident_events(
 
     let mut events = Vec::new();
     for row in rows {
-        let (sequence, event_id, project_id, fingerprint, event_json, event_digest,
-             alert_json, alert_digest) = row?;
+        let (
+            sequence,
+            event_id,
+            project_id,
+            fingerprint,
+            event_json,
+            event_digest,
+            alert_json,
+            alert_digest,
+        ) = row?;
         let expected_sequence = i64::try_from(events.len())
             .map_err(|_| StoreError::IncidentIntegrity("event sequence overflow".to_owned()))?;
         if sequence != expected_sequence {
@@ -5437,8 +5446,7 @@ fn load_incident_events(
         }
 
         let event: crate::incident::IncidentEvent = serde_json::from_str(&event_json)?;
-        if String::from_utf8(canonical_json(&event)?).ok().as_deref()
-            != Some(event_json.as_str())
+        if String::from_utf8(canonical_json(&event)?).ok().as_deref() != Some(event_json.as_str())
             || canonical_digest(&event)?.as_str() != event_digest
             || event.event_id != event_id
             || event.incident_id != incident_id
@@ -5451,8 +5459,7 @@ fn load_incident_events(
         }
 
         let alert: crate::alerts::QualityAlert = serde_json::from_str(&alert_json)?;
-        if String::from_utf8(canonical_json(&alert)?).ok().as_deref()
-            != Some(alert_json.as_str())
+        if String::from_utf8(canonical_json(&alert)?).ok().as_deref() != Some(alert_json.as_str())
             || canonical_digest(&alert)?.as_str() != alert_digest
             || crate::incident::alert_fingerprint(&alert)? != event.alert_fingerprint
         {

@@ -84,13 +84,12 @@ pub fn evaluate_quality_alerts(
         if failure.failed_assessment_count < policy.recurring_failure_threshold {
             continue;
         }
-        let severity = if failure.consecutive_failed_assessments
-            >= policy.consecutive_failure_threshold
-        {
-            QualityAlertSeverity::Critical
-        } else {
-            QualityAlertSeverity::Warning
-        };
+        let severity =
+            if failure.consecutive_failed_assessments >= policy.consecutive_failure_threshold {
+                QualityAlertSeverity::Critical
+            } else {
+                QualityAlertSeverity::Warning
+            };
         alerts.push(QualityAlert {
             severity,
             kind: QualityAlertKind::RecurringObligationFailure {
@@ -103,9 +102,7 @@ pub fn evaluate_quality_alerts(
         });
     }
 
-    if policy.alert_on_sustained_regression
-        && trend.pattern == TrendPattern::SustainedRegression
-    {
+    if policy.alert_on_sustained_regression && trend.pattern == TrendPattern::SustainedRegression {
         alerts.push(QualityAlert {
             severity: QualityAlertSeverity::Critical,
             kind: QualityAlertKind::SustainedRegression,
@@ -147,10 +144,7 @@ mod tests {
 
     fn trend() -> QualityTrend {
         QualityTrend {
-            project_id: ProjectId::parse(
-                "prj_018f1f2a-7b3c-7abc-8def-0123456789ab",
-            )
-            .unwrap(),
+            project_id: ProjectId::parse("prj_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap(),
             observations: vec![],
             transitions: vec![TrendTransition {
                 before_assessment_id: "ast_before".into(),
@@ -208,8 +202,10 @@ mod tests {
             ..QualityAlertPolicy::default()
         };
         let alerts = evaluate_quality_alerts(&trend(), &policy).unwrap();
-        assert!(alerts
-            .iter()
-            .all(|alert| !matches!(alert.kind, QualityAlertKind::SustainedRegression)));
+        assert!(
+            alerts
+                .iter()
+                .all(|alert| !matches!(alert.kind, QualityAlertKind::SustainedRegression))
+        );
     }
 }
