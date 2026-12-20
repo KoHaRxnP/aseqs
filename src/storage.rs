@@ -5023,7 +5023,7 @@ impl SqliteStore {
         Ok(stored)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn replace_verifier_plan_event_payload_for_test(
         &self,
         event_id: &str,
