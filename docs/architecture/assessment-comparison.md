@@ -212,27 +212,34 @@ incident identity. The observation ledger records detections; it does not send
 notifications or prove that an operator received an alert.
 
 
-## Notification planning boundary
+## Notification planning and delivery
 
 The notification module converts an immutable alert observation plus an explicit
 notification policy into deterministic, provider-neutral delivery intents.
 Severity filtering and destination ordering are deterministic. Intent identity
-is derived from the observation ID and destination ID, so retrying planning for
-the same pair produces the same identity. The envelope is versioned and
-digest-bound.
+is derived from the observation ID and stable destination ID. A destination
+configuration change cannot silently create a second logical notification;
+if the same intent ID is presented with different persisted content, enqueueing
+rejects the conflict.
 
 A destination contains only an opaque `endpoint_ref`; credentials and provider
-secrets remain in an external secret/configuration system and must never be
-copied into ASEQS evidence, SQLite payloads, or logs. Channel identifiers are
-provider-neutral strings such as `webhook`, `email`, or `slack`.
+secrets must remain in an external secret/configuration system and must never
+be copied into ASEQS evidence or logs. Channel identifiers are provider-neutral
+strings such as `webhook`, `email`, or `slack`.
 
-This stage only plans intents. It does not send messages or persist a delivery
-queue. A subsequent durable outbox must atomically enqueue these intents,
-persist append-only delivery attempts, enforce retry/lease rules, and make
-provider adapters idempotent where supported. Notification delivery failures
-must never alter Assessment, Gate, merge, or release decisions. Operators must
-explicitly configure destinations and authorize any external delivery.
+The SQLite outbox and append-only delivery-attempt ledger are implemented in
+migration 20. Enqueueing is idempotent, claims use bounded leases, and retryable
+failures require an explicit retry timestamp. Permanent failures enter a
+dead-letter state. Each completed attempt is persisted atomically with its
+outbox state transition and verified on read.
 
+Delivery is at-least-once, not exactly-once. A worker may lose its lease after
+a provider accepts a request but before ASEQS records success. Provider
+adapters should use the stable intent digest as an idempotency key whenever
+supported. The current implementation provides persistence and worker
+coordination APIs only; it does not make network requests, resolve secrets, or
+authorize external delivery. Notification outcomes cannot affect Assessment,
+Gate, merge, or release decisions.
 
 ## Durable notification outbox and delivery attempts
 
