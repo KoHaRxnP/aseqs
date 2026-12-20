@@ -3094,7 +3094,12 @@ impl SqliteStore {
         execution: &VerifierExecution,
         evidence: &Evidence,
     ) -> Result<ContentDigest, StoreError> {
-        self.append_verifier_execution_evidence_inner(artifacts, execution, evidence, None)
+        self.append_verifier_execution_evidence_inner(
+            artifacts,
+            execution,
+            evidence,
+            None,
+        )
     }
 
     pub fn append_verifier_execution_evidence_for_plan(
@@ -3106,7 +3111,10 @@ impl SqliteStore {
         workflow_payload: &serde_json::Value,
     ) -> Result<ContentDigest, StoreError> {
         self.append_verifier_execution_evidence_inner(
-            artifacts, execution, evidence, Some((binding, workflow_payload)),
+            artifacts,
+            execution,
+            evidence,
+            Some((binding, workflow_payload)),
         )
     }
 
@@ -3291,7 +3299,9 @@ impl SqliteStore {
                     "completed plan event has no execution",
                 ))?;
             let payload_execution_value = serde_json::to_value(execution)?;
-            let payload_evidence_id = workflow.get("evidence_id").and_then(serde_json::Value::as_str);
+            let payload_evidence_id = workflow
+                .get("evidence_id")
+                .and_then(serde_json::Value::as_str);
             let payload_execution_digest = workflow
                 .get("evidence_payload_digest")
                 .and_then(serde_json::Value::as_str);
@@ -3334,8 +3344,9 @@ impl SqliteStore {
                 .get("invocations")
                 .and_then(serde_json::Value::as_array)
                 .ok_or(StoreError::InvalidInput("stored verifier plan is invalid"))?;
-            let index = usize::try_from(binding.ordinal)
-                .map_err(|_| StoreError::InvalidInput("invocation ordinal exceeds platform range"))?;
+            let index = usize::try_from(binding.ordinal).map_err(|_| {
+                StoreError::InvalidInput("invocation ordinal exceeds platform range")
+            })?;
             if invocations
                 .get(index)
                 .and_then(|item| item.get("id"))
@@ -3349,7 +3360,8 @@ impl SqliteStore {
             let existing_count: u64 = tx.query_row(
                 "SELECT COUNT(*) FROM verifier_plan_run_events
                  WHERE run_id = ?1 AND ordinal IS NOT NULL",
-                params![binding.run_id], |row| row.get(0),
+                params![binding.run_id],
+                |row| row.get(0),
             )?;
             let finalized: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
