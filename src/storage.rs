@@ -3700,11 +3700,9 @@ impl SqliteStore {
                 .ok_or(StoreError::InvalidInput(
                     "completed plan event has no workflow payload",
                 ))?;
-            let event_execution = workflow
-                .get("execution")
-                .ok_or(StoreError::InvalidInput(
-                    "completed plan event has no execution payload",
-                ))?;
+            let event_execution = workflow.get("execution").ok_or(StoreError::InvalidInput(
+                "completed plan event has no execution payload",
+            ))?;
             let event_execution_digest = workflow
                 .get("evidence_payload_digest")
                 .and_then(serde_json::Value::as_str);
@@ -4420,8 +4418,7 @@ impl SqliteStore {
                 EvidenceOutcome::Inconclusive
             }
         };
-        let scope_mismatch = execution.contract_version
-            >= DETERMINISTIC_VERIFIER_CONTRACT_VERSION
+        let scope_mismatch = execution.contract_version >= DETERMINISTIC_VERIFIER_CONTRACT_VERSION
             && (evidence.activity_id != execution.activity_id
                 || evidence.obligation_ids != execution.obligation_ids);
         if evidence.project_id != execution.project_id
