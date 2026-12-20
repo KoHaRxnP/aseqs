@@ -563,7 +563,8 @@ mod tests {
                 .unwrap(),
                 input_digest: ContentDigest::parse(
                     "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                ).unwrap(),
+                )
+                .unwrap(),
                 output_digest: ContentDigest::parse(
                     "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
                 ).unwrap(),
