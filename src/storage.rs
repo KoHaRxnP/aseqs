@@ -2906,12 +2906,14 @@ impl SqliteStore {
         )?;
         let start_count: u64 = tx.query_row(
             "SELECT COUNT(*) FROM verifier_plan_invocation_starts WHERE run_id = ?1",
-            params![run_id], |row| row.get(0),
+            params![run_id],
+            |row| row.get(0),
         )?;
         let finalized: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM verifier_plan_run_events
              WHERE run_id = ?1 AND event_type = 'finalized')",
-            params![run_id], |row| row.get(0),
+            params![run_id],
+            |row| row.get(0),
         )?;
         if finalized || ordinal != terminal_count || start_count != terminal_count {
             return Err(StoreError::InvalidInput(
@@ -2948,7 +2950,7 @@ impl SqliteStore {
             ordinal,
             invocation_id: invocation_id.to_owned(),
             payload,
-            payload_digest
+            payload_digest,
         })
     }
 
@@ -3618,7 +3620,7 @@ impl SqliteStore {
                     ordinal,
                     invocation_id,
                     payload,
-                    payload_digest
+                    payload_digest,
                 });
                 expected_start_ordinal += 1;
             }
