@@ -293,6 +293,18 @@ pub struct NotificationDeliveryClaim {
     pub attempt_number: u32,
 }
 
+/// Immutable record that a worker claimed a delivery attempt. It is persisted
+/// before the claim is returned, so process crashes remain visible in history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryStart {
+    pub start_id: String,
+    pub intent_id: ContentDigest,
+    pub attempt_number: u32,
+    pub started_at_unix_seconds: u64,
+    pub lease_owner: String,
+    pub lease_until_unix_seconds: u64,
+}
+
 /// Immutable record of a completed delivery attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationDeliveryAttempt {

@@ -227,11 +227,14 @@ secrets must remain in an external secret/configuration system and must never
 be copied into ASEQS evidence or logs. Channel identifiers are provider-neutral
 strings such as `webhook`, `email`, or `slack`.
 
-The SQLite outbox and append-only delivery-attempt ledger are implemented in
-migration 20. Enqueueing is idempotent, claims use bounded leases, and retryable
+The SQLite outbox and append-only delivery-start and delivery-completion ledgers
+are implemented in migrations 20–21. Every claim is recorded before it is
+returned to a worker, so expired leases and crashed workers remain visible as
+incomplete attempts. Each reclaimed lease receives a new attempt ordinal.
+Enqueueing is idempotent, claims use bounded leases, and retryable
 failures require an explicit retry timestamp. Permanent failures enter a
 dead-letter state. Each completed attempt is persisted atomically with its
-outbox state transition and verified on read.
+outbox state transition and verified against its immutable start record on write.
 
 Delivery is at-least-once, not exactly-once. A worker may lose its lease after
 a provider accepts a request but before ASEQS records success. Provider

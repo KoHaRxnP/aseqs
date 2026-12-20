@@ -661,6 +661,30 @@ BEFORE DELETE ON notification_delivery_attempts
 BEGIN SELECT RAISE(ABORT, 'append-only notification delivery attempts'); END;
 "#,
     ),
+    (
+        21,
+        r#"
+CREATE TABLE notification_delivery_starts (
+    start_id TEXT NOT NULL UNIQUE,
+    intent_id TEXT NOT NULL,
+    attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+    started_at INTEGER NOT NULL CHECK(started_at >= 0),
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(intent_id, attempt_number),
+    FOREIGN KEY(intent_id) REFERENCES notification_outbox(intent_id)
+);
+CREATE INDEX notification_delivery_starts_intent
+    ON notification_delivery_starts(intent_id, attempt_number);
+CREATE TRIGGER notification_delivery_starts_no_update
+BEFORE UPDATE ON notification_delivery_starts
+BEGIN SELECT RAISE(ABORT, 'append-only notification delivery starts'); END;
+CREATE TRIGGER notification_delivery_starts_no_delete
+BEFORE DELETE ON notification_delivery_starts
+BEGIN SELECT RAISE(ABORT, 'append-only notification delivery starts'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -5749,16 +5773,47 @@ impl SqliteStore {
 
         let lease_token = format!("nls_{}", uuid::Uuid::now_v7());
         let lease_until = now_unix_seconds + lease_seconds;
+        let attempt_number = u32::try_from(attempt_count + 1)
+            .map_err(|_| StoreError::InvalidInput("notification attempt count overflow"))?;
+        let start = crate::notification::NotificationDeliveryStart {
+            start_id: format!("nst_{}", uuid::Uuid::now_v7()),
+            intent_id: intent.intent_id.clone(),
+            attempt_number,
+            started_at_unix_seconds: now_unix_seconds,
+            lease_owner: worker_id.to_owned(),
+            lease_until_unix_seconds: lease_until,
+        };
+        let start_payload = String::from_utf8(canonical_json(&start)?)
+            .map_err(|_| StoreError::InvalidInput("notification start JSON must be UTF-8"))?;
+        let start_digest = canonical_digest(&start)?;
+        tx.execute(
+            "INSERT INTO notification_delivery_starts
+             (start_id, intent_id, attempt_number, started_at, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                start.start_id,
+                start.intent_id.as_str(),
+                start.attempt_number,
+                start.started_at_unix_seconds as i64,
+                start_payload,
+                start_digest.as_str()
+            ],
+        )?;
         tx.execute(
             "UPDATE notification_outbox
-             SET status = 'leased', lease_token = ?1, lease_owner = ?2, lease_until = ?3
-             WHERE intent_id = ?4",
-            params![lease_token, worker_id, lease_until as i64, intent_id],
+             SET status = 'leased', attempt_count = ?1,
+                 lease_token = ?2, lease_owner = ?3, lease_until = ?4
+             WHERE intent_id = ?5",
+            params![
+                attempt_number,
+                lease_token,
+                worker_id,
+                lease_until as i64,
+                intent_id
+            ],
         )?;
         tx.commit()?;
 
-        let attempt_number = u32::try_from(attempt_count + 1)
-            .map_err(|_| StoreError::InvalidInput("notification attempt count overflow"))?;
         Ok(Some(crate::notification::NotificationDeliveryClaim {
             claimed_at_unix_seconds: now_unix_seconds,
             intent,
@@ -5857,10 +5912,38 @@ impl SqliteStore {
             ));
         };
         if lease_token != claim.lease_token
-            || u32::try_from(attempt_count + 1).ok() != Some(claim.attempt_number)
+            || u32::try_from(attempt_count).ok() != Some(claim.attempt_number)
         {
             return Err(StoreError::InvalidInput(
                 "notification lease token or attempt number is stale",
+            ));
+        }
+        let start_row: Option<(String, String)> = tx
+            .query_row(
+                "SELECT payload_json, payload_digest FROM notification_delivery_starts
+                 WHERE intent_id = ?1 AND attempt_number = ?2",
+                params![claim.intent.intent_id.as_str(), claim.attempt_number],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((start_json, start_digest)) = start_row else {
+            return Err(StoreError::InvalidInput(
+                "notification delivery start record is missing",
+            ));
+        };
+        let start: crate::notification::NotificationDeliveryStart =
+            serde_json::from_str(&start_json)?;
+        if String::from_utf8(canonical_json(&start)?).ok().as_deref()
+            != Some(start_json.as_str())
+            || canonical_digest(&start)?.as_str() != start_digest
+            || start.intent_id != claim.intent.intent_id
+            || start.attempt_number != claim.attempt_number
+            || start.started_at_unix_seconds != claim.claimed_at_unix_seconds
+            || start.lease_owner != claim.lease_owner
+            || start.lease_until_unix_seconds != claim.lease_until_unix_seconds
+        {
+            return Err(StoreError::InvalidInput(
+                "notification delivery start record integrity check failed",
             ));
         }
 
@@ -5952,6 +6035,46 @@ impl SqliteStore {
             attempts.push(attempt);
         }
         Ok(attempts)
+    }
+
+    /// Load the append-only record of every claimed delivery attempt, including
+    /// attempts whose workers exited before recording a completion.
+    pub fn list_notification_delivery_starts(
+        &self,
+        intent_id: &ContentDigest,
+    ) -> Result<Vec<crate::notification::NotificationDeliveryStart>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT start_id, attempt_number, payload_json, payload_digest
+             FROM notification_delivery_starts WHERE intent_id = ?1
+             ORDER BY attempt_number ASC",
+        )?;
+        let rows = statement.query_map(params![intent_id.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut starts = Vec::new();
+        for row in rows {
+            let (start_id, ordinal, payload_json, payload_digest) = row?;
+            let start: crate::notification::NotificationDeliveryStart =
+                serde_json::from_str(&payload_json)?;
+            if start.attempt_number as i64 != ordinal
+                || String::from_utf8(canonical_json(&start)?).ok().as_deref()
+                    != Some(payload_json.as_str())
+                || canonical_digest(&start)?.as_str() != payload_digest
+                || start.intent_id != *intent_id
+                || start.start_id != start_id
+            {
+                return Err(StoreError::InvalidInput(
+                    "notification delivery start integrity check failed",
+                ));
+            }
+            starts.push(start);
+        }
+        Ok(starts)
     }
 
     pub fn schema_version(&self) -> Result<i64, StoreError> {
@@ -6939,7 +7062,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 20);
+        assert_eq!(store.schema_version().unwrap(), 21);
     }
 
     #[test]
@@ -8681,6 +8804,16 @@ mod tests {
         );
         let history = store.load_artifact_retirement_events(&digest).unwrap();
         assert_eq!(history.len(), 2);
+        assert_eq!(history[0].attempt_number, 2);
+        assert_eq!(history[1].attempt_number, 3);
+        let starts = store
+            .list_notification_delivery_starts(&intents[0].intent_id)
+            .unwrap();
+        assert_eq!(starts.len(), 3);
+        assert_eq!(
+            starts.iter().map(|start| start.attempt_number).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
         assert_eq!(history[0].state, ArtifactRetirementState::CandidateRecorded);
         assert_eq!(history[1], authorized);
         assert!(artifacts.object_path(&digest).unwrap().exists());
@@ -9561,7 +9694,7 @@ mod tests {
             .claim_notification_delivery("worker-b", 15, 5)
             .unwrap()
             .unwrap();
-        assert_eq!(reclaimed.attempt_number, 1);
+        assert_eq!(reclaimed.attempt_number, 2);
         assert!(
             store
                 .complete_notification_delivery(
@@ -9596,7 +9729,7 @@ mod tests {
             .claim_notification_delivery("worker-b", 20, 5)
             .unwrap()
             .unwrap();
-        assert_eq!(second.attempt_number, 2);
+        assert_eq!(second.attempt_number, 3);
         store
             .complete_notification_delivery(
                 &second,
@@ -9636,6 +9769,15 @@ mod tests {
                 .execute(
                     "UPDATE notification_delivery_attempts
                      SET outcome = 'delivered' WHERE intent_id = ?1",
+                    params![intents[0].intent_id.as_str()],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM notification_delivery_starts WHERE intent_id = ?1",
                     params![intents[0].intent_id.as_str()],
                 )
                 .is_err()
