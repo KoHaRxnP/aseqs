@@ -7326,4 +7326,149 @@ mod tests {
             );
         }
     }
+
+
+    fn create_tracked_plan_run_for_recovery_test(
+        store: &mut SqliteStore,
+        artifacts: &ArtifactStore,
+        invocation_count: usize,
+    ) -> (String, Vec<String>) {
+        let (project, revision, materialization) =
+            register_materialized_test_revision(store, artifacts);
+        let run_id = format!("vpr_{}", uuid::Uuid::now_v7());
+        let plan_id = format!("vpl_{}", uuid::Uuid::now_v7());
+        let invocation_ids = (0..invocation_count)
+            .map(|_| format!("vin_{}", uuid::Uuid::now_v7()))
+            .collect::<Vec<_>>();
+        let plan = serde_json::json!({
+            "id": plan_id,
+            "stop_on_non_pass": true,
+            "invocations": invocation_ids.iter().map(|id| serde_json::json!({"id": id})).collect::<Vec<_>>()
+        });
+        let plan_json = String::from_utf8(canonical_json(&plan).unwrap()).unwrap();
+        let plan_digest = canonical_digest(&plan).unwrap();
+        store
+            .start_verifier_plan_run(
+                &run_id,
+                &plan_json,
+                &project,
+                &revision,
+                &materialization,
+                &plan_digest,
+            )
+            .unwrap();
+        (run_id, invocation_ids)
+    }
+
+    #[test]
+    fn recovery_checkpoint_blocks_later_invocation_start_records() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 1);
+
+        let recovery = store
+            .record_verifier_plan_run_interruption(&run_id, "operator inspection")
+            .unwrap();
+        assert_eq!(recovery.next_ordinal, 0);
+        assert_eq!(recovery.next_invocation_started, Some(false));
+
+        assert!(
+            store
+                .start_verifier_plan_run_invocation(&run_id, 0, &invocation_ids[0])
+                .is_err(),
+            "a recovery checkpoint must prevent any later invocation start"
+        );
+        let start_count: i64 = store
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM verifier_plan_invocation_starts WHERE run_id = ?1",
+                params![run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(start_count, 0);
+        let loaded = store.load_verifier_plan_run(&run_id).unwrap().unwrap();
+        assert_eq!(loaded.recovery.unwrap().next_invocation_started, Some(false));
+    }
+
+    #[test]
+    fn recovery_load_rejects_start_ledger_mutation_after_checkpoint() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 1);
+
+        store
+            .start_verifier_plan_run_invocation(&run_id, 0, &invocation_ids[0])
+            .unwrap();
+        let recovery = store
+            .record_verifier_plan_run_interruption(&run_id, "process outcome is unknown")
+            .unwrap();
+        assert_eq!(recovery.next_invocation_started, Some(true));
+        assert!(store.load_verifier_plan_run(&run_id).unwrap().is_some());
+
+        // Simulate out-of-band database damage that bypasses the append-only guard.
+        store
+            .connection
+            .execute_batch("DROP TRIGGER verifier_plan_invocation_starts_no_delete;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "DELETE FROM verifier_plan_invocation_starts
+                 WHERE run_id = ?1 AND ordinal = 0",
+                params![run_id],
+            )
+            .unwrap();
+
+        assert!(
+            store.load_verifier_plan_run(&run_id).is_err(),
+            "recovery must reject a start ledger that no longer agrees with its checkpoint"
+        );
+    }
+
+    #[test]
+    fn recovery_load_rejects_payload_that_disagrees_with_start_ledger() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 1);
+
+        store
+            .start_verifier_plan_run_invocation(&run_id, 0, &invocation_ids[0])
+            .unwrap();
+        let recovery = store
+            .record_verifier_plan_run_interruption(&run_id, "process outcome is unknown")
+            .unwrap();
+        assert_eq!(recovery.next_invocation_started, Some(true));
+
+        // Simulate a self-consistent but semantically forged recovery payload.
+        let mut forged = recovery.payload.clone();
+        forged["next_invocation_started"] = serde_json::Value::Bool(false);
+        let forged_json = String::from_utf8(canonical_json(&forged).unwrap()).unwrap();
+        let forged_digest = canonical_digest(&forged).unwrap();
+        store
+            .connection
+            .execute_batch("DROP TRIGGER verifier_plan_run_recoveries_no_update;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE verifier_plan_run_recoveries
+                 SET payload_json = ?1, payload_digest = ?2
+                 WHERE run_id = ?3",
+                params![forged_json, forged_digest.as_str(), run_id],
+            )
+            .unwrap();
+
+        assert!(
+            store.load_verifier_plan_run(&run_id).is_err(),
+            "recovery payload must agree with the durable invocation start ledger"
+        );
+    }
+
 }
