@@ -5636,10 +5636,8 @@ mod tests {
 
     #[test]
     fn verifier_execution_load_rejects_digest_consistent_evidence_scope_tampering() {
-        let root = std::env::temp_dir().join(format!(
-            "aseqs-verifier-scope-tamper-{}",
-            uuid::Uuid::now_v7()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("aseqs-verifier-scope-tamper-{}", uuid::Uuid::now_v7()));
         let artifacts = ArtifactStore::open(&root).unwrap();
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, revision, materialization) =
