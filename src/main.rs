@@ -100,14 +100,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         "trend" => {
             let arguments = args.collect::<Vec<_>>();
-            if arguments.first().is_some_and(|argument| argument == "--history") {
+            if arguments
+                .first()
+                .is_some_and(|argument| argument == "--history")
+            {
                 let limit = match arguments.as_slice() {
                     [_] => 20,
                     [_, option, value] if option == "--limit" => value.parse::<usize>()?,
                     _ => {
-                        return Err(
-                            "usage: aseqs trend --history [--limit <2..1000>]".into(),
-                        );
+                        return Err("usage: aseqs trend --history [--limit <2..1000>]".into());
                     }
                 };
                 trend_history(limit)
