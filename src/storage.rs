@@ -5239,12 +5239,12 @@ impl SqliteStore {
             let incident_ids = rows.collect::<Result<Vec<_>, _>>()?;
             drop(statement);
             for incident_id in incident_ids {
-                if let Some(projection) = load_incident_projection(&tx, &incident_id)?
-                    && projection.status != IncidentStatus::Resolved
-                {
-                    return Err(StoreError::InvalidInput(
-                        "an active incident already exists for this alert fingerprint",
-                    ));
+                if let Some(projection) = load_incident_projection(&tx, &incident_id)? {
+                    if projection.status != IncidentStatus::Resolved {
+                        return Err(StoreError::InvalidInput(
+                            "an active incident already exists for this alert fingerprint",
+                        ));
+                    }
                 }
             }
             0
