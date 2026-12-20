@@ -127,8 +127,6 @@ pub fn plan_notification_intents(
             "contract": "aseqs-notification-intent/v1",
             "observation_id": observation.observation_id,
             "destination_id": destination.id,
-            "channel": destination.channel,
-            "endpoint_ref": destination.endpoint_ref,
         });
         let intent_id = canonical_digest(&identity)?;
         intents.push(NotificationIntent {
@@ -237,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn destination_configuration_changes_intent_identity() {
+    fn destination_configuration_change_keeps_logical_intent_identity() {
         let original = plan_notification_intents(&observation(), &policy()).unwrap();
         let mut changed_policy = policy();
         changed_policy.destinations[1].endpoint_ref = "secret://notifications/rotated".into();
@@ -250,7 +248,7 @@ mod tests {
             .iter()
             .find(|item| item.destination_id == "dst_a")
             .unwrap();
-        assert_ne!(original_a.intent_id, changed_a.intent_id);
+        assert_eq!(original_a.intent_id, changed_a.intent_id);
     }
 
     #[test]
