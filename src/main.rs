@@ -265,7 +265,78 @@ fn verifier_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<d
     let run = store
         .load_verifier_plan_run(&run_id)?
         .ok_or_else(|| format!("verifier plan run not found: {run_id}"))?;
-    print_json(&run)?;
+    let invocation_events = run
+        .events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event_type,
+                aseqs::storage::VerifierPlanRunEventType::Completed
+                    | aseqs::storage::VerifierPlanRunEventType::WorkflowError
+                    | aseqs::storage::VerifierPlanRunEventType::NotRun
+            )
+        })
+        .collect::<Vec<_>>();
+    let terminal_ordinals = invocation_events
+        .iter()
+        .filter_map(|event| event.ordinal)
+        .collect::<std::collections::BTreeSet<_>>();
+    let pending_started = run
+        .invocation_starts
+        .iter()
+        .filter(|start| !terminal_ordinals.contains(&start.ordinal))
+        .map(|start| serde_json::json!({
+            "ordinal": start.ordinal,
+            "invocation_id": start.invocation_id
+        }))
+        .collect::<Vec<_>>();
+    let completed = invocation_events
+        .iter()
+        .filter(|event| {
+            event.event_type == aseqs::storage::VerifierPlanRunEventType::Completed
+        })
+        .count();
+    let workflow_errors = invocation_events
+        .iter()
+        .filter(|event| {
+            event.event_type == aseqs::storage::VerifierPlanRunEventType::WorkflowError
+        })
+        .count();
+    let not_run = invocation_events
+        .iter()
+        .filter(|event| {
+            event.event_type == aseqs::storage::VerifierPlanRunEventType::NotRun
+        })
+        .count();
+    let status = if run.finalized {
+        "finalized"
+    } else if run.recovery.is_some() {
+        "recovered_incomplete"
+    } else {
+        "incomplete"
+    };
+    print_json(&serde_json::json!({
+        "status": status,
+        "diagnostics": {
+            "declared_invocation_count": run.plan
+                .get("invocations")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len),
+            "terminal_invocation_count": invocation_events.len(),
+            "completed_count": completed,
+            "workflow_error_count": workflow_errors,
+            "not_run_count": not_run,
+            "pending_started_invocations": pending_started,
+            "recovery": run.recovery.as_ref().map(|recovery| serde_json::json!({
+                "next_ordinal": recovery.next_ordinal,
+                "next_invocation_id": recovery.next_invocation_id,
+                "next_invocation_started": recovery.next_invocation_started,
+                "completed_invocation_count": recovery.completed_invocation_count,
+                "automatic_resume": false
+            }))
+        },
+        "run": run
+    }))?;
     Ok(())
 }
 
