@@ -9867,4 +9867,66 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn notification_outbox_listing_is_secret_free_and_detects_tampering() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, _) = setup(&mut store);
+        let alert = incident_alert();
+        let alert_policy = crate::alerts::QualityAlertPolicy::default();
+        let trend_digest = canonical_digest(&serde_json::json!({
+            "assessment_ids": [],
+            "alert_policy": alert_policy
+        }))
+        .unwrap();
+        let observation = crate::alert_observation::QualityAlertObservation {
+            observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            alert_fingerprint: crate::incident::alert_fingerprint(&alert).unwrap(),
+            trend_digest,
+            assessment_ids: Vec::new(),
+            alert_policy,
+            observed_at_unix_seconds: 10,
+            alert,
+            incident_id: None,
+        };
+        store.record_alert_observation(&observation).unwrap();
+
+        let policy = crate::notification::NotificationPolicy {
+            enabled: true,
+            minimum_severity: crate::alerts::QualityAlertSeverity::Warning,
+            destinations: vec![crate::notification::NotificationDestination {
+                id: "dst_private".to_owned(),
+                channel: "webhook".to_owned(),
+                endpoint_ref: "secret://delivery/private".to_owned(),
+                enabled: true,
+            }],
+        };
+        let intents = crate::notification::plan_notification_intents(&observation, &policy).unwrap();
+        assert_eq!(store.enqueue_notification_intents(&intents, 10).unwrap(), 1);
+
+        let summaries = store.list_notification_outbox(&project, 10).unwrap();
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert_eq!(summary.intent_id, intents[0].intent_id);
+        assert_eq!(summary.channel, "webhook");
+        assert_eq!(summary.destination_id, "dst_private");
+        assert_eq!(summary.status, "pending");
+        assert_eq!(summary.attempt_count, 0);
+        assert_eq!(summary.next_attempt_at_unix_seconds, 10);
+        assert_eq!(summary.delivered_at_unix_seconds, None);
+
+        store
+            .connection
+            .execute(
+                "UPDATE notification_outbox SET payload_json = '{}' WHERE intent_id = ?1",
+                params![intents[0].intent_id.as_str()],
+            )
+            .unwrap();
+        assert!(
+            store.list_notification_outbox(&project, 10).is_err(),
+            "outbox listing must reject payloads that no longer match their digest"
+        );
+    }
+
 }
