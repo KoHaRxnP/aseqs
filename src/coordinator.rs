@@ -734,6 +734,41 @@ mod tests {
             .unwrap();
         assert!(!recovered_run.finalized);
         assert_eq!(recovered_run.recovery, Some(recovery.recovery));
+
+        // A durable start with no terminal event is an unknown in-flight result,
+        // not an invocation that can safely be replayed or marked not_run.
+        let in_flight_run_id = format!("vpr_{}", uuid::Uuid::now_v7());
+        store.start_verifier_plan_run(
+            &in_flight_run_id,
+            &interrupted_json,
+            &project,
+            &revision,
+            &materialization_digest,
+            &interrupted_digest,
+        ).unwrap();
+        store.start_verifier_plan_run_invocation(
+            &in_flight_run_id,
+            0,
+            &interrupted_plan.invocations[0].id,
+        ).unwrap();
+        let in_flight_recovery = recover_interrupted_verifier_plan_run(
+            &mut store,
+            &in_flight_run_id,
+            "simulated termination after invocation start",
+        ).unwrap();
+        assert_eq!(in_flight_recovery.next_ordinal, 0);
+        assert_eq!(
+            in_flight_recovery.next_invocation_id.as_deref(),
+            Some(interrupted_plan.invocations[0].id.as_str())
+        );
+        let in_flight_run = store.load_verifier_plan_run(&in_flight_run_id)
+            .unwrap().unwrap();
+        assert_eq!(in_flight_run.events.len(), 1);
+        assert_eq!(in_flight_run.invocation_starts.len(), 1);
+        assert_eq!(in_flight_run.invocation_starts[0].ordinal, 0);
+        assert!(!in_flight_run.finalized);
+        assert!(in_flight_run.recovery.is_some());
+
         assert!(
             persist_invocation_report(
                 &mut store,
