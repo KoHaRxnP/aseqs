@@ -19,8 +19,8 @@ pub use artifact_store::{
 };
 pub use canonical::*;
 pub use comparison::{
-    AssessmentComparison, AssessmentComparisonSnapshot, ChangeDirection, EvidenceDelta,
-    GateChange, ObligationChange, SupersededEvidenceChange, compare_assessments,
+    AssessmentComparison, AssessmentComparisonSnapshot, ChangeDirection, EvidenceDelta, GateChange,
+    ObligationChange, SupersededEvidenceChange, compare_assessments,
 };
 pub use coordinator::{
     CoordinatorError, InvocationReport, InvocationState, VerifierInvocation, VerifierPlan,
@@ -29,10 +29,10 @@ pub use coordinator::{
 };
 pub use domain::*;
 pub use evaluator::{
-    ASSESSMENT_INPUT_DIGEST_CONTRACT, EVALUATOR_CONTRACT_VERSION, Assessment, EvaluationError,
-    GateDecision, GateState,
-    ObligationResult, ReasonCode, assessment_digest, assessment_input_digest,
-    assessment_input_digest_with_materialization, assessment_input_digest_with_source, evaluate,
+    ASSESSMENT_INPUT_DIGEST_CONTRACT, Assessment, EVALUATOR_CONTRACT_VERSION, EvaluationError,
+    GateDecision, GateState, ObligationResult, ReasonCode, assessment_digest,
+    assessment_input_digest, assessment_input_digest_with_materialization,
+    assessment_input_digest_with_source, evaluate,
 };
 pub use materialization_reader::{
     MaterializationReconstruction, MaterializationReconstructionError,
