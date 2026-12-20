@@ -13,6 +13,7 @@ pub struct QualityAlertObservation {
     pub alert_fingerprint: ContentDigest,
     pub trend_digest: ContentDigest,
     pub assessment_ids: Vec<String>,
+    pub alert_policy: QualityAlertPolicy,
     pub observed_at_unix_seconds: u64,
     pub alert: QualityAlert,
     pub incident_id: Option<String>,

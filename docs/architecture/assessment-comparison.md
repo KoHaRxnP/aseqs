@@ -197,7 +197,7 @@ Assessment, Gate, merge, or release decisions.
 
 Each alert synchronization records an immutable observation containing the
 stable alert fingerprint, full alert snapshot, exact assessment IDs used for
-the trend, a digest binding those IDs and the alert policy, observation time,
+the trend, the alert-policy snapshot and a digest binding those IDs and policy, observation time,
 and the linked incident ID. SQLite enforces append-only storage and a unique
 idempotency key of project + alert fingerprint + trend digest. Re-running sync
 with the same assessment window and policy returns the existing observation;

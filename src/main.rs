@@ -734,6 +734,7 @@ fn incident_sync(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn 
             alert_fingerprint: alert_fingerprint(&alert)?,
             trend_digest: trend_digest.clone(),
             assessment_ids: assessment_ids.clone(),
+            alert_policy: policy.clone(),
             observed_at_unix_seconds,
             alert,
             incident_id: Some(incident_id),

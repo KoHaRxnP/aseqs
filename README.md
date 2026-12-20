@@ -76,8 +76,8 @@ history. The default alert policy can be overridden with a JSON policy file:
 Synchronization opens new incidents and reopens resolved incidents when their
 stable alert fingerprints recur. Existing active incidents are reported without
 adding duplicate lifecycle events. Every synchronization also records an
-immutable alert observation bound to the exact assessment-history window and
-alert-policy digest. Repeating the same synchronization inputs is idempotent;
+immutable alert observation containing the exact assessment-history window,
+the alert-policy snapshot, and its digest. Repeating the same synchronization inputs is idempotent;
 a changed history or policy produces a new observation. Use
 `incident observations` to inspect this history. Actor labels are audit
 metadata supplied by the caller, not authenticated identities.

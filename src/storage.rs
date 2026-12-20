@@ -5376,6 +5376,15 @@ impl SqliteStore {
                 "alert observation fingerprint does not match its alert",
             ));
         }
+        let expected_trend_digest = canonical_digest(&serde_json::json!({
+            "assessment_ids": observation.assessment_ids,
+            "alert_policy": observation.alert_policy
+        }))?;
+        if expected_trend_digest != observation.trend_digest {
+            return Err(StoreError::InvalidInput(
+                "alert observation trend digest does not match its assessment history and policy",
+            ));
+        }
         let mut seen_assessments = std::collections::BTreeSet::new();
         for assessment_id in &observation.assessment_ids {
             validate_prefixed_uuid(assessment_id, "ast")?;
@@ -5436,6 +5445,7 @@ impl SqliteStore {
                 || existing.alert_fingerprint != observation.alert_fingerprint
                 || existing.trend_digest != observation.trend_digest
                 || existing.assessment_ids != observation.assessment_ids
+                || existing.alert_policy != observation.alert_policy
                 || existing.alert != observation.alert
                 || existing.incident_id != observation.incident_id
             {
@@ -5630,6 +5640,10 @@ fn load_alert_observation(
         || observation.alert_fingerprint.as_str() != fingerprint
         || observation.trend_digest.as_str() != trend_digest
         || crate::incident::alert_fingerprint(&observation.alert)? != observation.alert_fingerprint
+        || canonical_digest(&serde_json::json!({
+            "assessment_ids": observation.assessment_ids,
+            "alert_policy": observation.alert_policy
+        }))? != observation.trend_digest
     {
         return Err(StoreError::AlertObservationIntegrity(
             "observation payload does not match its row or digest".to_owned(),
@@ -9012,6 +9026,7 @@ mod tests {
             alert_fingerprint: fingerprint,
             trend_digest,
             assessment_ids: Vec::new(),
+            alert_policy: crate::alerts::QualityAlertPolicy::default(),
             observed_at_unix_seconds: 1_800_000_000,
             alert: alert.clone(),
             incident_id: None,
