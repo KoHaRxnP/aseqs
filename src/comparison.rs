@@ -69,6 +69,8 @@ pub struct EvidenceDelta {
 pub struct AssessmentComparison {
     pub before_assessment_id: String,
     pub after_assessment_id: String,
+    pub project_changed: bool,
+    pub revision_changed: bool,
     pub policy_changed: bool,
     pub evidence_changed: bool,
     pub source_changed: bool,
@@ -207,6 +209,8 @@ pub fn compare_assessments(
     AssessmentComparison {
         before_assessment_id: before.stored.id.clone(),
         after_assessment_id: after.stored.id.clone(),
+        project_changed: before.stored.assessment.project_id != after.stored.assessment.project_id,
+        revision_changed: before.stored.assessment.revision_id != after.stored.assessment.revision_id,
         policy_changed: before.stored.policy_digest != after.stored.policy_digest,
         evidence_changed: !added.is_empty() || !removed.is_empty(),
         source_changed: before.stored.source_digest != after.stored.source_digest,
