@@ -104,7 +104,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 return Err("usage: aseqs trend <assessment-id> <assessment-id>...".into());
             }
             trend(&assessment_ids)
-        }\n        "compare" => {
+        }
+        "compare" => {
             let before_id = args
                 .next()
                 .ok_or("usage: aseqs compare <before-assessment-id> <after-assessment-id>")?;
