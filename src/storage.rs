@@ -5933,8 +5933,7 @@ impl SqliteStore {
         };
         let start: crate::notification::NotificationDeliveryStart =
             serde_json::from_str(&start_json)?;
-        if String::from_utf8(canonical_json(&start)?).ok().as_deref()
-            != Some(start_json.as_str())
+        if String::from_utf8(canonical_json(&start)?).ok().as_deref() != Some(start_json.as_str())
             || canonical_digest(&start)?.as_str() != start_digest
             || start.intent_id != claim.intent.intent_id
             || start.attempt_number != claim.attempt_number
@@ -9742,7 +9741,10 @@ mod tests {
             .unwrap();
         assert_eq!(starts.len(), 3);
         assert_eq!(
-            starts.iter().map(|start| start.attempt_number).collect::<Vec<_>>(),
+            starts
+                .iter()
+                .map(|start| start.attempt_number)
+                .collect::<Vec<_>>(),
             vec![1, 2, 3]
         );
         assert!(matches!(
