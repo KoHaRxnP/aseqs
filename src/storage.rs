@@ -7408,7 +7408,6 @@ mod tests {
         }
     }
 
-
     fn create_tracked_plan_run_for_recovery_test(
         store: &mut SqliteStore,
         artifacts: &ArtifactStore,
