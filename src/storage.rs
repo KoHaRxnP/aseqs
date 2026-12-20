@@ -7608,8 +7608,29 @@ mod tests {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
-        let (run_id, _) = create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 0);
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 1);
+        let invocation_id = &invocation_ids[0];
 
+        store
+            .start_verifier_plan_run_invocation(&run_id, 0, invocation_id)
+            .unwrap();
+        store
+            .append_verifier_plan_run_invocation(
+                &run_id,
+                &VerifierPlanRunInvocationEvent {
+                    ordinal: 0,
+                    invocation_id: invocation_id.clone(),
+                    event_type: VerifierPlanRunEventType::WorkflowError,
+                    payload: serde_json::json!({
+                        "state": "workflow_error",
+                        "message": "synthetic"
+                    }),
+                    execution_id: None,
+                    evidence_id: None,
+                },
+            )
+            .unwrap();
         store
             .finalize_verifier_plan_run(&run_id, &serde_json::json!({"status": "complete"}))
             .unwrap();
@@ -7639,8 +7660,29 @@ mod tests {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let artifacts = ArtifactStore::open(directory.path().join("cas")).unwrap();
-        let (run_id, _) = create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 0);
+        let (run_id, invocation_ids) =
+            create_tracked_plan_run_for_recovery_test(&mut store, &artifacts, 1);
+        let invocation_id = &invocation_ids[0];
 
+        store
+            .start_verifier_plan_run_invocation(&run_id, 0, invocation_id)
+            .unwrap();
+        store
+            .append_verifier_plan_run_invocation(
+                &run_id,
+                &VerifierPlanRunInvocationEvent {
+                    ordinal: 0,
+                    invocation_id: invocation_id.clone(),
+                    event_type: VerifierPlanRunEventType::WorkflowError,
+                    payload: serde_json::json!({
+                        "state": "workflow_error",
+                        "message": "synthetic"
+                    }),
+                    execution_id: None,
+                    evidence_id: None,
+                },
+            )
+            .unwrap();
         store
             .record_verifier_plan_run_interruption(&run_id, "operator inspection")
             .unwrap();
