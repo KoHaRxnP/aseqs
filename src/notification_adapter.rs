@@ -349,14 +349,9 @@ mod tests {
             code: "rate_limited".into(),
             retry_after_seconds: 30,
         });
-        let (outcome, delay) = notification_adapter_outcome(
-            &retry,
-            "example.webhook",
-            "1.2.3",
-            "corr_01",
-            &intent(),
-        )
-        .unwrap();
+        let (outcome, delay) =
+            notification_adapter_outcome(&retry, "example.webhook", "1.2.3", "corr_01", &intent())
+                .unwrap();
         assert_eq!(delay, Some(30));
         assert_eq!(
             outcome,
