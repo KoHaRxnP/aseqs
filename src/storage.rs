@@ -9902,7 +9902,8 @@ mod tests {
                 enabled: true,
             }],
         };
-        let intents = crate::notification::plan_notification_intents(&observation, &policy).unwrap();
+        let intents =
+            crate::notification::plan_notification_intents(&observation, &policy).unwrap();
         assert_eq!(store.enqueue_notification_intents(&intents, 10).unwrap(), 1);
 
         let summaries = store.list_notification_outbox(&project, 10).unwrap();
@@ -9928,5 +9929,4 @@ mod tests {
             "outbox listing must reject payloads that no longer match their digest"
         );
     }
-
 }
