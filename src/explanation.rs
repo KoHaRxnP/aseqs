@@ -519,7 +519,6 @@ mod tests {
         let revision_id = RevisionId::parse("rev_018f1f2a-7b3c-7abc-8def-0123456789ab").unwrap();
         let obligation_id = "req_018f1f2a-7b3c-7abc-8def-0123456789ab";
         let gate_id = "gat_018f1f2a-7b3c-7abc-8def-0123456789ab";
-        let activity_id = "act_018f1f2a-7b3c-7abc-8def-0123456789ab";
         let policy = Policy {
             id: "pol_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
             gates: vec![GatePolicy {
