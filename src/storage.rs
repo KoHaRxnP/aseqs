@@ -3381,15 +3381,8 @@ impl SqliteStore {
                 },
             )
             .optional()?;
-        let Some((
-            plan_id,
-            digest,
-            plan_json,
-            project,
-            revision,
-            materialization,
-            payload_digest,
-        )) = row
+        let Some((plan_id, digest, plan_json, project, revision, materialization, payload_digest)) =
+            row
         else {
             return Ok(None);
         };
