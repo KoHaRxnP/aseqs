@@ -152,3 +152,19 @@ change. Policy, Evidence, source, revision, and evaluator changes are reported
 separately but may be correlated. Independence counts reflect stored metadata,
 not proof of actual independence or verifier correctness. No historical
 evaluator implementation is replayed.
+
+
+## Deterministic quality alerts
+
+The public Rust API exposes `evaluate_quality_alerts`, which evaluates explicit
+thresholds over a previously integrity-checked `QualityTrend`. The default
+policy emits a warning after two failed observations for an obligation, raises
+that alert to critical after three trailing consecutive failures, emits a
+critical alert for a sustained regression pattern, and warns when three or more
+policy changes occur across the analyzed transitions.
+
+Thresholds must be non-zero. Alert output is deterministically ordered by
+severity and stable alert key. Callers may disable the sustained-regression
+rule or provide different thresholds. Alerts are advisory observations only:
+they do not alter Assessment results, gate decisions, merge authorization, or
+release authorization. They do not establish why a regression occurred.
