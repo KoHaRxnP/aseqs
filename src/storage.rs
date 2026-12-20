@@ -9443,11 +9443,11 @@ mod tests {
         let history = store.list_notification_delivery_attempts(&intents[0].intent_id).unwrap();
         assert_eq!(history.len(), 2);
         assert!(matches!(
-            history[0].outcome,
+            &history[0].outcome,
             crate::notification::NotificationDeliveryOutcome::RetryableFailure { .. }
         ));
         assert!(matches!(
-            history[1].outcome,
+            &history[1].outcome,
             crate::notification::NotificationDeliveryOutcome::Delivered { .. }
         ));
         let status: String = store.connection.query_row(
