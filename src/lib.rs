@@ -1,6 +1,7 @@
 //! Deterministic assurance domain and policy evaluator.
 //! Evaluation remains pure: no filesystem, network, wall-clock, or model calls.
 pub mod alerts;
+pub mod alert_observation;
 pub mod artifact_store;
 pub mod canonical;
 pub mod comparison;
@@ -17,6 +18,7 @@ pub mod storage;
 pub mod trend;
 pub mod verifier;
 pub mod verifier_workflow;
+pub use alert_observation::QualityAlertObservation;
 pub use alerts::{
     QualityAlert, QualityAlertError, QualityAlertKind, QualityAlertPolicy, QualityAlertSeverity,
     evaluate_quality_alerts,

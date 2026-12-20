@@ -584,7 +584,33 @@ CREATE TRIGGER incident_events_no_delete BEFORE DELETE ON incident_events
 BEGIN SELECT RAISE(ABORT, 'append-only incident event ledger'); END;
 "#,
     ),
-];
+    (
+        19,
+        r#"
+CREATE TABLE quality_alert_observations (
+    observation_id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    alert_fingerprint TEXT NOT NULL,
+    trend_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    UNIQUE(project_id, alert_fingerprint, trend_digest),
+    FOREIGN KEY(project_id) REFERENCES projects(id)
+);
+CREATE INDEX quality_alert_observations_project_sequence
+    ON quality_alert_observations(project_id, inserted_sequence);
+CREATE INDEX quality_alert_observations_fingerprint_sequence
+    ON quality_alert_observations(project_id, alert_fingerprint, inserted_sequence);
+CREATE TRIGGER quality_alert_observations_no_update
+BEFORE UPDATE ON quality_alert_observations
+BEGIN SELECT RAISE(ABORT, 'append-only quality alert observations'); END;
+CREATE TRIGGER quality_alert_observations_no_delete
+BEFORE DELETE ON quality_alert_observations
+BEGIN SELECT RAISE(ABORT, 'append-only quality alert observations'); END;
+"#,
+    ),
+]; 
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -610,6 +636,10 @@ pub enum StoreError {
     Incident(#[from] crate::incident::IncidentError),
     #[error("stored incident event ledger is corrupt: {0}")]
     IncidentIntegrity(String),
+    #[error("stored quality alert observation is corrupt: {0}")]
+    AlertObservationIntegrity(String),
+    #[error("quality alert observation conflicts with an existing idempotency key")]
+    AlertObservationConflict,
     #[error("migration {0} checksum differs from the applied migration")]
     MigrationChecksumMismatch(i64),
     #[error("database contains unsupported migration version {0}")]
@@ -5285,7 +5315,76 @@ impl SqliteStore {
     }
 
     /// Load the complete validated event stream for an incident.
-    pub fn load_incident_events(
+    pub fn load_alert_observation(
+    connection: &rusqlite::Connection,
+    observation_id: &str,
+) -> Result<Option<crate::alert_observation::QualityAlertObservation>, StoreError> {
+    let row = connection
+        .query_row(
+            "SELECT project_id, alert_fingerprint, trend_digest, payload_json, payload_digest
+             FROM quality_alert_observations WHERE observation_id = ?1",
+            params![observation_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((project_id, fingerprint, trend_digest, payload_json, payload_digest)) = row else {
+        return Ok(None);
+    };
+    let observation: crate::alert_observation::QualityAlertObservation =
+        serde_json::from_str(&payload_json)?;
+    if String::from_utf8(canonical_json(&observation)?).ok().as_deref()
+        != Some(payload_json.as_str())
+        || canonical_digest(&observation)?.as_str() != payload_digest
+        || observation.observation_id != observation_id
+        || observation.project_id.as_str() != project_id
+        || observation.alert_fingerprint.as_str() != fingerprint
+        || observation.trend_digest.as_str() != trend_digest
+        || crate::incident::alert_fingerprint(&observation.alert)?
+            != observation.alert_fingerprint
+    {
+        return Err(StoreError::AlertObservationIntegrity(
+            "observation payload does not match its row or digest".to_owned(),
+        ));
+    }
+    validate_prefixed_uuid(&observation.observation_id, "aob")?;
+    for assessment_id in &observation.assessment_ids {
+        validate_prefixed_uuid(assessment_id, "ast")?;
+        let belongs_to_project: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assessments WHERE id = ?1 AND project_id = ?2)",
+            params![assessment_id, observation.project_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !belongs_to_project {
+            return Err(StoreError::AlertObservationIntegrity(
+                "observation references a missing or foreign assessment".to_owned(),
+            ));
+        }
+    }
+    if let Some(incident_id) = &observation.incident_id {
+        let projection = load_incident_projection(connection, incident_id)?
+            .ok_or_else(|| StoreError::AlertObservationIntegrity(
+                "observation references a missing incident".to_owned(),
+            ))?;
+        if projection.project_id != observation.project_id
+            || projection.alert_fingerprint != observation.alert_fingerprint
+        {
+            return Err(StoreError::AlertObservationIntegrity(
+                "observation incident link does not match its identity".to_owned(),
+            ));
+        }
+    }
+    Ok(Some(observation))
+}
+
+fn load_incident_events(
         &self,
         incident_id: &str,
     ) -> Result<Vec<crate::incident::IncidentEvent>, StoreError> {
@@ -5323,6 +5422,159 @@ impl SqliteStore {
             incidents.push(projection);
         }
         Ok(incidents)
+    }
+
+    /// Persist a quality alert observation. The unique key binds a project,
+    /// stable alert fingerprint, and digest of the exact trend inputs/policy.
+    /// Repeating the same observation returns the original record with
+    /// `created = false`.
+    pub fn record_alert_observation(
+        &mut self,
+        observation: &crate::alert_observation::QualityAlertObservation,
+    ) -> Result<(crate::alert_observation::QualityAlertObservation, bool), StoreError> {
+        use crate::incident::alert_fingerprint;
+
+        validate_prefixed_uuid(&observation.observation_id, "aob")?;
+        if observation.observed_at_unix_seconds > i64::MAX as u64 {
+            return Err(StoreError::InvalidInput(
+                "alert observation timestamp exceeds SQLite range",
+            ));
+        }
+        if alert_fingerprint(&observation.alert)? != observation.alert_fingerprint {
+            return Err(StoreError::InvalidInput(
+                "alert observation fingerprint does not match its alert",
+            ));
+        }
+        let mut seen_assessments = std::collections::BTreeSet::new();
+        for assessment_id in &observation.assessment_ids {
+            validate_prefixed_uuid(assessment_id, "ast")?;
+            if !seen_assessments.insert(assessment_id.as_str()) {
+                return Err(StoreError::InvalidInput(
+                    "alert observation contains duplicate assessment IDs",
+                ));
+            }
+            let belongs_to_project: bool = self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM assessments WHERE id = ?1 AND project_id = ?2)",
+                params![assessment_id, observation.project_id.as_str()],
+                |row| row.get(0),
+            )?;
+            if !belongs_to_project {
+                return Err(StoreError::InvalidInput(
+                    "alert observation references a missing or foreign assessment",
+                ));
+            }
+        }
+        if let Some(incident_id) = &observation.incident_id {
+            let projection = load_incident_projection(&self.connection, incident_id)?
+                .ok_or(StoreError::InvalidInput(
+                    "alert observation references a missing incident",
+                ))?;
+            if projection.project_id != observation.project_id
+                || projection.alert_fingerprint != observation.alert_fingerprint
+            {
+                return Err(StoreError::InvalidInput(
+                    "alert observation incident link has a different project or fingerprint",
+                ));
+            }
+        }
+
+        let payload_json = String::from_utf8(canonical_json(observation)?)
+            .map_err(|_| StoreError::InvalidInput("alert observation JSON must be UTF-8"))?;
+        let payload_digest = canonical_digest(observation)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing_id: Option<String> = tx
+            .query_row(
+                "SELECT observation_id FROM quality_alert_observations
+                 WHERE project_id = ?1 AND alert_fingerprint = ?2 AND trend_digest = ?3",
+                params![
+                    observation.project_id.as_str(),
+                    observation.alert_fingerprint.as_str(),
+                    observation.trend_digest.as_str()
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(existing_id) = existing_id {
+            let existing = load_alert_observation(&tx, &existing_id)?
+                .ok_or_else(|| StoreError::AlertObservationIntegrity(
+                    "idempotency index references a missing observation".to_owned(),
+                ))?;
+            if existing.project_id != observation.project_id
+                || existing.alert_fingerprint != observation.alert_fingerprint
+                || existing.trend_digest != observation.trend_digest
+                || existing.assessment_ids != observation.assessment_ids
+                || existing.alert != observation.alert
+                || existing.incident_id != observation.incident_id
+            {
+                return Err(StoreError::AlertObservationConflict);
+            }
+            tx.commit()?;
+            return Ok((existing, false));
+        }
+
+        tx.execute(
+            "INSERT INTO quality_alert_observations
+             (observation_id, project_id, alert_fingerprint, trend_digest,
+              payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                observation.observation_id,
+                observation.project_id.as_str(),
+                observation.alert_fingerprint.as_str(),
+                observation.trend_digest.as_str(),
+                payload_json,
+                payload_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok((observation.clone(), true))
+    }
+
+    /// Return the newest alert observations for a project in chronological
+    /// order, validating each immutable payload and its relational identity.
+    pub fn list_alert_observations(
+        &self,
+        project_id: &ProjectId,
+        limit: usize,
+    ) -> Result<Vec<crate::alert_observation::QualityAlertObservation>, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput(
+                "alert observation history limit must be between 1 and 1000",
+            ));
+        }
+        let limit = i64::try_from(limit)
+            .map_err(|_| StoreError::InvalidInput("alert observation limit is out of range"))?;
+        let ids = {
+            let mut statement = self.connection.prepare(
+                "SELECT observation_id FROM (
+                    SELECT observation_id, inserted_sequence
+                    FROM quality_alert_observations
+                    WHERE project_id = ?1
+                    ORDER BY inserted_sequence DESC
+                    LIMIT ?2
+                 )
+                 ORDER BY inserted_sequence ASC",
+            )?;
+            let rows = statement.query_map(params![project_id.as_str(), limit], |row| row.get(0))?;
+            rows.collect::<Result<Vec<String>, _>>()?
+        };
+        ids.iter()
+            .map(|id| {
+                let observation = load_alert_observation(&self.connection, id)?.ok_or_else(|| {
+                    StoreError::AlertObservationIntegrity(
+                        "observation disappeared while listing history".to_owned(),
+                    )
+                })?;
+                if &observation.project_id != project_id {
+                    return Err(StoreError::AlertObservationIntegrity(
+                        "observation project differs from query scope".to_owned(),
+                    ));
+                }
+                Ok(observation)
+            })
+            .collect()
     }
 
     pub fn schema_version(&self) -> Result<i64, StoreError> {
@@ -6235,7 +6487,7 @@ mod tests {
     #[test]
     fn migrations_are_applied_and_checksummed() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 18);
+        assert_eq!(store.schema_version().unwrap(), 19);
     }
 
     #[test]
