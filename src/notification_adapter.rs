@@ -86,12 +86,16 @@ pub struct NotificationAdapterResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum NotificationAdapterResult {
-    Delivered {\n        provider_receipt: Option<String>,\n    },
+    Delivered {
+        provider_receipt: Option<String>,
+    },
     RetryableFailure {
         code: String,
         retry_after_seconds: u64,
     },
-    PermanentFailure {\n        code: String,\n    },
+    PermanentFailure {
+        code: String,
+    },
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -139,8 +143,7 @@ pub fn validate_notification_adapter_response(
                 receipt.is_empty()
                     || receipt.len() > MAX_PROVIDER_RECEIPT_BYTES
                     || !receipt.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric()
-                            || matches!(byte, b'.' | b'_' | b':' | b'-')
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-')
                     })
             }) {
                 return Err(NotificationAdapterError::InvalidResult);
