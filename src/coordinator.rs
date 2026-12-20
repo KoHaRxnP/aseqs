@@ -634,24 +634,10 @@ mod tests {
         let mut tampered_event = stored_run.events[1].payload.clone();
         tampered_event["workflow"]["execution"]["execution_id"] =
             serde_json::Value::String(format!("vex_{}", uuid::Uuid::now_v7()));
-        let tampered_json =
-            String::from_utf8(crate::canonical::canonical_json(&tampered_event).unwrap()).unwrap();
-        let tampered_digest = canonical_digest(&tampered_event).unwrap();
         store
-            .connection
-            .execute_batch("DROP TRIGGER verifier_plan_run_events_no_update;")
-            .unwrap();
-        store
-            .connection
-            .execute(
-                "UPDATE verifier_plan_run_events
-                 SET payload_json = ?1, payload_digest = ?2
-                 WHERE event_id = ?3",
-                rusqlite::params![
-                    tampered_json,
-                    tampered_digest.as_str(),
-                    stored_run.events[1].event_id
-                ],
+            .replace_verifier_plan_event_payload_for_test(
+                &stored_run.events[1].event_id,
+                &tampered_event,
             )
             .unwrap();
         assert!(
