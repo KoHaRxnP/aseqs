@@ -5602,8 +5602,6 @@ impl SqliteStore {
                 "contract": "aseqs-notification-intent/v1",
                 "observation_id": intent.observation_id,
                 "destination_id": intent.destination_id,
-                "channel": intent.channel,
-                "endpoint_ref": intent.endpoint_ref,
             });
             if canonical_digest(&identity)? != intent.intent_id
                 || intent.destination_id.trim().is_empty()
