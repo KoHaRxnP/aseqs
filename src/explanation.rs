@@ -440,7 +440,7 @@ fn trace_evidence(
                 outcome: item.outcome,
                 activity_id: item.activity_id.clone(),
                 independence: item.independence,
-                revision_id: item.revision_id.as_ref().map(ToString::to_string),
+                revision_id: item.revision_id.as_ref().map(|id| id.as_str().to_owned()),
                 disposition,
                 reason_codes,
                 supersedes: item.supersedes.clone(),
