@@ -269,7 +269,12 @@ pub fn explain_assessment_change(
             added_or_removed_gates: comparison
                 .gates
                 .iter()
-                .filter(|item| matches!(item.direction, ChangeDirection::Added | ChangeDirection::Removed))
+                .filter(|item| {
+                    matches!(
+                        item.direction,
+                        ChangeDirection::Added | ChangeDirection::Removed
+                    )
+                })
                 .count(),
             added_or_removed_obligations: comparison
                 .obligations
@@ -286,9 +291,12 @@ pub fn explain_assessment_change(
         policy_obligation_changes: policy_changes,
         change_factors,
         limitations: vec![
-            "Change factors identify correlated input changes; they do not establish causality when multiple inputs changed.".into(),
-            "Historical evaluator implementations are not replayed; both snapshots must be loadable by the current evaluator contract.".into(),
-            "Evidence traces describe persisted metadata and decision disposition; they do not independently validate the external verifier's real-world correctness.".into(),
+            "Change factors identify correlated input changes; they do not establish causality when multiple inputs changed."
+                .into(),
+            "Historical evaluator implementations are not replayed; both snapshots must be loadable by the current evaluator contract."
+                .into(),
+            "Evidence traces describe persisted metadata and decision disposition; they do not independently validate the external verifier's real-world correctness."
+                .into(),
         ],
     }
 }
