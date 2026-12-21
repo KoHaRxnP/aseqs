@@ -131,9 +131,14 @@ mod windows {
 
     impl Drop for Job {
         fn drop(&mut self) {
-            // Closing this handle terminates any remaining assigned processes.
+            // Explicit termination is used in addition to KILL_ON_JOB_CLOSE:
+            // some host job configurations may keep the job alive after this
+            // process closes its handle.
             // SAFETY: this guard owns the handle and drops it exactly once.
-            unsafe { CloseHandle(self.handle) };
+            unsafe {
+                TerminateJobObject(self.handle, 1);
+                CloseHandle(self.handle);
+            }
         }
     }
 }
