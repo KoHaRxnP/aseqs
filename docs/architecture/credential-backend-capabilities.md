@@ -1,0 +1,149 @@
+# Credential Backend Capability Model
+
+**Status:** Design guidance; no production backend is implemented.
+
+## 1. Purpose
+
+ASEQS notification delivery needs short-lived access to provider credentials.
+The credential resolver is an infrastructure boundary, not part of the
+deterministic assessment or policy-evaluation core.
+
+A backend is suitable only when its identity model, runtime availability,
+authorization boundary, and failure behavior match the deployment. A common
+Rust trait does not make different operating-system stores operationally
+equivalent.
+
+## 2. Backend classes
+
+ASEQS distinguishes two deployment classes.
+
+### Interactive per-user environments
+
+An operating-system credential store may be appropriate when ASEQS runs as a
+normal process in a logged-in user's security context.
+
+- Windows Credential Manager: credentials are associated with the current
+  token's logon session. A service running under another identity or logon
+  session must not assume it can read credentials saved by an interactive
+  desktop user. Network logon sessions may not have an associated credential
+  set.
+- macOS Keychain: access depends on the selected keychain implementation and
+  execution context. The modern data-protection keychain is intended for
+  user-context processes; launchd daemons outside a user context have different
+  constraints and may need the file-based keychain. Access-control prompts and
+  code-signing identity also affect unattended use.
+- Linux Secret Service: the API is normally reached through the user's D-Bus
+  session bus. A provider must be running or startable, and the target
+  collection must be available and unlocked. A headless process cannot assume
+  a desktop session, bus, provider, or unlocked collection exists.
+
+These stores are useful optional integrations, not universal service
+credential backends. They must fail closed when the expected user/session
+context is unavailable. They must not silently fall back to plaintext files,
+environment variables, or another user's store.
+
+### Unattended service environments
+
+For servers, containers, CI workers, and long-running background services,
+prefer workload identity or an explicitly managed external secret service.
+
+The preferred authentication order is:
+
+1. Native workload identity supplied by the hosting platform, when available.
+2. A trusted local broker/agent that authenticates the workload and exposes a
+   narrowly scoped secret lookup interface.
+3. An explicitly configured machine-authentication method when neither of the
+   above is available.
+
+A long-lived static bootstrap secret is not a default. If a deployment must
+use one, its provisioning, storage, rotation, revocation, and audit procedures
+must be documented outside ASEQS.
+
+## 3. Resolver contract
+
+Every resolver implementation receives
+`NotificationCredentialRequest` and must authorize the complete tuple:
+
+- opaque endpoint reference;
+- notification channel;
+- destination ID;
+- configured adapter ID.
+
+The endpoint reference is a lookup identifier, not proof of authority.
+Implementations must not interpret it as a filesystem path, executable name,
+URL to fetch without policy, or arbitrary secret-manager path.
+
+The resolver must:
+
+- resolve only configured references;
+- enforce destination and adapter allowlists;
+- return only fields required by that adapter;
+- reject missing, ambiguous, disabled, or unauthorized references;
+- bound lookup duration and response size;
+- avoid logging reference values if they may disclose internal topology;
+- never return credentials in error text;
+- define cache lifetime and invalidation explicitly;
+- fail closed when the backend is unavailable or the identity cannot be
+  established.
+
+No resolver may widen permissions because two destinations happen to share an
+endpoint reference.
+
+## 4. Secret lifetime and delivery
+
+Resolved values are passed to one adapter process through its private stdin
+request. They must not be written to SQLite, CAS, command-line arguments,
+environment variables, diagnostics, traces, or durable delivery history.
+
+The current implementation bounds credential field count and byte size.
+It does not guarantee memory zeroization: strings and serialized JSON may be
+copied by the allocator and serializer. The current protocol therefore limits
+exposure but does not claim that secrets are absent from process memory.
+
+Adapter processes are trusted code within the configured host boundary.
+Stdin transport is not a sandbox. A malicious adapter can read and exfiltrate
+credentials it is authorized to receive. Do not execute untrusted adapters
+without separate OS-level isolation and egress controls.
+
+## 5. Error classification
+
+Credential lookup failures are fail-closed and must not invoke the adapter.
+Durable error records contain only fixed machine-readable codes.
+
+- Missing reference / denied access / invalid mapping: permanent configuration
+  failure until an operator changes configuration.
+- Backend temporarily unavailable / timeout: may be retryable only when the
+  backend can distinguish a transient failure from denial or absence.
+- Expired or revoked identity: fail closed; retry behavior depends on the
+  authentication mechanism and must not turn authorization failures into
+  unbounded retries.
+- Locked or unavailable interactive keychain: do not prompt from a headless
+  worker; report a safe configuration/runtime error.
+
+The existing generic resolver error intentionally does not expose detailed
+provider diagnostics. A future typed error model may distinguish retryability,
+but only fixed safe codes may cross into durable delivery history.
+
+## 6. Backend acceptance checklist
+
+A production backend is not accepted until it has:
+
+1. A documented OS, service-account, and headless support matrix.
+2. A clear workload identity and authorization model.
+3. Explicit mapping from ASEQS destination/adapter context to secret identity.
+4. Bounded lookup timeout and response size.
+5. Rotation and revocation behavior.
+6. A fail-closed unavailable/locked/denied behavior.
+7. No-secret logging and error tests.
+8. Integration tests against the actual provider/runtime, not only mocks.
+9. Tests proving one destination cannot resolve another destination's secret.
+10. A documented threat model covering the resolver process and adapter process.
+
+## 7. Current implementation status
+
+Implemented: scoped resolver request, injected resolver trait, credential
+count/size validation, private-stdin delivery, and safe generic error mapping.
+
+Not implemented: Windows Credential Manager backend, macOS Keychain backend,
+Linux Secret Service backend, cloud workload identity, external secret-manager
+client, secret-memory zeroization, or production integration tests.
