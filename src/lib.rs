@@ -127,7 +127,7 @@ pub use notification_worker::{
 };
 
 pub use notification_config::{
-    NOTIFICATION_RUNTIME_CONFIG_VERSION, ConfiguredNotificationCredentialResolver,
+    ConfiguredNotificationCredentialResolver, NOTIFICATION_RUNTIME_CONFIG_VERSION,
     NotificationCredentialBackend, NotificationCredentialBinding,
     NotificationCredentialBindingError, NotificationRuntimeConfig,
     NotificationRuntimeConfigSummary, resolve_notification_credential_backend_ref,
