@@ -77,7 +77,9 @@ impl NotificationCredentialBinding {
         if !valid_opaque_ref(&self.endpoint_ref)
             || !valid_opaque_ref(&self.backend_ref)
             || !valid_identifier(&self.channel)
-            || !valid_identifier(&self.destination_id)
+            || self.destination_id.trim().is_empty()
+            || self.destination_id.len() > 256
+            || self.destination_id.bytes().any(|byte| byte.is_ascii_control())
             || !valid_identifier(&self.adapter_id)
         {
             return Err(NotificationCredentialBindingError::InvalidBinding);
@@ -160,7 +162,7 @@ impl NotificationRuntimeConfig {
             .map_err(|error: NotificationWorkerError| error.to_string())?;
         let mut binding_scopes = std::collections::BTreeSet::new();
         for binding in &self.credential_bindings {
-            binding.validate()?;
+            binding.validate().map_err(|error| error.to_string())?;
             if !self.adapters_by_channel.get(&binding.channel).is_some_and(|spec| {
                 spec.adapter_id == binding.adapter_id
             }) {
