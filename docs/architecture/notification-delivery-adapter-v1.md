@@ -46,7 +46,10 @@ complete context rather than treating endpoint_ref as sufficient authority.
 Credential values must not enter outbox payloads, CAS, command-line arguments,
 environment variables, diagnostics, traces, or durable attempt records. The
 adapter receives only the credentials needed for its configured destination.
-No production credential-store backend is included.
+No production credential-store backend is included. The library now includes
+a configured resolver that joins exact-scope bindings to an injected
+`NotificationCredentialBackend`; tests verify that unauthorized requests are
+rejected before backend invocation.
 
 ## 4. Response
 
@@ -121,8 +124,12 @@ Runtime configuration can map the exact four-part scope
 (`endpoint_ref`, `channel`, `destination_id`, `adapter_id`) to an opaque
 backend reference. Duplicate scopes, unknown channel adapters, and
 destination/adapter mismatches are rejected; there is no wildcard or
-endpoint-only fallback. This mapping does not itself retrieve credentials or
-authenticate to a secret manager.
+endpoint-only fallback. The `ConfiguredNotificationCredentialResolver` performs this exact-scope
+lookup before calling a `NotificationCredentialBackend`; an unmatched scope
+never reaches the backend. The backend receives both the opaque backend
+reference and original request and remains responsible for workload identity,
+backend-side authorization, retrieval bounds, and safe failure behavior. This
+mapping does not itself authenticate to a secret manager.
 The response is validated before a typed delivery outcome is returned; callers
 must still commit that outcome through the outbox API while the lease is valid.
 
