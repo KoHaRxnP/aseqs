@@ -309,7 +309,7 @@ pub fn execute_verifier(
     };
     // On Windows, closing the Job Object kills descendants that still
     // hold inherited stdout/stderr handles after the direct child exits.
-    drop(process_tree);
+    process_tree.finish();
     let out = out_thread
         .join()
         .map_err(|_| VerifierError::OutputThread)??;
