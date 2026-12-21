@@ -15,7 +15,7 @@ use aseqs::{
     evaluate_quality_alerts, execute_verifier_for_revision, execute_verifier_plan,
     explain_assessment_change, load_verified_materialization, match_alerts_to_incidents,
     reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
-    validate_evidence_set,
+    validate_evidence_set, NotificationRuntimeConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +135,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 return Err("usage: aseqs notification <outbox [--limit <1..1000>] | history --intent <intent-id>>".into());
             };
             match action.as_str() {
+                "validate-config" => notification_validate_config(&mut args),
                 "outbox" => notification_outbox(&mut args),
                 "history" => notification_history(&mut args),
                 "requeue" => notification_requeue(&mut args),
@@ -558,6 +559,22 @@ enum IncidentTransition {
     Acknowledge,
     Resolve,
     Reopen,
+}
+
+fn notification_validate_config(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let path = required_option(args, "--config")?;
+    if args.next().is_some() {
+        return Err("usage: aseqs notification validate-config --config <notification-runtime.json>".into());
+    }
+    let config: NotificationRuntimeConfig = read_json(&path)?;
+    config.validate().map_err(|error| format!("invalid notification runtime config: {error}"))?;
+    print_json(&serde_json::json!({
+        "valid": true,
+        "summary": config.summary(),
+        "delivery_enabled": false,
+        "note": "Validation only; this command does not start workers or contact providers."
+    }))?;
+    Ok(())
 }
 
 fn notification_outbox(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
@@ -1039,7 +1056,7 @@ USAGE:
   aseqs incident reopen --incident <id> --actor <label> --reason <text>
   aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]
   aseqs incident observations [--limit <1..1000>]
-  aseqs notification outbox [--limit <1..1000>]
+  aseqs notification validate-config --config <notification-runtime.json>\n  aseqs notification outbox [--limit <1..1000>]
   aseqs notification history --intent <intent-id>
   aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>
   aseqs notification requeue-history --intent <intent-id>
