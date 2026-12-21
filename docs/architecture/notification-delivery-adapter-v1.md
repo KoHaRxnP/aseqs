@@ -96,7 +96,9 @@ credential-resolver interface, outbox-backed single-item dispatcher, and unit
 tests.
 
 Not implemented: production credential-store integration, OS sandboxing,
-network provider adapters, background worker loop, and CLI dispatch commands.
+network provider adapters, and CLI dispatch commands. A bounded library worker
+pool is implemented; it does not yet include a service manager, durable worker
+supervision across process restarts, or a production credential resolver.
 
 ## 8. Subprocess host implementation
 
@@ -205,3 +207,33 @@ The CLI action is explicit:
 `aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>`.
 No wall clock is read by the storage operation. The caller must retain the event
 ID to safely retry an interrupted command.
+
+
+## 13. Bounded background worker pool
+
+The library exposes `run_notification_workers` with a validated concurrency
+bound (1–32), a bounded idle polling interval, a shared shutdown signal, and an
+injectable clock. Every worker opens and owns a separate SQLite connection to
+the same database; workers coordinate only through the transactional outbox
+claim operation and its leases. This avoids sharing a connection across
+threads and preserves the existing claim/start-ledger transaction boundary.
+
+Shutdown prevents new claims, wakes idle workers immediately, and waits for
+any in-flight dispatch to complete or reach its adapter timeout before joining
+the worker. If a worker fails or panics, the pool signals shutdown, stops new
+claims, and joins the remaining workers before returning an error. The report
+contains aggregate worker, completed-delivery, and empty-poll counts.
+
+The system clock is injected through `NotificationWorkerClock`; tests use a
+fixed clock. The production `SystemNotificationWorkerClock` is an explicit
+adapter at the worker boundary. Dispatch and storage continue to receive
+timestamps as arguments. Each worker retains the dispatcher lease-budget
+validation, and SQLite connections use the configured busy timeout and WAL
+mode.
+
+This is an in-process worker pool, not a daemon or service manager. It has no
+automatic restart after process termination, cross-process leader election,
+lease renewal, or CLI startup command. A process crash leaves its immutable
+start record and lets the lease expire; a later worker can reclaim the item.
+Delivery remains at-least-once, and an in-flight external send may have
+succeeded even if the local completion was not committed.
