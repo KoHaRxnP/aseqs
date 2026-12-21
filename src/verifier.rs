@@ -1,12 +1,12 @@
 //! Bounded execution of explicitly declared verification commands.
 //! This is not a sandbox: OS-level filesystem, network, credential, and
-//! process-tree isolation must be provided separately. Unix timeout handling uses a
-//! dedicated process group; Windows currently terminates only the direct child.
+//! process-tree isolation must be provided separately. Unix uses a dedicated
+//! process group; Windows uses a Job Object for assigned descendants.
 use crate::{
-    process_tree::ProcessTreeGuard,
     artifact_store::{ArtifactStore, ArtifactStoreError},
     canonical::{ContentDigest, canonical_digest},
     domain::{ProjectId, RevisionId},
+    process_tree::ProcessTreeGuard,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
