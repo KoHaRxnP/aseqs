@@ -128,8 +128,11 @@ endpoint-only fallback. The `ConfiguredNotificationCredentialResolver` performs 
 lookup before calling a `NotificationCredentialBackend`; an unmatched scope
 never reaches the backend. The backend receives both the opaque backend
 reference and original request and remains responsible for workload identity,
-backend-side authorization, retrieval bounds, and safe failure behavior. This
-mapping does not itself authenticate to a secret manager.
+backend-side authorization, retrieval bounds, and safe failure behavior. The
+resolver error type distinguishes permanent missing/denied/invalid responses
+from explicitly retryable backend unavailability and timeout. Only the latter
+are translated to retryable delivery outcomes; provider error text is never
+persisted. This mapping does not itself authenticate to a secret manager.
 The response is validated before a typed delivery outcome is returned; callers
 must still commit that outcome through the outbox API while the lease is valid.
 
