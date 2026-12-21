@@ -183,7 +183,30 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_json_fields() {
+        #[test]
+    fn rejects_unknown_nested_adapter_fields() {
+        let json = r#"{
+            "schema_version": 1,
+            "worker_id_prefix": "worker",
+            "adapters_by_channel": {
+                "webhook": {
+                    "adapter_id": "example.webhook",
+                    "adapter_version": "1.0.0",
+                    "executable": "/opt/aseqs/webhook",
+                    "arguments": [],
+                    "environment": {},
+                    "working_directory": "/opt/aseqs",
+                    "timeout_ms": 10000,
+                    "max_stdout_bytes": 65536,
+                    "max_stderr_bytes": 65536,
+                    "unexpected": true
+                }
+            }
+        }"#;
+        assert!(serde_json::from_str::<NotificationRuntimeConfig>(json).is_err());
+    }
+
+fn rejects_unknown_json_fields() {
         let json = r#"{"schema_version":1,"worker_id_prefix":"worker","adapters_by_channel":{},"unexpected":true}"#;
         assert!(serde_json::from_str::<NotificationRuntimeConfig>(json).is_err());
     }
