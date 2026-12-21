@@ -9856,12 +9856,12 @@ mod tests {
             )
             .unwrap();
 
-        let history = store
+        let completed_attempts = store
             .list_notification_delivery_attempts(&intents[0].intent_id)
             .unwrap();
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].attempt_number, 2);
-        assert_eq!(history[1].attempt_number, 3);
+        assert_eq!(completed_attempts.len(), 2);
+        assert_eq!(completed_attempts[0].attempt_number, 2);
+        assert_eq!(completed_attempts[1].attempt_number, 3);
         let starts = store
             .list_notification_delivery_starts(&intents[0].intent_id)
             .unwrap();
@@ -9873,20 +9873,34 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![1, 2, 3]
         );
-        let history = store
+        let delivery_history = store
             .list_notification_delivery_history(&intents[0].intent_id)
             .unwrap();
-        assert_eq!(history.len(), 3);
-        assert_eq!(history[0].start.attempt_number, 1);
-        assert!(history[0].completion.is_none());
-        assert_eq!(history[1].completion.as_ref().unwrap().attempt_number, 2);
-        assert_eq!(history[2].completion.as_ref().unwrap().attempt_number, 3);
+        assert_eq!(delivery_history.len(), 3);
+        assert_eq!(delivery_history[0].start.attempt_number, 1);
+        assert!(delivery_history[0].completion.is_none());
+        assert_eq!(
+            delivery_history[1]
+                .completion
+                .as_ref()
+                .unwrap()
+                .attempt_number,
+            2
+        );
+        assert_eq!(
+            delivery_history[2]
+                .completion
+                .as_ref()
+                .unwrap()
+                .attempt_number,
+            3
+        );
         assert!(matches!(
-            &history[0].outcome,
+            &completed_attempts[0].outcome,
             crate::notification::NotificationDeliveryOutcome::RetryableFailure { .. }
         ));
         assert!(matches!(
-            &history[1].outcome,
+            &completed_attempts[1].outcome,
             crate::notification::NotificationDeliveryOutcome::Delivered { .. }
         ));
 
