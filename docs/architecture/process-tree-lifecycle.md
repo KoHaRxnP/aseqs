@@ -16,8 +16,8 @@ hosts therefore use a shared process-tree lifetime guard.
 - **Windows:** the shared `ProcessTreeGuard` creates a private Job Object,
   enables `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and assigns the child process.
   On timeout the host explicitly terminates the job. On normal completion or
-  early return, dropping the guard closes the job handle and terminates any
-  remaining assigned processes.
+  early return, dropping the guard explicitly terminates the job and closes its
+  handle; `KILL_ON_JOB_CLOSE` remains enabled as an additional safeguard.
 
 The Job Object setup uses the Windows kernel API directly and adds no external
 crate dependency. The Windows-only tests verify explicit job termination and
