@@ -42,10 +42,18 @@ pub struct NotificationRuntimeConfigSummary {
     pub adapter_count: usize,
 }
 
-fn default_concurrency() -> usize { 2 }
-fn default_idle_poll_interval_ms() -> u64 { 1_000 }
-fn default_lease_seconds() -> u64 { 305 }
-fn default_max_attempts() -> u32 { 12 }
+fn default_concurrency() -> usize {
+    2
+}
+fn default_idle_poll_interval_ms() -> u64 {
+    1_000
+}
+fn default_lease_seconds() -> u64 {
+    305
+}
+fn default_max_attempts() -> u32 {
+    12
+}
 
 impl NotificationRuntimeConfig {
     pub fn validate(&self) -> Result<(), String> {
@@ -54,22 +62,32 @@ impl NotificationRuntimeConfig {
         }
         if self.worker_id_prefix.trim().is_empty()
             || self.worker_id_prefix.len() > 160
-            || self.worker_id_prefix.bytes().any(|byte| byte.is_ascii_control())
+            || self
+                .worker_id_prefix
+                .bytes()
+                .any(|byte| byte.is_ascii_control())
         {
             return Err("worker_id_prefix must be non-empty, at most 160 bytes, and contain no control characters".into());
         }
         let options = self.worker_options();
-        options.validate().map_err(|error: NotificationWorkerError| error.to_string())?;
+        options
+            .validate()
+            .map_err(|error: NotificationWorkerError| error.to_string())?;
         for (channel, spec) in &self.adapters_by_channel {
             if channel.is_empty()
                 || channel.len() > 64
-                || !channel.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+                || !channel
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
             {
                 return Err(format!("invalid notification adapter channel: {channel}"));
             }
-            spec.validate().map_err(|_| format!("invalid adapter specification for channel {channel}"))?;
+            spec.validate()
+                .map_err(|_| format!("invalid adapter specification for channel {channel}"))?;
             if self.lease_seconds < spec.timeout_ms.div_ceil(1_000).saturating_add(5) {
-                return Err(format!("lease_seconds is too short for adapter channel {channel}"));
+                return Err(format!(
+                    "lease_seconds is too short for adapter channel {channel}"
+                ));
             }
         }
         Ok(())
@@ -133,8 +151,12 @@ mod tests {
     #[test]
     fn validates_and_summarizes_without_exposing_environment_values() {
         let mut value = config();
-        value.adapters_by_channel.get_mut("webhook").unwrap()
-            .environment.insert("MODE".into(), "non-secret".into());
+        value
+            .adapters_by_channel
+            .get_mut("webhook")
+            .unwrap()
+            .environment
+            .insert("MODE".into(), "non-secret".into());
         value.validate().unwrap();
         let summary = value.summary();
         let json = serde_json::to_string(&summary).unwrap();
