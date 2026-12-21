@@ -183,7 +183,6 @@ mod tests {
     }
 
     #[test]
-        #[test]
     fn rejects_unknown_nested_adapter_fields() {
         let json = r#"{
             "schema_version": 1,
@@ -206,7 +205,8 @@ mod tests {
         assert!(serde_json::from_str::<NotificationRuntimeConfig>(json).is_err());
     }
 
-fn rejects_unknown_json_fields() {
+    #[test]
+    fn rejects_unknown_json_fields() {
         let json = r#"{"schema_version":1,"worker_id_prefix":"worker","adapters_by_channel":{},"unexpected":true}"#;
         assert!(serde_json::from_str::<NotificationRuntimeConfig>(json).is_err());
     }
