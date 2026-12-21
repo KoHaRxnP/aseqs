@@ -15,6 +15,7 @@ pub mod notification;
 pub mod notification_adapter;
 pub mod notification_adapter_host;
 pub mod notification_dispatcher;
+pub mod notification_worker;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
@@ -111,6 +112,12 @@ pub use verifier_workflow::{
     VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
 };
 
+pub use notification_worker::{
+    MAX_NOTIFICATION_WORKERS, MAX_NOTIFICATION_WORKER_POLL_INTERVAL,
+    MIN_NOTIFICATION_WORKER_POLL_INTERVAL, NotificationWorkerClock,
+    NotificationWorkerError, NotificationWorkerOptions, NotificationWorkerReport,
+    NotificationWorkerShutdown, SystemNotificationWorkerClock, run_notification_workers,
+};
 pub use notification_dispatcher::{
     MAX_NOTIFICATION_DISPATCH_ATTEMPTS, MAX_NOTIFICATION_RETRY_DELAY_SECONDS,
     NotificationDispatchError, NotificationDispatchPolicy, NotificationDispatchResult,
