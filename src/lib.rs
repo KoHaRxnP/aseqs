@@ -66,6 +66,7 @@ pub use notification::{
     NOTIFICATION_ENVELOPE_VERSION, NotificationDeliveryAttempt, NotificationDeliveryClaim,
     NotificationDeliveryHistoryEntry, NotificationDeliveryOutcome, NotificationDeliveryStart,
     NotificationDestination, NotificationEnvelope, NotificationError, NotificationIntent,
+    NotificationRequeueEvent,
     NotificationPolicy, notification_title, plan_notification_intents,
 };
 pub use notification_adapter::{
