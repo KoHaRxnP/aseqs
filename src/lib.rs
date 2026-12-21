@@ -15,6 +15,7 @@ pub mod notification;
 pub mod notification_adapter;
 pub mod notification_adapter_host;
 pub mod notification_dispatcher;
+pub mod notification_config;
 pub mod notification_worker;
 pub mod policy;
 pub(crate) mod process_tree;
@@ -123,4 +124,9 @@ pub use notification_worker::{
     MIN_NOTIFICATION_WORKER_POLL_INTERVAL, NotificationWorkerClock, NotificationWorkerError,
     NotificationWorkerOptions, NotificationWorkerReport, NotificationWorkerShutdown,
     SystemNotificationWorkerClock, run_notification_workers,
+};
+
+pub use notification_config::{
+    NOTIFICATION_RUNTIME_CONFIG_VERSION, NotificationRuntimeConfig,
+    NotificationRuntimeConfigSummary,
 };
