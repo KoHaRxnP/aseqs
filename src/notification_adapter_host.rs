@@ -95,9 +95,19 @@ pub trait NotificationCredentialResolver {
     ) -> Result<BTreeMap<String, String>, NotificationCredentialError>;
 }
 
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
-#[error("notification credentials could not be resolved")]
-pub struct NotificationCredentialError;
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationCredentialError {
+    #[error("notification credential reference is not configured")]
+    NotConfigured,
+    #[error("notification credential access was denied")]
+    AccessDenied,
+    #[error("notification credential backend is temporarily unavailable")]
+    BackendUnavailable,
+    #[error("notification credential backend timed out")]
+    BackendTimedOut,
+    #[error("notification credential backend returned an invalid response")]
+    InvalidBackendResponse,
+}
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum NotificationAdapterHostError {
@@ -105,6 +115,10 @@ pub enum NotificationAdapterHostError {
     InvalidSpecification,
     #[error("notification credential resolution failed")]
     CredentialResolution,
+    #[error("notification credential backend is temporarily unavailable")]
+    CredentialBackendUnavailable,
+    #[error("notification credential backend timed out")]
+    CredentialBackendTimedOut,
     #[error("notification adapter executable or working directory is invalid")]
     InvalidExecutableOrWorkingDirectory,
     #[error("notification adapter process could not be started")]
@@ -174,9 +188,19 @@ pub fn run_notification_adapter(
         destination_id: claim.intent.destination_id.clone(),
         adapter_id: spec.adapter_id.clone(),
     };
-    let credentials = resolver
-        .resolve(&credential_request)
-        .map_err(|_| NotificationAdapterHostError::CredentialResolution)?;
+    let credentials = resolver.resolve(&credential_request).map_err(|error| match error {
+        NotificationCredentialError::BackendUnavailable => {
+            NotificationAdapterHostError::CredentialBackendUnavailable
+        }
+        NotificationCredentialError::BackendTimedOut => {
+            NotificationAdapterHostError::CredentialBackendTimedOut
+        }
+        NotificationCredentialError::NotConfigured
+        | NotificationCredentialError::AccessDenied
+        | NotificationCredentialError::InvalidBackendResponse => {
+            NotificationAdapterHostError::CredentialResolution
+        }
+    })?;
     validate_credentials(&credentials)?;
     let request = NotificationAdapterRequest::new(
         correlation_id.to_owned(),
