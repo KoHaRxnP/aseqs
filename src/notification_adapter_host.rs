@@ -15,6 +15,7 @@ use std::{
 use thiserror::Error;
 
 use crate::{
+    process_tree::ProcessTreeGuard,
     notification::{NotificationDeliveryClaim, NotificationDeliveryOutcome},
     notification_adapter::{
         NotificationAdapterError, NotificationAdapterRequest, NotificationAdapterResponse,
@@ -185,10 +186,16 @@ pub fn run_notification_adapter(
     #[cfg(unix)]
     command.process_group(0);
 
+    let process_tree =
+        ProcessTreeGuard::new().map_err(|_| NotificationAdapterHostError::ProcessSpawn)?;
     let started = Instant::now();
     let mut child = command
         .spawn()
         .map_err(|_| NotificationAdapterHostError::ProcessSpawn)?;
+    if process_tree.attach(&child).is_err() {
+        terminate_child(&mut child);
+        return Err(NotificationAdapterHostError::ProcessSpawn);
+    }
     let stdin = child
         .stdin
         .take()
@@ -225,6 +232,7 @@ pub fn run_notification_adapter(
             }
         }
         if Instant::now() >= deadline {
+            let _ = process_tree.terminate();
             terminate_child(&mut child);
             break (
                 child
@@ -236,6 +244,9 @@ pub fn run_notification_adapter(
         thread::sleep(POLL_INTERVAL);
     };
 
+    // Closing a Windows Job Object with KILL_ON_JOB_CLOSE also terminates
+    // descendants that outlived the direct adapter process.
+    drop(process_tree);
     let _ = writer.join();
     let stdout = stdout_reader
         .join()
