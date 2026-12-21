@@ -139,7 +139,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "history" => notification_history(&mut args),
                 "requeue" => notification_requeue(&mut args),
                 "requeue-history" => notification_requeue_history(&mut args),
-                _ => Err("usage: aseqs notification <outbox|history|requeue|requeue-history> ...".into()),
+                _ => Err(
+                    "usage: aseqs notification <outbox|history|requeue|requeue-history> ...".into(),
+                ),
             }
         }
         "incident" => {
@@ -608,12 +610,20 @@ fn notification_requeue(args: &mut impl Iterator<Item = String>) -> Result<(), B
         return Err("usage: aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>".into());
     }
     let mut store = open_store()?;
-    let event = store.requeue_dead_letter_notification(&intent_id, &event_id, &actor, &reason, recorded_at)?;
+    let event = store.requeue_dead_letter_notification(
+        &intent_id,
+        &event_id,
+        &actor,
+        &reason,
+        recorded_at,
+    )?;
     print_json(&event)?;
     Ok(())
 }
 
-fn notification_requeue_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+fn notification_requeue_history(
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
     let intent_id = ContentDigest::parse(required_option(args, "--intent")?)?;
     if args.next().is_some() {
         return Err("usage: aseqs notification requeue-history --intent <intent-id>".into());
