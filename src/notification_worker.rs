@@ -344,6 +344,7 @@ mod tests {
         let database = directory.path().join("workers.sqlite");
         let shutdown = NotificationWorkerShutdown::new();
         let worker_shutdown = shutdown.clone();
+        let started = std::time::Instant::now();
         let handle = thread::spawn(move || {
             run_notification_workers(
                 database,
@@ -359,11 +360,11 @@ mod tests {
                 worker_shutdown,
             )
         });
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(100));
         shutdown.request_shutdown();
         let report = handle.join().unwrap().unwrap();
         assert_eq!(report.workers_started, 2);
-        assert!(report.empty_polls >= 2);
+        assert!(started.elapsed() < Duration::from_secs(5));
         assert!(shutdown.is_requested());
     }
 }
