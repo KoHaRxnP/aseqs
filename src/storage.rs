@@ -6158,6 +6158,52 @@ impl SqliteStore {
         Ok(starts)
     }
 
+    /// Join immutable claim and completion ledgers in attempt order.
+    /// A start without a completion remains visible with completion = None.
+    /// Integrity failures and completions without matching starts are rejected.
+    pub fn list_notification_delivery_history(
+        &self,
+        intent_id: &ContentDigest,
+    ) -> Result<Vec<crate::notification::NotificationDeliveryHistoryEntry>, StoreError> {
+        let starts = self.list_notification_delivery_starts(intent_id)?;
+        let attempts = self.list_notification_delivery_attempts(intent_id)?;
+        let mut completions = attempts
+            .into_iter()
+            .map(|attempt| (attempt.attempt_number, attempt))
+            .collect::<BTreeMap<_, _>>();
+        if completions.len() > starts.len() {
+            return Err(StoreError::InvalidInput(
+                "notification completion has no matching delivery start",
+            ));
+        }
+
+        let mut history = Vec::with_capacity(starts.len());
+        for start in starts {
+            let completion = completions.remove(&start.attempt_number);
+            if let Some(attempt) = &completion {
+                if attempt.intent_id != start.intent_id
+                    || attempt.attempt_number != start.attempt_number
+                    || attempt.started_at_unix_seconds != start.started_at_unix_seconds
+                    || attempt.completed_at_unix_seconds < start.started_at_unix_seconds
+                {
+                    return Err(StoreError::InvalidInput(
+                        "notification delivery history binding mismatch",
+                    ));
+                }
+            }
+            history.push(crate::notification::NotificationDeliveryHistoryEntry {
+                start,
+                completion,
+            });
+        }
+        if !completions.is_empty() {
+            return Err(StoreError::InvalidInput(
+                "notification completion has no matching delivery start",
+            ));
+        }
+        Ok(history)
+    }
+
     pub fn schema_version(&self) -> Result<i64, StoreError> {
         Ok(self.connection.query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -9828,6 +9874,28 @@ mod tests {
                 .map(|start| start.attempt_number)
                 .collect::<Vec<_>>(),
             vec![1, 2, 3]
+        );
+        let history = store
+            .list_notification_delivery_history(&intents[0].intent_id)
+            .unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].start.attempt_number, 1);
+        assert!(history[0].completion.is_none());
+        assert_eq!(
+            history[1]
+                .completion
+                .as_ref()
+                .unwrap()
+                .attempt_number,
+            2
+        );
+        assert_eq!(
+            history[2]
+                .completion
+                .as_ref()
+                .unwrap()
+                .attempt_number,
+            3
         );
         assert!(matches!(
             &history[0].outcome,
