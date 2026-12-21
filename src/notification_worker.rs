@@ -5,7 +5,7 @@
 
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -145,13 +145,19 @@ pub fn run_notification_workers(
         return Err(NotificationWorkerError::InvalidWorkerIdPrefix);
     }
 
-    let database_path = database_path.as_ref().to_path_buf();
+    let database_path = database_path.as_ref();
+    // Open connections serially before starting threads. SQLite's journal-mode
+    // initialization is not safe to race across fresh connections on Windows.
+    let mut worker_stores = Vec::with_capacity(options.concurrency);
+    for _ in 0..options.concurrency {
+        worker_stores.push(SqliteStore::open(database_path)?);
+    }
+
     let stop_after_error = Arc::new(AtomicBool::new(false));
     let mut handles = Vec::with_capacity(options.concurrency);
 
-    for index in 0..options.concurrency {
+    for (index, store) in worker_stores.into_iter().enumerate() {
         let worker_id = format!("{worker_id_prefix}-{index}");
-        let path = database_path.clone();
         let worker_options = options.clone();
         let adapters = Arc::clone(&adapters_by_channel);
         let credentials = Arc::clone(&resolver);
@@ -165,7 +171,7 @@ pub fn run_notification_workers(
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run_worker(
-                        &path,
+                        store,
                         &worker_id,
                         &worker_options,
                         &adapters,
@@ -241,7 +247,7 @@ struct WorkerStats {
 
 #[allow(clippy::too_many_arguments)]
 fn run_worker(
-    database_path: &PathBuf,
+    mut store: SqliteStore,
     worker_id: &str,
     options: &NotificationWorkerOptions,
     adapters: &BTreeMap<String, NotificationAdapterProcessSpec>,
@@ -250,7 +256,6 @@ fn run_worker(
     shutdown: &NotificationWorkerShutdown,
     stop_after_error: &AtomicBool,
 ) -> Result<WorkerStats, NotificationWorkerError> {
-    let mut store = SqliteStore::open(database_path)?;
     let mut stats = WorkerStats::default();
     loop {
         if shutdown.is_requested() || stop_after_error.load(Ordering::Acquire) {
