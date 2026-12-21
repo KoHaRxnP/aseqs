@@ -170,6 +170,11 @@ impl ProcessTreeGuard {
         }
     }
 
+    /// Close the process-tree boundary after the direct child has exited.
+    /// On Windows, consuming the guard closes the Job Object and kills any
+    /// remaining assigned descendants.
+    pub(crate) fn finish(self) {}
+
     pub(crate) fn terminate(&self) -> io::Result<()> {
         #[cfg(windows)]
         {
