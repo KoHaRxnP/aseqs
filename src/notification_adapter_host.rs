@@ -77,11 +77,21 @@ impl NotificationAdapterProcessSpec {
     }
 }
 
+/// Non-secret context used to scope a credential lookup to one delivery target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationCredentialRequest {
+    pub endpoint_ref: String,
+    pub channel: String,
+    pub destination_id: String,
+    pub adapter_id: String,
+}
+
 /// Inject an OS credential-store or explicitly authorized secret-manager lookup.
+/// Implementations must authorize the complete request context, not endpoint_ref alone.
 pub trait NotificationCredentialResolver {
     fn resolve(
         &self,
-        endpoint_ref: &str,
+        request: &NotificationCredentialRequest,
     ) -> Result<BTreeMap<String, String>, NotificationCredentialError>;
 }
 
@@ -158,8 +168,14 @@ pub fn run_notification_adapter(
         return Err(NotificationAdapterHostError::InvalidExecutableOrWorkingDirectory);
     }
 
+    let credential_request = NotificationCredentialRequest {
+        endpoint_ref: claim.intent.endpoint_ref.clone(),
+        channel: claim.intent.channel.clone(),
+        destination_id: claim.intent.destination_id.clone(),
+        adapter_id: spec.adapter_id.clone(),
+    };
     let credentials = resolver
-        .resolve(&claim.intent.endpoint_ref)
+        .resolve(&credential_request)
         .map_err(|_| NotificationAdapterHostError::CredentialResolution)?;
     validate_credentials(&credentials)?;
     let request = NotificationAdapterRequest::new(
@@ -394,7 +410,7 @@ mod tests {
     impl NotificationCredentialResolver for EmptyResolver {
         fn resolve(
             &self,
-            _: &str,
+            _: &NotificationCredentialRequest,
         ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
             Ok(BTreeMap::new())
         }
