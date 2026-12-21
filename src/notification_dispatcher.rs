@@ -153,6 +153,12 @@ fn failure_outcome(error: &NotificationAdapterHostError) -> NotificationDelivery
         | NotificationAdapterHostError::InvalidUtf8
         | NotificationAdapterHostError::InvalidJson
         | NotificationAdapterHostError::OutputLimit => (false, "invalid_response"),
+        NotificationAdapterHostError::CredentialBackendUnavailable => {
+            (true, "credential_backend_unavailable")
+        }
+        NotificationAdapterHostError::CredentialBackendTimedOut => {
+            (true, "credential_backend_timeout")
+        }
         NotificationAdapterHostError::ProcessSpawn
         | NotificationAdapterHostError::ProcessIo
         | NotificationAdapterHostError::TimedOut
