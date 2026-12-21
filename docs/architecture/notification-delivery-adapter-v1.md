@@ -180,3 +180,28 @@ provider diagnostics.
 The CLI exposes `aseqs notification history --intent <intent-id>` for this
 joined history. The output preserves missing completions as null rather than
 collapsing them into a failure classification.
+
+## 12. Audited dead-letter requeue
+
+A dead-lettered intent can be requeued only through an explicit operator action.
+`requeue_dead_letter_notification` requires a stable event ID, actor label,
+non-empty reason, and caller-supplied Unix timestamp. The actor label is an
+operator assertion, not an authenticated identity. In one SQLite transaction,
+ASEQS verifies the canonical outbox intent and digest, requires
+`status = dead_letter`, appends an immutable requeue event containing the prior
+attempt count, and returns the outbox projection to `pending` at the supplied
+time. Existing delivery starts and completions remain untouched; the next claim
+continues with the next attempt number. Requeue never infers or repairs an
+unknown attempt outcome.
+
+Reusing the same event ID with identical intent, actor, reason, and timestamp is
+idempotent, including after the outbox has been requeued. Conflicting reuse is
+rejected. A different event ID cannot requeue an intent that is not currently
+dead-lettered. The append-only audit is available through
+`list_notification_requeue_events` and
+`aseqs notification requeue-history --intent <intent-id>`.
+
+The CLI action is explicit:
+`aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>`.
+No wall clock is read by the storage operation. The caller must retain the event
+ID to safely retry an interrupted command.
