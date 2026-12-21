@@ -8,8 +8,8 @@ use std::{collections::BTreeMap, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    NotificationAdapterProcessSpec, NotificationDispatchPolicy, NotificationWorkerOptions,
-    notification_worker::NotificationWorkerError,
+    NotificationAdapterProcessSpec, NotificationCredentialRequest, NotificationDispatchPolicy,
+    NotificationWorkerOptions, notification_worker::NotificationWorkerError,
 };
 
 pub const NOTIFICATION_RUNTIME_CONFIG_VERSION: u32 = 1;
@@ -28,6 +28,91 @@ pub struct NotificationRuntimeConfig {
     #[serde(default = "default_max_attempts")]
     pub max_attempts: u32,
     pub adapters_by_channel: BTreeMap<String, NotificationAdapterProcessSpec>,
+    #[serde(default)]
+    pub credential_bindings: Vec<NotificationCredentialBinding>,
+}
+
+/// An exact authorization mapping from a notification destination to an opaque
+/// reference understood by the selected credential backend. This is not secret
+/// material and is never included in runtime summaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationCredentialBinding {
+    pub endpoint_ref: String,
+    pub channel: String,
+    pub destination_id: String,
+    pub adapter_id: String,
+    pub backend_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationCredentialBindingError {
+    InvalidBinding,
+    DuplicateBinding,
+    MissingBinding,
+    AmbiguousBinding,
+}
+
+impl std::fmt::Display for NotificationCredentialBindingError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::InvalidBinding => "notification credential binding is invalid",
+            Self::DuplicateBinding => "notification credential binding is duplicated",
+            Self::MissingBinding => "notification credential binding is not configured",
+            Self::AmbiguousBinding => "notification credential binding is ambiguous",
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for NotificationCredentialBindingError {}
+
+impl NotificationCredentialBinding {
+    fn validate(&self) -> Result<(), NotificationCredentialBindingError> {
+        let valid_opaque_ref = |value: &str| {
+            !value.trim().is_empty()
+                && value.len() <= 256
+                && !value.bytes().any(|byte| byte.is_ascii_control())
+        };
+        if !valid_opaque_ref(&self.endpoint_ref)
+            || !valid_opaque_ref(&self.backend_ref)
+            || !valid_identifier(&self.channel)
+            || !valid_identifier(&self.destination_id)
+            || !valid_identifier(&self.adapter_id)
+        {
+            return Err(NotificationCredentialBindingError::InvalidBinding);
+        }
+        Ok(())
+    }
+}
+
+/// Resolve only an exact four-part destination/adapter scope. No wildcard,
+/// endpoint-only fallback, or implicit backend selection is supported.
+pub fn resolve_notification_credential_backend_ref<'a>(
+    bindings: &'a [NotificationCredentialBinding],
+    request: &NotificationCredentialRequest,
+) -> Result<&'a str, NotificationCredentialBindingError> {
+    let mut matches = bindings.iter().filter(|binding| {
+        binding.endpoint_ref == request.endpoint_ref
+            && binding.channel == request.channel
+            && binding.destination_id == request.destination_id
+            && binding.adapter_id == request.adapter_id
+    });
+    let Some(binding) = matches.next() else {
+        return Err(NotificationCredentialBindingError::MissingBinding);
+    };
+    if matches.next().is_some() {
+        return Err(NotificationCredentialBindingError::AmbiguousBinding);
+    }
+    Ok(&binding.backend_ref)
+}
+
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'.' || byte == b'-'
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -73,6 +158,24 @@ impl NotificationRuntimeConfig {
         options
             .validate()
             .map_err(|error: NotificationWorkerError| error.to_string())?;
+        let mut binding_scopes = std::collections::BTreeSet::new();
+        for binding in &self.credential_bindings {
+            binding.validate()?;
+            if !self.adapters_by_channel.get(&binding.channel).is_some_and(|spec| {
+                spec.adapter_id == binding.adapter_id
+            }) {
+                return Err("credential binding does not match a configured channel adapter".into());
+            }
+            let scope = (
+                binding.endpoint_ref.as_str(),
+                binding.channel.as_str(),
+                binding.destination_id.as_str(),
+                binding.adapter_id.as_str(),
+            );
+            if !binding_scopes.insert(scope) {
+                return Err(NotificationCredentialBindingError::DuplicateBinding.to_string());
+            }
+        }
         for (channel, spec) in &self.adapters_by_channel {
             if channel.is_empty()
                 || channel.len() > 64
@@ -153,6 +256,7 @@ mod tests {
                     max_stderr_bytes: 65_536,
                 },
             )]),
+            credential_bindings: Vec::new(),
         }
     }
 
@@ -170,6 +274,82 @@ mod tests {
         let json = serde_json::to_string(&summary).unwrap();
         assert!(json.contains("webhook"));
         assert!(!json.contains("non-secret"));
+    }
+
+    #[test]
+    fn credential_binding_requires_exact_destination_and_adapter_scope() {
+        let bindings = vec![
+            NotificationCredentialBinding {
+                endpoint_ref: "provider-account".into(),
+                channel: "webhook".into(),
+                destination_id: "team_a".into(),
+                adapter_id: "example.webhook".into(),
+                backend_ref: "vault-item-a".into(),
+            },
+            NotificationCredentialBinding {
+                endpoint_ref: "provider-account".into(),
+                channel: "webhook".into(),
+                destination_id: "team_b".into(),
+                adapter_id: "example.webhook".into(),
+                backend_ref: "vault-item-b".into(),
+            },
+        ];
+        let request = |destination_id: &str| NotificationCredentialRequest {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: destination_id.into(),
+            adapter_id: "example.webhook".into(),
+        };
+        assert_eq!(
+            resolve_notification_credential_backend_ref(&bindings, &request("team_a")).unwrap(),
+            "vault-item-a"
+        );
+        assert_eq!(
+            resolve_notification_credential_backend_ref(&bindings, &request("team_b")).unwrap(),
+            "vault-item-b"
+        );
+        assert_eq!(
+            resolve_notification_credential_backend_ref(&bindings, &request("team_c")),
+            Err(NotificationCredentialBindingError::MissingBinding)
+        );
+        let wrong_adapter = NotificationCredentialRequest {
+            adapter_id: "other.adapter".into(),
+            ..request("team_a")
+        };
+        assert_eq!(
+            resolve_notification_credential_backend_ref(&bindings, &wrong_adapter),
+            Err(NotificationCredentialBindingError::MissingBinding)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_credential_binding_scopes() {
+        let mut value = config();
+        let binding = NotificationCredentialBinding {
+            endpoint_ref: "account".into(),
+            channel: "webhook".into(),
+            destination_id: "team".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "secret-a".into(),
+        };
+        value.credential_bindings = vec![binding.clone(), binding];
+        assert_eq!(
+            value.validate().unwrap_err(),
+            NotificationCredentialBindingError::DuplicateBinding.to_string()
+        );
+    }
+
+    #[test]
+    fn rejects_binding_to_unconfigured_adapter() {
+        let mut value = config();
+        value.credential_bindings.push(NotificationCredentialBinding {
+            endpoint_ref: "account".into(),
+            channel: "webhook".into(),
+            destination_id: "team".into(),
+            adapter_id: "other.adapter".into(),
+            backend_ref: "secret-a".into(),
+        });
+        assert!(value.validate().is_err());
     }
 
     #[test]
