@@ -138,9 +138,12 @@ Durable error records contain only fixed machine-readable codes.
 - Locked or unavailable interactive keychain: do not prompt from a headless
   worker; report a safe configuration/runtime error.
 
-The existing generic resolver error intentionally does not expose detailed
-provider diagnostics. A future typed error model may distinguish retryability,
-but only fixed safe codes may cross into durable delivery history.
+The resolver contract now uses a typed, message-safe error classification:
+missing configuration, access denied, invalid backend response, temporary
+backend unavailability, and backend timeout. The first three are permanent
+configuration/authorization failures; only explicit temporary unavailability
+and timeout are mapped to retryable delivery outcomes. Durable records contain
+fixed codes only, never backend-provided messages.
 
 ## 6. Backend acceptance checklist
 
@@ -162,7 +165,8 @@ A production backend is not accepted until it has:
 Implemented: scoped resolver request, injected resolver trait,
 exact-scope runtime credential bindings, a configured resolver/backend
 interface, duplicate/adapter-mismatch rejection, tests proving unauthorized
-scopes never reach the backend, credential count/size validation,
+scopes never reach the backend, typed safe credential error classification
+with explicit retryability, credential count/size validation,
 private-stdin delivery, and safe generic error mapping.
 
 Not implemented: Windows Credential Manager backend, macOS Keychain backend,
