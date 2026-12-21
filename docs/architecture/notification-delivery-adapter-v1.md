@@ -37,13 +37,16 @@ The idempotency_key is exactly the stable intent digest. Provider adapters must
 use it when the provider supports idempotency. Re-delivery after an uncertain
 network result is possible; delivery is at-least-once, not exactly-once.
 
-Credential material is runtime-only. A future host runner must resolve
-endpoint_ref through an explicit credential resolver and send resolved values
-only in the private stdin request. Credential values must not enter outbox
-payloads, CAS, command-line arguments, environment variables, diagnostics,
-traces, or durable attempt records. The adapter receives only the credentials
-needed for its configured destination. The current library defines the
-request type but does not resolve or send credentials.
+Credential material is runtime-only. The host resolves endpoint_ref through
+an explicitly injected credential resolver and sends resolved values only in
+the private stdin request. The resolver receives a
+NotificationCredentialRequest containing endpoint_ref, channel,
+destination_id, and configured adapter_id. Implementations must authorize the
+complete context rather than treating endpoint_ref as sufficient authority.
+Credential values must not enter outbox payloads, CAS, command-line arguments,
+environment variables, diagnostics, traces, or durable attempt records. The
+adapter receives only the credentials needed for its configured destination.
+No production credential-store backend is included.
 
 ## 4. Response
 
@@ -103,10 +106,13 @@ supervision across process restarts, or a production credential resolver.
 ## 8. Subprocess host implementation
 
 The library provides `NotificationAdapterProcessSpec`,
-`NotificationCredentialResolver`, and `run_notification_adapter`.
-The host requires an absolute executable and working-directory path, clears the
-inherited environment, applies only explicitly configured non-secret variables,
-sends one bounded JSONL request on stdin, and accepts one bounded JSONL response
+`NotificationCredentialRequest`, `NotificationCredentialResolver`, and
+`run_notification_adapter`. The resolver request binds the opaque endpoint
+reference to the channel, destination ID, and configured adapter ID so a
+backend can enforce destination and adapter scoping. The host requires an
+absolute executable and working-directory path, clears the inherited
+environment, applies only explicitly configured non-secret variables, sends
+one bounded JSONL request on stdin, and accepts one bounded JSONL response
 on stdout. stderr is drained and counted but its contents are discarded.
 Credential resolution is injected through a trait and bounded before use.
 The response is validated before a typed delivery outcome is returned; callers
