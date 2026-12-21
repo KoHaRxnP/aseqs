@@ -1029,13 +1029,17 @@ USAGE:
   aseqs incident reopen --incident <id> --actor <label> --reason <text>
   aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]
   aseqs incident observations [--limit <1..1000>]
+  aseqs notification outbox [--limit <1..1000>]
+  aseqs notification history --intent <intent-id>
+  aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>
+  aseqs notification requeue-history --intent <intent-id>
   aseqs help
 
 The project database and artifact store are created under .aseqs/.
 revision capture requires a Git repository root and records a workspace snapshot.
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
-verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.
+verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.\nnotification requeue is an explicit, audited dead-letter recovery action; --at is caller-supplied Unix time and --event makes retries idempotent.\nnotification requeue-history displays the append-only operator requeue audit.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
 incident sync derives alerts from persisted assessment history, opens or reopens matching incidents, and records idempotent alert observations; actor labels are not authenticated.
