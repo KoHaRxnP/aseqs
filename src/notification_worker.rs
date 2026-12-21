@@ -325,7 +325,7 @@ mod tests {
             &self,
             _: &crate::notification_adapter_host::NotificationCredentialRequest,
         ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
-            Err(NotificationCredentialError)
+            Err(NotificationCredentialError::BackendUnavailable)
         }
     }
 
