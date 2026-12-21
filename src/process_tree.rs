@@ -195,8 +195,8 @@ mod tests {
     #[test]
     fn job_termination_stops_the_assigned_child() {
         let guard = ProcessTreeGuard::new().unwrap();
-        let mut child = Command::new("cmd.exe")
-            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+        let mut child = Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
             .spawn()
             .unwrap();
         guard.attach(&child).unwrap();
@@ -207,8 +207,8 @@ mod tests {
 
     #[test]
     fn dropping_job_guard_terminates_an_active_child() {
-        let mut child = Command::new("cmd.exe")
-            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+        let mut child = Command::new("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
             .spawn()
             .unwrap();
         {
@@ -219,3 +219,6 @@ mod tests {
         assert!(!status.success());
     }
 }
+
+
+Co-authored-by: OpenAI Codex <noreply@openai.com>
