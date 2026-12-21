@@ -16,6 +16,7 @@ pub mod notification_adapter;
 pub mod notification_adapter_host;
 pub mod notification_dispatcher;
 pub mod notification_worker;
+pub(crate) mod process_tree;
 pub mod policy;
 pub mod source;
 pub mod source_materialization;
