@@ -96,6 +96,11 @@ Each stage records failures explicitly. A failed adapter must not cause the life
 - **Policy boundary:** policy changes are versioned and included in assessment provenance.
 - **Authority boundary:** a passing quality gate does not grant an action unless the authority policy also permits it.
 
+Verifier and notification-adapter subprocess cleanup is shared across the two
+hosts. See [Process Tree Lifecycle](process-tree-lifecycle.md) for Unix process
+groups, Windows Job Objects, cleanup guarantees, and the remaining pre-assignment
+race limitation.
+
 ## 7. Architectural risks
 
 - Over-modeling assurance concepts before validating a useful workflow.
