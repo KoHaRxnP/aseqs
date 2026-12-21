@@ -79,7 +79,10 @@ impl NotificationCredentialBinding {
             || !valid_identifier(&self.channel)
             || self.destination_id.trim().is_empty()
             || self.destination_id.len() > 256
-            || self.destination_id.bytes().any(|byte| byte.is_ascii_control())
+            || self
+                .destination_id
+                .bytes()
+                .any(|byte| byte.is_ascii_control())
             || !valid_identifier(&self.adapter_id)
         {
             return Err(NotificationCredentialBindingError::InvalidBinding);
@@ -113,7 +116,11 @@ fn valid_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
         && value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'.' || byte == b'-'
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || byte == b'_'
+                || byte == b'.'
+                || byte == b'-'
         })
 }
 
@@ -163,10 +170,14 @@ impl NotificationRuntimeConfig {
         let mut binding_scopes = std::collections::BTreeSet::new();
         for binding in &self.credential_bindings {
             binding.validate().map_err(|error| error.to_string())?;
-            if !self.adapters_by_channel.get(&binding.channel).is_some_and(|spec| {
-                spec.adapter_id == binding.adapter_id
-            }) {
-                return Err("credential binding does not match a configured channel adapter".into());
+            if !self
+                .adapters_by_channel
+                .get(&binding.channel)
+                .is_some_and(|spec| spec.adapter_id == binding.adapter_id)
+            {
+                return Err(
+                    "credential binding does not match a configured channel adapter".into(),
+                );
             }
             let scope = (
                 binding.endpoint_ref.as_str(),
@@ -344,13 +355,15 @@ mod tests {
     #[test]
     fn rejects_binding_to_unconfigured_adapter() {
         let mut value = config();
-        value.credential_bindings.push(NotificationCredentialBinding {
-            endpoint_ref: "account".into(),
-            channel: "webhook".into(),
-            destination_id: "team".into(),
-            adapter_id: "other.adapter".into(),
-            backend_ref: "secret-a".into(),
-        });
+        value
+            .credential_bindings
+            .push(NotificationCredentialBinding {
+                endpoint_ref: "account".into(),
+                channel: "webhook".into(),
+                destination_id: "team".into(),
+                adapter_id: "other.adapter".into(),
+                backend_ref: "secret-a".into(),
+            });
         assert!(value.validate().is_err());
     }
 
