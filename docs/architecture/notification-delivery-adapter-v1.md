@@ -175,3 +175,8 @@ completion binds to exactly one start with matching intent, attempt number,
 and start timestamp. Orphan completions and mismatched bindings are rejected.
 The API does not expose credentials, endpoint references, lease tokens, or
 provider diagnostics.
+
+
+The CLI exposes `aseqs notification history --intent <intent-id>` for this
+joined history. The output preserves missing completions as null rather than
+collapsing them into a failure classification.
