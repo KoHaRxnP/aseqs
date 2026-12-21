@@ -10163,7 +10163,7 @@ mod tests {
         assert_eq!(summary[0].next_attempt_at_unix_seconds, 20);
         let history = store.list_notification_delivery_history(&intents[0].intent_id).unwrap();
         assert_eq!(history.len(), 1);
-        assert!(matches!(history[0].completion.as_ref().unwrap().outcome,
+        assert!(matches!(&history[0].completion.as_ref().unwrap().outcome,
             crate::notification::NotificationDeliveryOutcome::PermanentFailure { .. }));
         let next_claim = store.claim_notification_delivery("worker-b", 20, 30).unwrap().unwrap();
         assert_eq!(next_claim.attempt_number, 2);
