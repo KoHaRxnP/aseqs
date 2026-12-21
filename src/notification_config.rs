@@ -112,6 +112,44 @@ pub fn resolve_notification_credential_backend_ref<'a>(
     Ok(&binding.backend_ref)
 }
 
+
+/// Backend interface for retrieving credentials from an explicitly selected
+/// store. Implementations must authenticate the ASEQS workload and enforce
+/// their own authorization policy; backend_ref is an opaque lookup key only.
+pub trait NotificationCredentialBackend: Send + Sync {
+    fn resolve(
+        &self,
+        backend_ref: &str,
+        request: &NotificationCredentialRequest,
+    ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError>;
+}
+
+/// Resolver that first authorizes an exact runtime-config binding and only
+/// then delegates retrieval to the configured backend.
+pub struct ConfiguredNotificationCredentialResolver<'a, B> {
+    bindings: &'a [NotificationCredentialBinding],
+    backend: &'a B,
+}
+
+impl<'a, B> ConfiguredNotificationCredentialResolver<'a, B> {
+    pub fn new(bindings: &'a [NotificationCredentialBinding], backend: &'a B) -> Self {
+        Self { bindings, backend }
+    }
+}
+
+impl<B: NotificationCredentialBackend> crate::NotificationCredentialResolver
+    for ConfiguredNotificationCredentialResolver<'_, B>
+{
+    fn resolve(
+        &self,
+        request: &NotificationCredentialRequest,
+    ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
+        let backend_ref = resolve_notification_credential_backend_ref(self.bindings, request)
+            .map_err(|_| crate::NotificationCredentialError)?;
+        self.backend.resolve(backend_ref, request)
+    }
+}
+
 fn valid_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -365,6 +403,87 @@ mod tests {
                 backend_ref: "secret-a".into(),
             });
         assert!(value.validate().is_err());
+    }
+
+ 
+    struct RecordingBackend {
+        expected_backend_ref: String,
+    }
+
+    impl NotificationCredentialBackend for RecordingBackend {
+        fn resolve(
+            &self,
+            backend_ref: &str,
+            request: &NotificationCredentialRequest,
+        ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
+            assert_eq!(backend_ref, self.expected_backend_ref);
+            assert_eq!(request.destination_id, "team_a");
+            assert_eq!(request.adapter_id, "example.webhook");
+            Ok(BTreeMap::from([("token".into(), "test-secret".into())]))
+        }
+    }
+
+    #[test]
+    fn configured_resolver_checks_scope_before_calling_backend() {
+        let bindings = vec![NotificationCredentialBinding {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_a".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "vault-item-a".into(),
+        }];
+        let backend = RecordingBackend {
+            expected_backend_ref: "vault-item-a".into(),
+        };
+        let resolver = ConfiguredNotificationCredentialResolver::new(&bindings, &backend);
+        let allowed = NotificationCredentialRequest {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_a".into(),
+            adapter_id: "example.webhook".into(),
+        };
+        let credentials = crate::NotificationCredentialResolver::resolve(&resolver, &allowed)
+            .unwrap();
+        assert_eq!(credentials.get("token").map(String::as_str), Some("test-secret"));
+
+        let denied = NotificationCredentialRequest {
+            destination_id: "team_b".into(),
+            ..allowed
+        };
+        assert!(
+            crate::NotificationCredentialResolver::resolve(&resolver, &denied).is_err()
+        );
+    }
+
+    struct NeverCalledBackend;
+
+    impl NotificationCredentialBackend for NeverCalledBackend {
+        fn resolve(
+            &self,
+            _backend_ref: &str,
+            _request: &NotificationCredentialRequest,
+        ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
+            panic!("backend must not be called for an unauthorized scope");
+        }
+    }
+
+    #[test]
+    fn unauthorized_scope_never_reaches_credential_backend() {
+        let bindings = vec![NotificationCredentialBinding {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_a".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "vault-item-a".into(),
+        }];
+        let resolver = ConfiguredNotificationCredentialResolver::new(&bindings, &NeverCalledBackend);
+        let denied = NotificationCredentialRequest {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_b".into(),
+            adapter_id: "example.webhook".into(),
+        };
+        assert!(crate::NotificationCredentialResolver::resolve(&resolver, &denied).is_err());
     }
 
     #[test]
