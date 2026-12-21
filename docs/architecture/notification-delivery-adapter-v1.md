@@ -218,11 +218,20 @@ the same database; workers coordinate only through the transactional outbox
 claim operation and its leases. This avoids sharing a connection across
 threads and preserves the existing claim/start-ledger transaction boundary.
 
-Shutdown prevents new claims, wakes idle workers immediately, and waits for
-any in-flight dispatch to complete or reach its adapter timeout before joining
-the worker. If a worker fails or panics, the pool signals shutdown, stops new
-claims, and joins the remaining workers before returning an error. The report
-contains aggregate worker, completed-delivery, and empty-poll counts.
+Shutdown is observed between dispatch iterations and wakes idle workers
+immediately. A worker that has already passed its shutdown check may still
+enter the claim path; shutdown is therefore cooperative, not a strict
+cross-thread barrier against a claim racing with the signal. The pool waits for
+in-flight dispatches to complete or reach their adapter timeout before joining
+workers. If a worker fails or panics, the pool signals shutdown, prevents
+subsequent iterations, and joins the remaining workers before returning an
+error. The report contains aggregate worker, completed-delivery, and empty-poll
+counts.
+
+Tests cover immediate wake-up of idle workers, an already-requested shutdown
+that performs no clock reads or dispatch polls, and worker clock failure
+propagation with pool-wide shutdown. These tests exercise lifecycle behavior;
+they do not replace an integration test with real provider adapters.
 
 The system clock is injected through `NotificationWorkerClock`; tests use a
 fixed clock. The production `SystemNotificationWorkerClock` is an explicit
