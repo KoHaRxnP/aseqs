@@ -6191,10 +6191,8 @@ impl SqliteStore {
                     ));
                 }
             }
-            history.push(crate::notification::NotificationDeliveryHistoryEntry {
-                start,
-                completion,
-            });
+            history
+                .push(crate::notification::NotificationDeliveryHistoryEntry { start, completion });
         }
         if !completions.is_empty() {
             return Err(StoreError::InvalidInput(
@@ -9881,22 +9879,8 @@ mod tests {
         assert_eq!(history.len(), 3);
         assert_eq!(history[0].start.attempt_number, 1);
         assert!(history[0].completion.is_none());
-        assert_eq!(
-            history[1]
-                .completion
-                .as_ref()
-                .unwrap()
-                .attempt_number,
-            2
-        );
-        assert_eq!(
-            history[2]
-                .completion
-                .as_ref()
-                .unwrap()
-                .attempt_number,
-            3
-        );
+        assert_eq!(history[1].completion.as_ref().unwrap().attempt_number, 2);
+        assert_eq!(history[2].completion.as_ref().unwrap().attempt_number, 3);
         assert!(matches!(
             &history[0].outcome,
             crate::notification::NotificationDeliveryOutcome::RetryableFailure { .. }
