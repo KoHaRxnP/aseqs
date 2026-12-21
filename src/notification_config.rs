@@ -126,13 +126,17 @@ pub trait NotificationCredentialBackend: Send + Sync {
 /// Resolver that first authorizes an exact runtime-config binding and only
 /// then delegates retrieval to the configured backend.
 pub struct ConfiguredNotificationCredentialResolver<'a, B> {
-    bindings: &'a [NotificationCredentialBinding],
+    config: &'a NotificationRuntimeConfig,
     backend: &'a B,
 }
 
 impl<'a, B> ConfiguredNotificationCredentialResolver<'a, B> {
-    pub fn new(bindings: &'a [NotificationCredentialBinding], backend: &'a B) -> Self {
-        Self { bindings, backend }
+    pub fn new(
+        config: &'a NotificationRuntimeConfig,
+        backend: &'a B,
+    ) -> Result<Self, String> {
+        config.validate()?;
+        Ok(Self { config, backend })
     }
 }
 
@@ -143,7 +147,10 @@ impl<B: NotificationCredentialBackend> crate::NotificationCredentialResolver
         &self,
         request: &NotificationCredentialRequest,
     ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
-        let backend_ref = resolve_notification_credential_backend_ref(self.bindings, request)
+        let backend_ref = resolve_notification_credential_backend_ref(
+            &self.config.credential_bindings,
+            request,
+        )
             .map_err(|_| crate::NotificationCredentialError)?;
         self.backend.resolve(backend_ref, request)
     }
@@ -424,7 +431,8 @@ mod tests {
 
     #[test]
     fn configured_resolver_checks_scope_before_calling_backend() {
-        let bindings = vec![NotificationCredentialBinding {
+        let mut config = config();
+        config.credential_bindings = vec![NotificationCredentialBinding {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
             destination_id: "team_a".into(),
@@ -434,7 +442,7 @@ mod tests {
         let backend = RecordingBackend {
             expected_backend_ref: "vault-item-a".into(),
         };
-        let resolver = ConfiguredNotificationCredentialResolver::new(&bindings, &backend);
+        let resolver = ConfiguredNotificationCredentialResolver::new(&config, &backend).unwrap();
         let allowed = NotificationCredentialRequest {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
@@ -469,7 +477,8 @@ mod tests {
 
     #[test]
     fn unauthorized_scope_never_reaches_credential_backend() {
-        let bindings = vec![NotificationCredentialBinding {
+        let mut config = config();
+        config.credential_bindings = vec![NotificationCredentialBinding {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
             destination_id: "team_a".into(),
@@ -477,7 +486,7 @@ mod tests {
             backend_ref: "vault-item-a".into(),
         }];
         let resolver =
-            ConfiguredNotificationCredentialResolver::new(&bindings, &NeverCalledBackend);
+            ConfiguredNotificationCredentialResolver::new(&config, &NeverCalledBackend).unwrap();
         let denied = NotificationCredentialRequest {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
