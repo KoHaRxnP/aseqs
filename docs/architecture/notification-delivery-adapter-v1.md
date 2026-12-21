@@ -271,6 +271,6 @@ The version-1 JSON document uses `schema_version: 1` and contains:
 - `max_attempts`: retry ceiling (1–12; default 12);
 - `adapters_by_channel`: channel-keyed `NotificationAdapterProcessSpec` objects.
 
-Unknown JSON fields are rejected. Adapter executable and working-directory paths must be absolute, process limits are bounded, channel identifiers are validated, and the lease must exceed each configured adapter timeout by the dispatcher completion margin. The validation output contains only worker settings and channel names; it never echoes adapter arguments or environment values.
+Unknown JSON fields are rejected at both the runtime-config and nested adapter-spec levels. Adapter executable and working-directory paths must be absolute, process limits are bounded, channel identifiers are validated, and the lease must exceed each configured adapter timeout by the dispatcher completion margin. The validation output contains only worker settings and channel names; it never echoes adapter arguments or environment values.
 
 This command does not launch workers, resolve credentials, claim outbox records, or contact providers. Environment entries in adapter specifications are explicitly non-secret configuration. Credentials remain the responsibility of an injected `NotificationCredentialResolver`; no production resolver is included. The runtime config is therefore a validated process-registry description, not a complete deployable notification service configuration.
