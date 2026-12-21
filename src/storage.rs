@@ -10217,15 +10217,48 @@ mod tests {
             .unwrap();
 
         let event_id = format!("nre_{}", uuid::Uuid::now_v7());
-        let event = store.requeue_dead_letter_notification(&intents[0].intent_id, &event_id,
-            "operator", "Provider configuration was corrected", 20).unwrap();
+        let event = store
+            .requeue_dead_letter_notification(
+                &intents[0].intent_id,
+                &event_id,
+                "operator",
+                "Provider configuration was corrected",
+                20,
+            )
+            .unwrap();
         assert_eq!(event.prior_attempt_count, 1);
-        assert_eq!(store.requeue_dead_letter_notification(&intents[0].intent_id, &event_id,
-            "operator", "Provider configuration was corrected", 20).unwrap(), event);
-        assert!(store.requeue_dead_letter_notification(&intents[0].intent_id, &event_id,
-            "operator", "different reason", 20).is_err());
-        assert_eq!(store.list_notification_requeue_events(&intents[0].intent_id).unwrap(), vec![event]);
-        let summary = store.list_notification_outbox(&observation.project_id, 10).unwrap();
+        assert_eq!(
+            store
+                .requeue_dead_letter_notification(
+                    &intents[0].intent_id,
+                    &event_id,
+                    "operator",
+                    "Provider configuration was corrected",
+                    20
+                )
+                .unwrap(),
+            event
+        );
+        assert!(
+            store
+                .requeue_dead_letter_notification(
+                    &intents[0].intent_id,
+                    &event_id,
+                    "operator",
+                    "different reason",
+                    20
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store
+                .list_notification_requeue_events(&intents[0].intent_id)
+                .unwrap(),
+            vec![event]
+        );
+        let summary = store
+            .list_notification_outbox(&observation.project_id, 10)
+            .unwrap();
         assert_eq!(summary[0].status, "pending");
         assert_eq!(summary[0].attempt_count, 1);
         assert_eq!(summary[0].next_attempt_at_unix_seconds, 20);
@@ -10233,8 +10266,10 @@ mod tests {
             .list_notification_delivery_history(&intents[0].intent_id)
             .unwrap();
         assert_eq!(history.len(), 1);
-        assert!(matches!(&history[0].completion.as_ref().unwrap().outcome,
-            crate::notification::NotificationDeliveryOutcome::PermanentFailure { .. }));
+        assert!(matches!(
+            &history[0].completion.as_ref().unwrap().outcome,
+            crate::notification::NotificationDeliveryOutcome::PermanentFailure { .. }
+        ));
         let next_claim = store
             .claim_notification_delivery("worker-b", 20, 30)
             .unwrap()
@@ -10250,5 +10285,4 @@ mod tests {
                 .is_err()
         );
     }
-
 }
