@@ -9,13 +9,13 @@ use std::{
 
 use aseqs::{
     ArtifactStore, ContentDigest, Evidence, IncidentEvent, IncidentEventAction, IncidentStatus,
-    Policy, ProjectId, QualityAlertObservation, QualityAlertPolicy, RevisionId, SqliteStore,
-    StoredRevisionSource, VerifierPlan, VerifierSpec, alert_fingerprint, analyze_quality_trend,
-    canonical_digest, capture_source, capture_source_materialized, domain::validate_prefixed_uuid,
-    evaluate_quality_alerts, execute_verifier_for_revision, execute_verifier_plan,
-    explain_assessment_change, load_verified_materialization, match_alerts_to_incidents,
-    reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
-    validate_evidence_set, NotificationRuntimeConfig,
+    NotificationRuntimeConfig, Policy, ProjectId, QualityAlertObservation, QualityAlertPolicy,
+    RevisionId, SqliteStore, StoredRevisionSource, VerifierPlan, VerifierSpec, alert_fingerprint,
+    analyze_quality_trend, canonical_digest, capture_source, capture_source_materialized,
+    domain::validate_prefixed_uuid, evaluate_quality_alerts, execute_verifier_for_revision,
+    execute_verifier_plan, explain_assessment_change, load_verified_materialization,
+    match_alerts_to_incidents, reconstruct_source_materialization,
+    recover_interrupted_verifier_plan_run, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -561,13 +561,19 @@ enum IncidentTransition {
     Reopen,
 }
 
-fn notification_validate_config(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+fn notification_validate_config(
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
     let path = required_option(args, "--config")?;
     if args.next().is_some() {
-        return Err("usage: aseqs notification validate-config --config <notification-runtime.json>".into());
+        return Err(
+            "usage: aseqs notification validate-config --config <notification-runtime.json>".into(),
+        );
     }
     let config: NotificationRuntimeConfig = read_json(&path)?;
-    config.validate().map_err(|error| format!("invalid notification runtime config: {error}"))?;
+    config
+        .validate()
+        .map_err(|error| format!("invalid notification runtime config: {error}"))?;
     print_json(&serde_json::json!({
         "valid": true,
         "summary": config.summary(),
