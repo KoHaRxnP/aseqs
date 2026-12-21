@@ -179,3 +179,37 @@ impl ProcessTreeGuard {
         }
     }
 }
+
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::ProcessTreeGuard;
+    use std::process::Command;
+
+    #[test]
+    fn job_termination_stops_the_assigned_child() {
+        let guard = ProcessTreeGuard::new().unwrap();
+        let mut child = Command::new("cmd.exe")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
+        guard.attach(&child).unwrap();
+        guard.terminate().unwrap();
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+    }
+
+    #[test]
+    fn dropping_job_guard_terminates_an_active_child() {
+        let mut child = Command::new("cmd.exe")
+            .args(["/C", "ping -n 30 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
+        {
+            let guard = ProcessTreeGuard::new().unwrap();
+            guard.attach(&child).unwrap();
+        }
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+    }
+}
