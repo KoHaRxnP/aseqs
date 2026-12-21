@@ -293,6 +293,17 @@ pub struct NotificationDeliveryClaim {
     pub attempt_number: u32,
 }
 
+/// An audited operator action that requeues a dead-lettered notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationRequeueEvent {
+    pub event_id: String,
+    pub intent_id: ContentDigest,
+    pub prior_attempt_count: u32,
+    pub actor: String,
+    pub reason: String,
+    pub recorded_at_unix_seconds: u64,
+}
+
 /// Immutable record that a worker claimed a delivery attempt. It is persisted
 /// before the claim is returned, so process crashes remain visible in history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
