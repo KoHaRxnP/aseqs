@@ -109,9 +109,8 @@ mod windows {
 
         pub(super) fn assign(&self, child: &Child) -> io::Result<()> {
             // SAFETY: Child owns a live process handle for the duration of this call.
-            let result = unsafe {
-                AssignProcessToJobObject(self.handle, child.as_raw_handle() as Handle)
-            };
+            let result =
+                unsafe { AssignProcessToJobObject(self.handle, child.as_raw_handle() as Handle) };
             if result == 0 {
                 Err(io::Error::last_os_error())
             } else {
@@ -182,7 +181,6 @@ impl ProcessTreeGuard {
         }
     }
 }
-
 
 #[cfg(all(test, windows))]
 mod tests {
