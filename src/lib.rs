@@ -112,14 +112,14 @@ pub use verifier_workflow::{
     VerifierWorkflowError, VerifierWorkflowResult, execute_verifier_for_revision,
 };
 
-pub use notification_worker::{
-    MAX_NOTIFICATION_WORKERS, MAX_NOTIFICATION_WORKER_POLL_INTERVAL,
-    MIN_NOTIFICATION_WORKER_POLL_INTERVAL, NotificationWorkerClock,
-    NotificationWorkerError, NotificationWorkerOptions, NotificationWorkerReport,
-    NotificationWorkerShutdown, SystemNotificationWorkerClock, run_notification_workers,
-};
 pub use notification_dispatcher::{
     MAX_NOTIFICATION_DISPATCH_ATTEMPTS, MAX_NOTIFICATION_RETRY_DELAY_SECONDS,
     NotificationDispatchError, NotificationDispatchPolicy, NotificationDispatchResult,
     dispatch_one_notification,
+};
+pub use notification_worker::{
+    MAX_NOTIFICATION_WORKER_POLL_INTERVAL, MAX_NOTIFICATION_WORKERS,
+    MIN_NOTIFICATION_WORKER_POLL_INTERVAL, NotificationWorkerClock, NotificationWorkerError,
+    NotificationWorkerOptions, NotificationWorkerReport, NotificationWorkerShutdown,
+    SystemNotificationWorkerClock, run_notification_workers,
 };
