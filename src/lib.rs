@@ -65,9 +65,8 @@ pub use materialization_reader::{
 pub use notification::{
     NOTIFICATION_ENVELOPE_VERSION, NotificationDeliveryAttempt, NotificationDeliveryClaim,
     NotificationDeliveryHistoryEntry, NotificationDeliveryOutcome, NotificationDeliveryStart,
-    NotificationDestination,
-    NotificationEnvelope, NotificationError, NotificationIntent, NotificationPolicy,
-    notification_title, plan_notification_intents,
+    NotificationDestination, NotificationEnvelope, NotificationError, NotificationIntent,
+    NotificationPolicy, notification_title, plan_notification_intents,
 };
 pub use notification_adapter::{
     MAX_NOTIFICATION_RETRY_HINT_SECONDS, MAX_PROVIDER_RECEIPT_BYTES, NOTIFICATION_ADAPTER_PROTOCOL,
