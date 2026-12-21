@@ -153,3 +153,25 @@ summary deliberately omits `endpoint_ref`, lease tokens, lease owners,
 credentials, and provider diagnostics. Before returning each row, storage
 re-parses the canonical intent and verifies its content digest and identity.
 This is an inspection command only; it does not claim, retry, or dispatch work.
+
+
+## 11. Unified delivery history
+
+The storage API `list_notification_delivery_history(intent_id)` joins the
+append-only delivery-start ledger with the append-only completion ledger in
+attempt-number order. Each history entry contains the original start record
+and an optional completion record.
+
+A missing completion is represented as `completion: null`. It means only
+that ASEQS has no durable completion for that claimed attempt: the adapter may
+not have started, may have been interrupted, or may have delivered remotely
+without the host persisting the result. It must therefore be treated as an
+unknown outcome, never inferred to be a delivery failure or success. A later
+lease reclaim creates a new attempt number and does not rewrite the earlier
+entry.
+
+The join verifies both ledgers' canonical payload digests and checks that each
+completion binds to exactly one start with matching intent, attempt number,
+and start timestamp. Orphan completions and mismatched bindings are rejected.
+The API does not expose credentials, endpoint references, lease tokens, or
+provider diagnostics.
