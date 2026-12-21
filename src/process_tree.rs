@@ -24,6 +24,7 @@ mod windows {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
+    #[allow(dead_code)]
     struct BasicLimitInformation {
         per_process_user_time_limit: i64,
         per_job_user_time_limit: i64,
@@ -38,6 +39,7 @@ mod windows {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
+    #[allow(dead_code)]
     struct IoCounters {
         read_operation_count: u64,
         write_operation_count: u64,
@@ -48,6 +50,7 @@ mod windows {
     }
 
     #[repr(C)]
+    #[allow(dead_code)]
     struct ExtendedLimitInformation {
         basic_limit_information: BasicLimitInformation,
         io_info: IoCounters,
