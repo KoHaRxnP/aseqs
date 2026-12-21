@@ -323,7 +323,7 @@ mod tests {
     impl NotificationCredentialResolver for NoCredentials {
         fn resolve(
             &self,
-            _: &str,
+            _: &crate::notification_adapter_host::NotificationCredentialRequest,
         ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
             Err(NotificationCredentialError)
         }
