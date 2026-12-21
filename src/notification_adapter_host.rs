@@ -15,12 +15,12 @@ use std::{
 use thiserror::Error;
 
 use crate::{
-    process_tree::ProcessTreeGuard,
     notification::{NotificationDeliveryClaim, NotificationDeliveryOutcome},
     notification_adapter::{
         NotificationAdapterError, NotificationAdapterRequest, NotificationAdapterResponse,
         notification_adapter_outcome,
     },
+    process_tree::ProcessTreeGuard,
 };
 
 pub const MAX_NOTIFICATION_ADAPTER_TIMEOUT_MS: u64 = 300_000;
