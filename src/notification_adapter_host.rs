@@ -410,8 +410,12 @@ mod tests {
     impl NotificationCredentialResolver for EmptyResolver {
         fn resolve(
             &self,
-            _: &NotificationCredentialRequest,
+            request: &NotificationCredentialRequest,
         ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
+            assert_eq!(request.endpoint_ref, "secret://notifications/ops");
+            assert_eq!(request.channel, "webhook");
+            assert_eq!(request.destination_id, "dst_ops");
+            assert_eq!(request.adapter_id, "example.webhook");
             Ok(BTreeMap::new())
         }
     }
