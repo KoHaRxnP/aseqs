@@ -99,10 +99,13 @@ The backend reference is an opaque identifier for a backend implementation;
 ASEQS does not interpret it as a URL, path, or provider-specific secret path.
 The runtime summary deliberately omits both endpoint and backend references.
 
-This is an authorization mapping layer, not a credential backend. It does not
-retrieve secrets or establish workload identity. A deployment still needs an
-injected backend implementation that independently enforces its own access
-policy.
+The library now provides a `NotificationCredentialBackend` interface and a
+`ConfiguredNotificationCredentialResolver`. The resolver performs the exact
+scope lookup before invoking the backend and passes both the opaque backend
+reference and original request to the backend. If no exact binding exists, the
+backend is not called. Backend implementations must still establish workload
+identity and enforce their own access policy; the mapping is not a substitute
+for backend authorization.
 
 ## 4. Secret lifetime and delivery
 
@@ -156,10 +159,11 @@ A production backend is not accepted until it has:
 
 ## 7. Current implementation status
 
-Implemented: scoped resolver request, injected resolver trait, exact-scope
-runtime credential bindings, duplicate/adapter-mismatch rejection,
-credential count/size validation, private-stdin delivery, and safe generic
-error mapping.
+Implemented: scoped resolver request, injected resolver trait,
+exact-scope runtime credential bindings, a configured resolver/backend
+interface, duplicate/adapter-mismatch rejection, tests proving unauthorized
+scopes never reach the backend, credential count/size validation,
+private-stdin delivery, and safe generic error mapping.
 
 Not implemented: Windows Credential Manager backend, macOS Keychain backend,
 Linux Secret Service backend, cloud workload identity, external secret-manager
