@@ -191,17 +191,17 @@ pub fn run_notification_adapter(
     let credentials = resolver
         .resolve(&credential_request)
         .map_err(|error| match error {
-        NotificationCredentialError::BackendUnavailable => {
-            NotificationAdapterHostError::CredentialBackendUnavailable
-        }
-        NotificationCredentialError::BackendTimedOut => {
-            NotificationAdapterHostError::CredentialBackendTimedOut
-        }
-        NotificationCredentialError::NotConfigured
-        | NotificationCredentialError::AccessDenied
-        | NotificationCredentialError::InvalidBackendResponse => {
-            NotificationAdapterHostError::CredentialResolution
-        }
+            NotificationCredentialError::BackendUnavailable => {
+                NotificationAdapterHostError::CredentialBackendUnavailable
+            }
+            NotificationCredentialError::BackendTimedOut => {
+                NotificationAdapterHostError::CredentialBackendTimedOut
+            }
+            NotificationCredentialError::NotConfigured
+            | NotificationCredentialError::AccessDenied
+            | NotificationCredentialError::InvalidBackendResponse => {
+                NotificationAdapterHostError::CredentialResolution
+            }
         })?;
     validate_credentials(&credentials)?;
     let request = NotificationAdapterRequest::new(
