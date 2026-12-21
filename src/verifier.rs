@@ -276,9 +276,9 @@ pub fn execute_verifier(
             });
         }
     };
-    if process_tree.attach(&child).is_err() {
+    if let Err(error) = process_tree.attach(&child) {
         let _ = child.kill();
-        return Err(VerifierError::Io(std::io::Error::last_os_error()));
+        return Err(VerifierError::Io(error));
     }
     let stdout = child.stdout.take().ok_or(VerifierError::OutputThread)?;
     let stderr = child.stderr.take().ok_or(VerifierError::OutputThread)?;
