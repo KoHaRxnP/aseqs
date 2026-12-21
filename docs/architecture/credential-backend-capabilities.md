@@ -89,6 +89,21 @@ The resolver must:
 No resolver may widen permissions because two destinations happen to share an
 endpoint reference.
 
+The runtime configuration supports explicit
+`NotificationCredentialBinding` entries. Each entry binds the complete tuple
+(`endpoint_ref`, `channel`, `destination_id`, `adapter_id`) to an opaque
+`backend_ref`. Lookup is exact-match only: there are no wildcards, endpoint-only
+fallbacks, or implicit backend selections. Duplicate tuple bindings and
+bindings to an adapter that is not configured for the channel are rejected.
+The backend reference is an opaque identifier for a backend implementation;
+ASEQS does not interpret it as a URL, path, or provider-specific secret path.
+The runtime summary deliberately omits both endpoint and backend references.
+
+This is an authorization mapping layer, not a credential backend. It does not
+retrieve secrets or establish workload identity. A deployment still needs an
+injected backend implementation that independently enforces its own access
+policy.
+
 ## 4. Secret lifetime and delivery
 
 Resolved values are passed to one adapter process through its private stdin
@@ -141,8 +156,10 @@ A production backend is not accepted until it has:
 
 ## 7. Current implementation status
 
-Implemented: scoped resolver request, injected resolver trait, credential
-count/size validation, private-stdin delivery, and safe generic error mapping.
+Implemented: scoped resolver request, injected resolver trait, exact-scope
+runtime credential bindings, duplicate/adapter-mismatch rejection,
+credential count/size validation, private-stdin delivery, and safe generic
+error mapping.
 
 Not implemented: Windows Credential Manager backend, macOS Keychain backend,
 Linux Secret Service backend, cloud workload identity, external secret-manager
