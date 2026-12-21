@@ -112,7 +112,6 @@ pub fn resolve_notification_credential_backend_ref<'a>(
     Ok(&binding.backend_ref)
 }
 
-
 /// Backend interface for retrieving credentials from an explicitly selected
 /// store. Implementations must authenticate the ASEQS workload and enforce
 /// their own authorization policy; backend_ref is an opaque lookup key only.
@@ -405,7 +404,7 @@ mod tests {
         assert!(value.validate().is_err());
     }
 
- 
+
     struct RecordingBackend {
         expected_backend_ref: String,
     }
@@ -442,17 +441,18 @@ mod tests {
             destination_id: "team_a".into(),
             adapter_id: "example.webhook".into(),
         };
-        let credentials = crate::NotificationCredentialResolver::resolve(&resolver, &allowed)
-            .unwrap();
-        assert_eq!(credentials.get("token").map(String::as_str), Some("test-secret"));
+        let credentials =
+            crate::NotificationCredentialResolver::resolve(&resolver, &allowed).unwrap();
+        assert_eq!(
+            credentials.get("token").map(String::as_str),
+            Some("test-secret")
+        );
 
         let denied = NotificationCredentialRequest {
             destination_id: "team_b".into(),
             ..allowed
         };
-        assert!(
-            crate::NotificationCredentialResolver::resolve(&resolver, &denied).is_err()
-        );
+        assert!(crate::NotificationCredentialResolver::resolve(&resolver, &denied).is_err());
     }
 
     struct NeverCalledBackend;
@@ -476,7 +476,8 @@ mod tests {
             adapter_id: "example.webhook".into(),
             backend_ref: "vault-item-a".into(),
         }];
-        let resolver = ConfiguredNotificationCredentialResolver::new(&bindings, &NeverCalledBackend);
+        let resolver =
+            ConfiguredNotificationCredentialResolver::new(&bindings, &NeverCalledBackend);
         let denied = NotificationCredentialRequest {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
