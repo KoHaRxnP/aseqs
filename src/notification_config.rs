@@ -136,10 +136,18 @@ mod tests {
                 NotificationAdapterProcessSpec {
                     adapter_id: "example.webhook".into(),
                     adapter_version: "1.0.0".into(),
-                    executable: if cfg!(windows) {\n                        PathBuf::from(r"C:\\aseqs\\adapters\\webhook.exe")\n                    } else {\n                        PathBuf::from("/opt/aseqs/adapters/webhook")\n                    },
+                    executable: if cfg!(windows) {
+                        PathBuf::from(r"C:\aseqs\adapters\webhook.exe")
+                    } else {
+                        PathBuf::from("/opt/aseqs/adapters/webhook")
+                    },
                     arguments: Vec::new(),
                     environment: BTreeMap::new(),
-                    working_directory: if cfg!(windows) {\n                        PathBuf::from(r"C:\\aseqs")\n                    } else {\n                        PathBuf::from("/opt/aseqs")\n                    },
+                    working_directory: if cfg!(windows) {
+                        PathBuf::from(r"C:\aseqs")
+                    } else {
+                        PathBuf::from("/opt/aseqs")
+                    },
                     timeout_ms: 10_000,
                     max_stdout_bytes: 65_536,
                     max_stderr_bytes: 65_536,
