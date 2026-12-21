@@ -246,7 +246,7 @@ pub fn run_notification_adapter(
 
     // Closing a Windows Job Object with KILL_ON_JOB_CLOSE also terminates
     // descendants that outlived the direct adapter process.
-    drop(process_tree);
+    process_tree.finish();
     let _ = writer.join();
     let stdout = stdout_reader
         .join()
