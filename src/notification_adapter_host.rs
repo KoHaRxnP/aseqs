@@ -32,6 +32,7 @@ pub const MAX_NOTIFICATION_CREDENTIAL_BYTES: usize = 16_384;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NotificationAdapterProcessSpec {
     pub adapter_id: String,
     pub adapter_version: String,
