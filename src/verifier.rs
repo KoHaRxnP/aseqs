@@ -3,6 +3,7 @@
 //! process-tree isolation must be provided separately. Unix timeout handling uses a
 //! dedicated process group; Windows currently terminates only the direct child.
 use crate::{
+    process_tree::ProcessTreeGuard,
     artifact_store::{ArtifactStore, ArtifactStoreError},
     canonical::{ContentDigest, canonical_digest},
     domain::{ProjectId, RevisionId},
@@ -245,6 +246,7 @@ pub fn execute_verifier(
     #[cfg(unix)]
     command.process_group(0);
 
+    let process_tree = ProcessTreeGuard::new()?;
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -274,6 +276,10 @@ pub fn execute_verifier(
             });
         }
     };
+    if process_tree.attach(&child).is_err() {
+        let _ = child.kill();
+        return Err(VerifierError::Io(std::io::Error::last_os_error()));
+    }
     let stdout = child.stdout.take().ok_or(VerifierError::OutputThread)?;
     let stderr = child.stderr.take().ok_or(VerifierError::OutputThread)?;
     let stdout_limit = spec.max_stdout_bytes;
@@ -293,11 +299,17 @@ pub fn execute_verifier(
             #[cfg(unix)]
             terminate_process_group(child.id())?;
             #[cfg(not(unix))]
-            child.kill()?;
+            {
+                let _ = process_tree.terminate();
+                child.kill()?;
+            }
             break (child.wait()?, true);
         }
         thread::sleep(POLL_INTERVAL);
     };
+    // On Windows, closing the Job Object kills descendants that still
+    // hold inherited stdout/stderr handles after the direct child exits.
+    drop(process_tree);
     let out = out_thread
         .join()
         .map_err(|_| VerifierError::OutputThread)??;
