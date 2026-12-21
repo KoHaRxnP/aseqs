@@ -685,7 +685,9 @@ BEFORE DELETE ON notification_delivery_starts
 BEGIN SELECT RAISE(ABORT, 'append-only notification delivery starts'); END;
 "#,
     ),
-    (22, r#"
+    (
+        22,
+        r#"
 CREATE TABLE notification_requeue_events (
     event_id TEXT NOT NULL UNIQUE,
     intent_id TEXT NOT NULL,
@@ -703,7 +705,8 @@ CREATE TRIGGER notification_requeue_events_no_update BEFORE UPDATE ON notificati
 BEGIN SELECT RAISE(ABORT, 'append-only notification requeue audit'); END;
 CREATE TRIGGER notification_requeue_events_no_delete BEFORE DELETE ON notification_requeue_events
 BEGIN SELECT RAISE(ABORT, 'append-only notification requeue audit'); END;
-"#),
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -6224,32 +6227,51 @@ impl SqliteStore {
     /// Explicitly requeue a dead-lettered intent and append an immutable audit event.
     /// Repeating the same event ID and request is idempotent; conflicting reuse is rejected.
     pub fn requeue_dead_letter_notification(
-        &mut self, intent_id: &ContentDigest, event_id: &str, actor: &str, reason: &str,
+        &mut self,
+        intent_id: &ContentDigest,
+        event_id: &str,
+        actor: &str,
+        reason: &str,
         recorded_at_unix_seconds: u64,
     ) -> Result<crate::notification::NotificationRequeueEvent, StoreError> {
         validate_prefixed_uuid(event_id, "nre")?;
         if actor.trim().is_empty() || actor.len() > 200 {
-            return Err(StoreError::InvalidInput("notification requeue actor must be 1 to 200 bytes"));
+            return Err(StoreError::InvalidInput(
+                "notification requeue actor must be 1 to 200 bytes",
+            ));
         }
         if reason.trim().is_empty() || reason.len() > 2_000 {
-            return Err(StoreError::InvalidInput("notification requeue reason must be 1 to 2000 bytes"));
+            return Err(StoreError::InvalidInput(
+                "notification requeue reason must be 1 to 2000 bytes",
+            ));
         }
         if recorded_at_unix_seconds > i64::MAX as u64 {
-            return Err(StoreError::InvalidInput("notification requeue timestamp is invalid"));
+            return Err(StoreError::InvalidInput(
+                "notification requeue timestamp is invalid",
+            ));
         }
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing: Option<(String, String)> = tx.query_row(
             "SELECT payload_json, payload_digest FROM notification_requeue_events WHERE event_id = ?1",
             params![event_id], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?;
         if let Some((payload_json, payload_digest)) = existing {
-            let event: crate::notification::NotificationRequeueEvent = serde_json::from_str(&payload_json)?;
-            if String::from_utf8(canonical_json(&event)?).ok().as_deref() != Some(payload_json.as_str())
+            let event: crate::notification::NotificationRequeueEvent =
+                serde_json::from_str(&payload_json)?;
+            if String::from_utf8(canonical_json(&event)?).ok().as_deref()
+                != Some(payload_json.as_str())
                 || canonical_digest(&event)?.as_str() != payload_digest
-                || event.event_id != event_id || event.intent_id != *intent_id
-                || event.actor != actor || event.reason != reason
-                || event.recorded_at_unix_seconds != recorded_at_unix_seconds {
-                return Err(StoreError::InvalidInput("notification requeue event ID conflicts with existing content"));
+                || event.event_id != event_id
+                || event.intent_id != *intent_id
+                || event.actor != actor
+                || event.reason != reason
+                || event.recorded_at_unix_seconds != recorded_at_unix_seconds
+            {
+                return Err(StoreError::InvalidInput(
+                    "notification requeue event ID conflicts with existing content",
+                ));
             }
             tx.commit()?;
             return Ok(event);
@@ -6260,21 +6282,38 @@ impl SqliteStore {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).optional()?;
         let Some((payload_json, payload_digest, status, attempt_count)) = row else {
-            return Err(StoreError::InvalidInput("notification intent does not exist"));
+            return Err(StoreError::InvalidInput(
+                "notification intent does not exist",
+            ));
         };
         let intent: crate::notification::NotificationIntent = serde_json::from_str(&payload_json)?;
-        if String::from_utf8(canonical_json(&intent)?).ok().as_deref() != Some(payload_json.as_str())
-            || canonical_digest(&intent)?.as_str() != payload_digest || intent.intent_id != *intent_id {
-            return Err(StoreError::InvalidInput("notification outbox payload integrity check failed"));
+        if String::from_utf8(canonical_json(&intent)?).ok().as_deref()
+            != Some(payload_json.as_str())
+            || canonical_digest(&intent)?.as_str() != payload_digest
+            || intent.intent_id != *intent_id
+        {
+            return Err(StoreError::InvalidInput(
+                "notification outbox payload integrity check failed",
+            ));
         }
         if status != "dead_letter" {
-            return Err(StoreError::InvalidInput("only dead-lettered notifications may be requeued"));
+            return Err(StoreError::InvalidInput(
+                "only dead-lettered notifications may be requeued",
+            ));
         }
-        let prior_attempt_count = u32::try_from(attempt_count).ok().filter(|count| *count > 0)
-            .ok_or(StoreError::InvalidInput("dead-lettered notification has an invalid attempt count"))?;
+        let prior_attempt_count = u32::try_from(attempt_count)
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or(StoreError::InvalidInput(
+                "dead-lettered notification has an invalid attempt count",
+            ))?;
         let event = crate::notification::NotificationRequeueEvent {
-            event_id: event_id.to_owned(), intent_id: intent_id.clone(), prior_attempt_count,
-            actor: actor.to_owned(), reason: reason.to_owned(), recorded_at_unix_seconds,
+            event_id: event_id.to_owned(),
+            intent_id: intent_id.clone(),
+            prior_attempt_count,
+            actor: actor.to_owned(),
+            reason: reason.to_owned(),
+            recorded_at_unix_seconds,
         };
         let event_json = String::from_utf8(canonical_json(&event)?)
             .map_err(|_| StoreError::InvalidInput("notification requeue JSON must be UTF-8"))?;
@@ -6299,23 +6338,34 @@ impl SqliteStore {
 
     /// List and verify the append-only operator requeue audit for one intent.
     pub fn list_notification_requeue_events(
-        &self, intent_id: &ContentDigest,
+        &self,
+        intent_id: &ContentDigest,
     ) -> Result<Vec<crate::notification::NotificationRequeueEvent>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT event_id, payload_json, payload_digest FROM notification_requeue_events
              WHERE intent_id = ?1 ORDER BY inserted_sequence ASC",
         )?;
         let rows = statement.query_map(params![intent_id.as_str()], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?;
         let mut events = Vec::new();
         for row in rows {
             let (event_id, payload_json, payload_digest) = row?;
-            let event: crate::notification::NotificationRequeueEvent = serde_json::from_str(&payload_json)?;
-            if event.event_id != event_id || event.intent_id != *intent_id
-                || String::from_utf8(canonical_json(&event)?).ok().as_deref() != Some(payload_json.as_str())
-                || canonical_digest(&event)?.as_str() != payload_digest {
-                return Err(StoreError::InvalidInput("notification requeue audit integrity check failed"));
+            let event: crate::notification::NotificationRequeueEvent =
+                serde_json::from_str(&payload_json)?;
+            if event.event_id != event_id
+                || event.intent_id != *intent_id
+                || String::from_utf8(canonical_json(&event)?).ok().as_deref()
+                    != Some(payload_json.as_str())
+                || canonical_digest(&event)?.as_str() != payload_digest
+            {
+                return Err(StoreError::InvalidInput(
+                    "notification requeue audit integrity check failed",
+                ));
             }
             events.push(event);
         }
@@ -10124,29 +10174,47 @@ mod tests {
         let alert_policy = crate::alerts::QualityAlertPolicy::default();
         let trend_digest = canonical_digest(&serde_json::json!({
             "assessment_ids": [], "alert_policy": alert_policy
-        })).unwrap();
+        }))
+        .unwrap();
         let observation = crate::alert_observation::QualityAlertObservation {
             observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
             project_id: project,
             alert_fingerprint: crate::incident::alert_fingerprint(&alert).unwrap(),
-            trend_digest, assessment_ids: Vec::new(), alert_policy,
-            observed_at_unix_seconds: 10, alert, incident_id: None,
+            trend_digest,
+            assessment_ids: Vec::new(),
+            alert_policy,
+            observed_at_unix_seconds: 10,
+            alert,
+            incident_id: None,
         };
         store.record_alert_observation(&observation).unwrap();
         let policy = crate::notification::NotificationPolicy {
-            enabled: true, minimum_severity: crate::alerts::QualityAlertSeverity::Warning,
+            enabled: true,
+            minimum_severity: crate::alerts::QualityAlertSeverity::Warning,
             destinations: vec![crate::notification::NotificationDestination {
-                id: "dst_requeue".to_owned(), channel: "webhook".to_owned(),
-                endpoint_ref: "secret://delivery/requeue".to_owned(), enabled: true,
+                id: "dst_requeue".to_owned(),
+                channel: "webhook".to_owned(),
+                endpoint_ref: "secret://delivery/requeue".to_owned(),
+                enabled: true,
             }],
         };
-        let intents = crate::notification::plan_notification_intents(&observation, &policy).unwrap();
+        let intents =
+            crate::notification::plan_notification_intents(&observation, &policy).unwrap();
         store.enqueue_notification_intents(&intents, 10).unwrap();
-        let claim = store.claim_notification_delivery("worker-a", 10, 30).unwrap().unwrap();
-        store.complete_notification_delivery(&claim,
-            crate::notification::NotificationDeliveryOutcome::PermanentFailure {
-                message: "adapter_permanent:rejected".to_owned(),
-            }, 11, None).unwrap();
+        let claim = store
+            .claim_notification_delivery("worker-a", 10, 30)
+            .unwrap()
+            .unwrap();
+        store
+            .complete_notification_delivery(
+                &claim,
+                crate::notification::NotificationDeliveryOutcome::PermanentFailure {
+                    message: "adapter_permanent:rejected".to_owned(),
+                },
+                11,
+                None,
+            )
+            .unwrap();
 
         let event_id = format!("nre_{}", uuid::Uuid::now_v7());
         let event = store.requeue_dead_letter_notification(&intents[0].intent_id, &event_id,
@@ -10161,15 +10229,26 @@ mod tests {
         assert_eq!(summary[0].status, "pending");
         assert_eq!(summary[0].attempt_count, 1);
         assert_eq!(summary[0].next_attempt_at_unix_seconds, 20);
-        let history = store.list_notification_delivery_history(&intents[0].intent_id).unwrap();
+        let history = store
+            .list_notification_delivery_history(&intents[0].intent_id)
+            .unwrap();
         assert_eq!(history.len(), 1);
         assert!(matches!(&history[0].completion.as_ref().unwrap().outcome,
             crate::notification::NotificationDeliveryOutcome::PermanentFailure { .. }));
-        let next_claim = store.claim_notification_delivery("worker-b", 20, 30).unwrap().unwrap();
+        let next_claim = store
+            .claim_notification_delivery("worker-b", 20, 30)
+            .unwrap()
+            .unwrap();
         assert_eq!(next_claim.attempt_number, 2);
-        assert!(store.connection.execute(
-            "DELETE FROM notification_requeue_events WHERE event_id = ?1", params![event_id],
-        ).is_err());
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM notification_requeue_events WHERE event_id = ?1",
+                    params![event_id],
+                )
+                .is_err()
+        );
     }
 
 }
