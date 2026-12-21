@@ -305,6 +305,15 @@ pub struct NotificationDeliveryStart {
     pub lease_until_unix_seconds: u64,
 }
 
+/// A delivery history row joins the immutable claim record with its optional
+/// completion. A missing completion is an explicit unknown outcome, not a
+/// successful or failed delivery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryHistoryEntry {
+    pub start: NotificationDeliveryStart,
+    pub completion: Option<NotificationDeliveryAttempt>,
+}
+
 /// Immutable record of a completed delivery attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationDeliveryAttempt {
