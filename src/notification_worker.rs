@@ -6,7 +6,10 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, atomic::{AtomicBool, Ordering}},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -15,7 +18,10 @@ use thiserror::Error;
 
 use crate::{
     notification_adapter_host::{NotificationAdapterProcessSpec, NotificationCredentialResolver},
-    notification_dispatcher::{NotificationDispatchError, NotificationDispatchPolicy, NotificationDispatchResult, dispatch_one_notification},
+    notification_dispatcher::{
+        NotificationDispatchError, NotificationDispatchPolicy, NotificationDispatchResult,
+        dispatch_one_notification,
+    },
     storage::{SqliteStore, StoreError},
 };
 
@@ -33,7 +39,8 @@ pub struct SystemNotificationWorkerClock;
 
 impl NotificationWorkerClock for SystemNotificationWorkerClock {
     fn now_unix_seconds(&self) -> Result<u64, NotificationWorkerError> {
-        SystemTime::now().duration_since(UNIX_EPOCH)
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_secs())
             .map_err(|_| NotificationWorkerError::ClockUnavailable)
     }
@@ -46,7 +53,9 @@ pub struct NotificationWorkerShutdown {
 }
 
 impl NotificationWorkerShutdown {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn request_shutdown(&self) {
         let (lock, wake) = &*self.state;
@@ -63,8 +72,11 @@ impl NotificationWorkerShutdown {
     fn wait_or_shutdown(&self, duration: Duration) -> bool {
         let (lock, wake) = &*self.state;
         let requested = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *requested { return true; }
-        let (requested, _) = wake.wait_timeout(requested, duration)
+        if *requested {
+            return true;
+        }
+        let (requested, _) = wake
+            .wait_timeout(requested, duration)
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *requested
     }
@@ -89,13 +101,16 @@ impl Default for NotificationWorkerOptions {
 
 impl NotificationWorkerOptions {
     pub fn validate(&self) -> Result<(), NotificationWorkerError> {
-        if self.concurrency == 0 || self.concurrency > MAX_NOTIFICATION_WORKERS
+        if self.concurrency == 0
+            || self.concurrency > MAX_NOTIFICATION_WORKERS
             || self.idle_poll_interval < MIN_NOTIFICATION_WORKER_POLL_INTERVAL
             || self.idle_poll_interval > MAX_NOTIFICATION_WORKER_POLL_INTERVAL
         {
             return Err(NotificationWorkerError::InvalidOptions);
         }
-        self.dispatch_policy.validate().map_err(NotificationWorkerError::Dispatch)
+        self.dispatch_policy
+            .validate()
+            .map_err(NotificationWorkerError::Dispatch)
     }
 }
 
@@ -123,7 +138,8 @@ pub fn run_notification_workers(
     shutdown: NotificationWorkerShutdown,
 ) -> Result<NotificationWorkerReport, NotificationWorkerError> {
     options.validate()?;
-    if worker_id_prefix.trim().is_empty() || worker_id_prefix.len() > 160
+    if worker_id_prefix.trim().is_empty()
+        || worker_id_prefix.len() > 160
         || worker_id_prefix.bytes().any(|byte| byte.is_ascii_control())
     {
         return Err(NotificationWorkerError::InvalidWorkerIdPrefix);
@@ -149,9 +165,14 @@ pub fn run_notification_workers(
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run_worker(
-                        &path, &worker_id, &worker_options, &adapters,
-                        credentials.as_ref(), worker_clock.as_ref(),
-                        &worker_shutdown, &internal_stop,
+                        &path,
+                        &worker_id,
+                        &worker_options,
+                        &adapters,
+                        credentials.as_ref(),
+                        worker_clock.as_ref(),
+                        &worker_shutdown,
+                        &internal_stop,
                     )
                 }));
                 match result {
@@ -173,7 +194,9 @@ pub fn run_notification_workers(
             Err(_) => {
                 stop_after_error.store(true, Ordering::Release);
                 shutdown.request_shutdown();
-                for handle in handles { let _ = handle.join(); }
+                for handle in handles {
+                    let _ = handle.join();
+                }
                 return Err(NotificationWorkerError::ThreadSpawn);
             }
         }
@@ -187,22 +210,34 @@ pub fn run_notification_workers(
     for handle in handles {
         match handle.join() {
             Ok(Ok(stats)) => {
-                report.completed_deliveries = report.completed_deliveries.saturating_add(stats.completed);
+                report.completed_deliveries =
+                    report.completed_deliveries.saturating_add(stats.completed);
                 report.empty_polls = report.empty_polls.saturating_add(stats.empty);
             }
-            Ok(Err(error)) => if first_error.is_none() { first_error = Some(error); },
+            Ok(Err(error)) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
             Err(_) => {
                 shutdown.request_shutdown();
-                if first_error.is_none() { first_error = Some(NotificationWorkerError::WorkerPanicked); }
+                if first_error.is_none() {
+                    first_error = Some(NotificationWorkerError::WorkerPanicked);
+                }
             }
         }
     }
-    if let Some(error) = first_error { return Err(error); }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
     Ok(report)
 }
 
 #[derive(Default)]
-struct WorkerStats { completed: u64, empty: u64 }
+struct WorkerStats {
+    completed: u64,
+    empty: u64,
+}
 
 #[allow(clippy::too_many_arguments)]
 fn run_worker(
@@ -218,13 +253,25 @@ fn run_worker(
     let mut store = SqliteStore::open(database_path)?;
     let mut stats = WorkerStats::default();
     loop {
-        if shutdown.is_requested() || stop_after_error.load(Ordering::Acquire) { break; }
+        if shutdown.is_requested() || stop_after_error.load(Ordering::Acquire) {
+            break;
+        }
         let now = clock.now_unix_seconds()?;
-        match dispatch_one_notification(&mut store, worker_id, now, &options.dispatch_policy, adapters, resolver)? {
+        match dispatch_one_notification(
+            &mut store,
+            worker_id,
+            now,
+            &options.dispatch_policy,
+            adapters,
+            resolver,
+        )? {
             NotificationDispatchResult::Empty => {
                 stats.empty = stats.empty.saturating_add(1);
                 if shutdown.wait_or_shutdown(options.idle_poll_interval)
-                    || stop_after_error.load(Ordering::Acquire) { break; }
+                    || stop_after_error.load(Ordering::Acquire)
+                {
+                    break;
+                }
             }
             NotificationDispatchResult::Completed { .. } => {
                 stats.completed = stats.completed.saturating_add(1);
@@ -255,17 +302,24 @@ pub enum NotificationWorkerError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notification_adapter_host::{
+        NotificationCredentialError, NotificationCredentialResolver,
+    };
     use std::{collections::BTreeMap, sync::Arc, time::Duration};
-    use crate::notification_adapter_host::{NotificationCredentialError, NotificationCredentialResolver};
 
     struct FixedClock;
     impl NotificationWorkerClock for FixedClock {
-        fn now_unix_seconds(&self) -> Result<u64, NotificationWorkerError> { Ok(100) }
+        fn now_unix_seconds(&self) -> Result<u64, NotificationWorkerError> {
+            Ok(100)
+        }
     }
 
     struct NoCredentials;
     impl NotificationCredentialResolver for NoCredentials {
-        fn resolve(&self, _: &str) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
+        fn resolve(
+            &self,
+            _: &str,
+        ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
             Err(NotificationCredentialError)
         }
     }
@@ -273,8 +327,14 @@ mod tests {
     #[test]
     fn rejects_zero_and_excessive_concurrency() {
         for concurrency in [0, MAX_NOTIFICATION_WORKERS + 1] {
-            let options = NotificationWorkerOptions { concurrency, ..Default::default() };
-            assert!(matches!(options.validate(), Err(NotificationWorkerError::InvalidOptions)));
+            let options = NotificationWorkerOptions {
+                concurrency,
+                ..Default::default()
+            };
+            assert!(matches!(
+                options.validate(),
+                Err(NotificationWorkerError::InvalidOptions)
+            ));
         }
     }
 
@@ -284,19 +344,21 @@ mod tests {
         let database = directory.path().join("workers.sqlite");
         let shutdown = NotificationWorkerShutdown::new();
         let worker_shutdown = shutdown.clone();
-        let handle = thread::spawn(move || run_notification_workers(
-            database,
-            "test-worker",
-            NotificationWorkerOptions {
-                concurrency: 2,
-                idle_poll_interval: Duration::from_secs(30),
-                ..Default::default()
-            },
-            Arc::new(BTreeMap::new()),
-            Arc::new(NoCredentials),
-            Arc::new(FixedClock),
-            worker_shutdown,
-        ));
+        let handle = thread::spawn(move || {
+            run_notification_workers(
+                database,
+                "test-worker",
+                NotificationWorkerOptions {
+                    concurrency: 2,
+                    idle_poll_interval: Duration::from_secs(30),
+                    ..Default::default()
+                },
+                Arc::new(BTreeMap::new()),
+                Arc::new(NoCredentials),
+                Arc::new(FixedClock),
+                worker_shutdown,
+            )
+        });
         thread::sleep(Duration::from_millis(50));
         shutdown.request_shutdown();
         let report = handle.join().unwrap().unwrap();
