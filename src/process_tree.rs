@@ -220,5 +220,3 @@ mod tests {
     }
 }
 
-
-Co-authored-by: OpenAI Codex <noreply@openai.com>
