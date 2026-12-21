@@ -146,7 +146,7 @@ impl<B: NotificationCredentialBackend> crate::NotificationCredentialResolver
     ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
         let backend_ref =
             resolve_notification_credential_backend_ref(&self.config.credential_bindings, request)
-                .map_err(|_| crate::NotificationCredentialError)?;
+                .map_err(|_| crate::NotificationCredentialError::NotConfigured)?;
         self.backend.resolve(backend_ref, request)
     }
 }
