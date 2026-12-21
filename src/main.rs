@@ -137,7 +137,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             match action.as_str() {
                 "outbox" => notification_outbox(&mut args),
                 "history" => notification_history(&mut args),
-                _ => Err("usage: aseqs notification <outbox [--limit <1..1000>] | history --intent <intent-id>>".into()),
+                "requeue" => notification_requeue(&mut args),
+                "requeue-history" => notification_requeue_history(&mut args),
+                _ => Err("usage: aseqs notification <outbox|history|requeue|requeue-history> ...".into()),
             }
         }
         "incident" => {
@@ -593,6 +595,31 @@ fn notification_history(args: &mut impl Iterator<Item = String>) -> Result<(), B
         "attempt_count": entries.len(),
         "entries": entries
     }))?;
+    Ok(())
+}
+
+fn notification_requeue(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let intent_id = ContentDigest::parse(required_option(args, "--intent")?)?;
+    let event_id = required_option(args, "--event")?;
+    let actor = required_option(args, "--actor")?;
+    let reason = required_option(args, "--reason")?;
+    let recorded_at = required_option(args, "--at")?.parse::<u64>()?;
+    if args.next().is_some() {
+        return Err("usage: aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>".into());
+    }
+    let mut store = open_store()?;
+    let event = store.requeue_dead_letter_notification(&intent_id, &event_id, &actor, &reason, recorded_at)?;
+    print_json(&event)?;
+    Ok(())
+}
+
+fn notification_requeue_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let intent_id = ContentDigest::parse(required_option(args, "--intent")?)?;
+    if args.next().is_some() {
+        return Err("usage: aseqs notification requeue-history --intent <intent-id>".into());
+    }
+    let events = open_store()?.list_notification_requeue_events(&intent_id)?;
+    print_json(&serde_json::json!({ "intent_id": intent_id, "events": events }))?;
     Ok(())
 }
 
