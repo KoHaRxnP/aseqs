@@ -82,7 +82,7 @@ pub use notification_adapter_host::{
     MAX_NOTIFICATION_ADAPTER_STDOUT_BYTES, MAX_NOTIFICATION_ADAPTER_TIMEOUT_MS,
     MAX_NOTIFICATION_CREDENTIAL_BYTES, MAX_NOTIFICATION_CREDENTIALS, NotificationAdapterHostError,
     NotificationAdapterProcessResult, NotificationAdapterProcessSpec, NotificationCredentialError,
-    NotificationCredentialResolver, run_notification_adapter,
+    NotificationCredentialRequest, NotificationCredentialResolver, run_notification_adapter,
 };
 pub use policy::*;
 pub use source::{SourceCaptureError, SourceSnapshot, capture_source, capture_source_materialized};
