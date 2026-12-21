@@ -188,7 +188,9 @@ pub fn run_notification_adapter(
         destination_id: claim.intent.destination_id.clone(),
         adapter_id: spec.adapter_id.clone(),
     };
-    let credentials = resolver.resolve(&credential_request).map_err(|error| match error {
+    let credentials = resolver
+        .resolve(&credential_request)
+        .map_err(|error| match error {
         NotificationCredentialError::BackendUnavailable => {
             NotificationAdapterHostError::CredentialBackendUnavailable
         }
@@ -200,7 +202,7 @@ pub fn run_notification_adapter(
         | NotificationCredentialError::InvalidBackendResponse => {
             NotificationAdapterHostError::CredentialResolution
         }
-    })?;
+        })?;
     validate_credentials(&credentials)?;
     let request = NotificationAdapterRequest::new(
         correlation_id.to_owned(),
