@@ -109,12 +109,20 @@ The library provides `NotificationAdapterProcessSpec`,
 `NotificationCredentialRequest`, `NotificationCredentialResolver`, and
 `run_notification_adapter`. The resolver request binds the opaque endpoint
 reference to the channel, destination ID, and configured adapter ID so a
-backend can enforce destination and adapter scoping. The host requires an
+backend can enforce destination and adapter scoping. Runtime configuration
+offers exact-scope credential bindings to opaque backend references; the
+mapping layer does not implement a backend or provide workload identity. The host requires an
 absolute executable and working-directory path, clears the inherited
 environment, applies only explicitly configured non-secret variables, sends
 one bounded JSONL request on stdin, and accepts one bounded JSONL response
 on stdout. stderr is drained and counted but its contents are discarded.
 Credential resolution is injected through a trait and bounded before use.
+Runtime configuration can map the exact four-part scope
+(`endpoint_ref`, `channel`, `destination_id`, `adapter_id`) to an opaque
+backend reference. Duplicate scopes, unknown channel adapters, and
+destination/adapter mismatches are rejected; there is no wildcard or
+endpoint-only fallback. This mapping does not itself retrieve credentials or
+authenticate to a secret manager.
 The response is validated before a typed delivery outcome is returned; callers
 must still commit that outcome through the outbox API while the lease is valid.
 
