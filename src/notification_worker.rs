@@ -390,6 +390,41 @@ mod tests {
         );
     }
 
+    struct PanickingClock;
+
+    impl NotificationWorkerClock for PanickingClock {
+        fn now_unix_seconds(&self) -> Result<u64, NotificationWorkerError> {
+            panic!("injected worker panic");
+        }
+    }
+
+    #[test]
+    fn worker_panic_stops_pool_and_returns_a_stable_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("worker-panic.sqlite");
+        let shutdown = NotificationWorkerShutdown::new();
+
+        let result = run_notification_workers(
+            database,
+            "panicking-worker",
+            NotificationWorkerOptions {
+                concurrency: 2,
+                idle_poll_interval: Duration::from_millis(10),
+                ..Default::default()
+            },
+            Arc::new(BTreeMap::new()),
+            Arc::new(NoCredentials),
+            Arc::new(PanickingClock),
+            shutdown.clone(),
+        );
+
+        assert!(matches!(
+            result,
+            Err(NotificationWorkerError::WorkerPanicked)
+        ));
+        assert!(shutdown.is_requested());
+    }
+
     #[test]
     fn pre_requested_shutdown_prevents_worker_polling() {
         let directory = tempfile::tempdir().unwrap();
