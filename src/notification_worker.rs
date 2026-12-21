@@ -343,6 +343,81 @@ mod tests {
         }
     }
 
+    struct FailingClock;
+
+    impl NotificationWorkerClock for FailingClock {
+        fn now_unix_seconds(&self) -> Result<u64, NotificationWorkerError> {
+            Err(NotificationWorkerError::ClockUnavailable)
+        }
+    }
+
+    struct CountingClock(std::sync::atomic::AtomicUsize);
+
+    impl NotificationWorkerClock for CountingClock {
+        fn now_unix_seconds(&self) -> Result<u64, NotificationWorkerError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(100)
+        }
+    }
+
+    #[test]
+    fn worker_failure_stops_pool_and_propagates_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("worker-failure.sqlite");
+        let shutdown = NotificationWorkerShutdown::new();
+
+        let result = run_notification_workers(
+            database,
+            "failing-worker",
+            NotificationWorkerOptions {
+                concurrency: 3,
+                idle_poll_interval: Duration::from_millis(10),
+                ..Default::default()
+            },
+            Arc::new(BTreeMap::new()),
+            Arc::new(NoCredentials),
+            Arc::new(FailingClock),
+            shutdown.clone(),
+        );
+
+        assert!(matches!(
+            result,
+            Err(NotificationWorkerError::ClockUnavailable)
+        ));
+        assert!(
+            shutdown.is_requested(),
+            "a worker failure must stop and wake the entire pool"
+        );
+    }
+
+    #[test]
+    fn pre_requested_shutdown_prevents_worker_polling() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("already-stopped.sqlite");
+        let shutdown = NotificationWorkerShutdown::new();
+        shutdown.request_shutdown();
+        let clock = Arc::new(CountingClock(std::sync::atomic::AtomicUsize::new(0)));
+
+        let report = run_notification_workers(
+            database,
+            "stopped-worker",
+            NotificationWorkerOptions {
+                concurrency: 2,
+                ..Default::default()
+            },
+            Arc::new(BTreeMap::new()),
+            Arc::new(NoCredentials),
+            clock.clone(),
+            shutdown,
+        )
+        .unwrap();
+
+        assert_eq!(report.workers_started, 2);
+        assert_eq!(report.completed_deliveries, 0);
+        assert_eq!(report.empty_polls, 0);
+        assert_eq!(clock.0.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn shutdown_wakes_and_joins_idle_workers() {
         let directory = tempfile::tempdir().unwrap();
