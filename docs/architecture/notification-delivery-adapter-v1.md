@@ -112,10 +112,18 @@ Credential resolution is injected through a trait and bounded before use.
 The response is validated before a typed delivery outcome is returned; callers
 must still commit that outcome through the outbox API while the lease is valid.
 
-On Unix, the host creates and terminates a dedicated process group. On Windows,
-the current implementation terminates only the direct child; descendant
-process-tree cleanup still requires a Job Object implementation. This host is
-not a sandbox on any platform and is not yet suitable for untrusted adapters.
+On Unix, the host creates and terminates a dedicated process group. On
+Windows, the host creates a Job Object with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns the direct child, and closes or
+terminates the job on completion, timeout, or error. This also terminates
+descendants that remain in the job and keep inherited output pipes open.
+
+The standard library does not expose a suspended primary thread handle for
+`Command`, so assignment occurs immediately after process creation. A child
+could theoretically create a descendant in the brief interval before job
+assignment. Job Objects improve process-tree cleanup but do not provide a
+race-free sandbox or OS-level restriction of filesystem and network access.
+This host is not suitable for untrusted adapters without additional isolation.
 
 
 ## 9. Outbox dispatcher
