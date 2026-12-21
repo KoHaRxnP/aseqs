@@ -132,11 +132,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         "notification" => {
             let Some(action) = args.next() else {
-                return Err("usage: aseqs notification outbox [--limit <1..1000>]".into());
+                return Err("usage: aseqs notification <outbox [--limit <1..1000>] | history --intent <intent-id>>".into());
             };
             match action.as_str() {
                 "outbox" => notification_outbox(&mut args),
-                _ => Err("usage: aseqs notification outbox [--limit <1..1000>]".into()),
+                "history" => notification_history(&mut args),
+                _ => Err("usage: aseqs notification <outbox [--limit <1..1000>] | history --intent <intent-id>>".into()),
             }
         }
         "incident" => {
@@ -574,6 +575,22 @@ fn notification_outbox(args: &mut impl Iterator<Item = String>) -> Result<(), Bo
     let entries = store.list_notification_outbox(&config.project_id, limit)?;
     print_json(&serde_json::json!({
         "count": entries.len(),
+        "entries": entries
+    }))?;
+    Ok(())
+}
+
+fn notification_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let intent_value = required_option(args, "--intent")?;
+    if args.next().is_some() {
+        return Err("usage: aseqs notification history --intent <intent-id>".into());
+    }
+    let intent_id = ContentDigest::parse(intent_value)?;
+    let store = open_store()?;
+    let entries = store.list_notification_delivery_history(&intent_id)?;
+    print_json(&serde_json::json!({
+        "intent_id": intent_id,
+        "attempt_count": entries.len(),
         "entries": entries
     }))?;
     Ok(())
