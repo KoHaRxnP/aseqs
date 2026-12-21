@@ -131,10 +131,7 @@ pub struct ConfiguredNotificationCredentialResolver<'a, B> {
 }
 
 impl<'a, B> ConfiguredNotificationCredentialResolver<'a, B> {
-    pub fn new(
-        config: &'a NotificationRuntimeConfig,
-        backend: &'a B,
-    ) -> Result<Self, String> {
+    pub fn new(config: &'a NotificationRuntimeConfig, backend: &'a B) -> Result<Self, String> {
         config.validate()?;
         Ok(Self { config, backend })
     }
@@ -151,7 +148,7 @@ impl<B: NotificationCredentialBackend> crate::NotificationCredentialResolver
             &self.config.credential_bindings,
             request,
         )
-            .map_err(|_| crate::NotificationCredentialError)?;
+        .map_err(|_| crate::NotificationCredentialError)?;
         self.backend.resolve(backend_ref, request)
     }
 }
@@ -494,6 +491,21 @@ mod tests {
             adapter_id: "example.webhook".into(),
         };
         assert!(crate::NotificationCredentialResolver::resolve(&resolver, &denied).is_err());
+    }
+
+    #[test]
+    fn configured_resolver_rejects_invalid_runtime_configuration() {
+        let mut config = config();
+        let binding = NotificationCredentialBinding {
+            endpoint_ref: "account".into(),
+            channel: "webhook".into(),
+            destination_id: "team".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "backend-item".into(),
+        };
+        config.credential_bindings = vec![binding.clone(), binding];
+        let backend = NeverCalledBackend;
+        assert!(ConfiguredNotificationCredentialResolver::new(&config, &backend).is_err());
     }
 
     #[test]
