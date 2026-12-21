@@ -144,11 +144,9 @@ impl<B: NotificationCredentialBackend> crate::NotificationCredentialResolver
         &self,
         request: &NotificationCredentialRequest,
     ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
-        let backend_ref = resolve_notification_credential_backend_ref(
-            &self.config.credential_bindings,
-            request,
-        )
-        .map_err(|_| crate::NotificationCredentialError)?;
+        let backend_ref =
+            resolve_notification_credential_backend_ref(&self.config.credential_bindings, request)
+                .map_err(|_| crate::NotificationCredentialError)?;
         self.backend.resolve(backend_ref, request)
     }
 }
@@ -407,7 +405,6 @@ mod tests {
             });
         assert!(value.validate().is_err());
     }
-
 
     struct RecordingBackend {
         expected_backend_ref: String,
