@@ -17,8 +17,7 @@ use thiserror::Error;
 
 use crate::{
     NotificationCredentialError, NotificationCredentialRequest,
-    notification_config::NotificationCredentialBackend,
-    process_tree::ProcessTreeGuard,
+    notification_config::NotificationCredentialBackend, process_tree::ProcessTreeGuard,
 };
 
 pub const NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL: &str = "aseqs.credential-backend";
@@ -46,7 +45,10 @@ impl CredentialBackendProcessSpec {
             || !self.working_directory.is_absolute()
             || self.timeout_ms == 0
             || self.timeout_ms > MAX_CREDENTIAL_BACKEND_TIMEOUT_MS
-            || self.arguments.iter().any(|value| value.len() > 16_384 || value.as_bytes().contains(&0))
+            || self
+                .arguments
+                .iter()
+                .any(|value| value.len() > 16_384 || value.as_bytes().contains(&0))
             || self.environment.iter().any(|(key, value)| {
                 key.is_empty()
                     || key.contains('=')
@@ -165,14 +167,20 @@ pub fn run_credential_backend(
     correlation_id: &str,
 ) -> Result<BTreeMap<String, String>, CredentialBackendHostError> {
     spec.validate()?;
-    if backend_ref.trim().is_empty() || backend_ref.len() > 256
-        || correlation_id.trim().is_empty() || correlation_id.len() > 128
+    if backend_ref.trim().is_empty()
+        || backend_ref.len() > 256
+        || correlation_id.trim().is_empty()
+        || correlation_id.len() > 128
     {
         return Err(CredentialBackendHostError::InvalidSpecification);
     }
-    let executable = spec.executable.canonicalize()
+    let executable = spec
+        .executable
+        .canonicalize()
         .map_err(|_| CredentialBackendHostError::InvalidExecutableOrWorkingDirectory)?;
-    let working_directory = spec.working_directory.canonicalize()
+    let working_directory = spec
+        .working_directory
+        .canonicalize()
         .map_err(|_| CredentialBackendHostError::InvalidExecutableOrWorkingDirectory)?;
     if !executable.is_file() || !working_directory.is_dir() {
         return Err(CredentialBackendHostError::InvalidExecutableOrWorkingDirectory);
@@ -189,15 +197,16 @@ pub fn run_credential_backend(
         destination_id: request.destination_id.clone(),
         adapter_id: request.adapter_id.clone(),
     };
-    let mut input = serde_json::to_vec(&message)
-        .map_err(|_| CredentialBackendHostError::InvalidJson)?;
+    let mut input =
+        serde_json::to_vec(&message).map_err(|_| CredentialBackendHostError::InvalidJson)?;
     input.push(b'\n');
     if input.len() > MAX_CREDENTIAL_BACKEND_REQUEST_BYTES {
         return Err(CredentialBackendHostError::OutputLimit);
     }
 
     let mut command = Command::new(executable);
-    command.args(&spec.arguments)
+    command
+        .args(&spec.arguments)
         .current_dir(working_directory)
         .env_clear()
         .envs(&spec.environment)
@@ -212,14 +221,25 @@ pub fn run_credential_backend(
 
     let tree = ProcessTreeGuard::new().map_err(|_| CredentialBackendHostError::ProcessSpawn)?;
     let started = Instant::now();
-    let mut child = command.spawn().map_err(|_| CredentialBackendHostError::ProcessSpawn)?;
+    let mut child = command
+        .spawn()
+        .map_err(|_| CredentialBackendHostError::ProcessSpawn)?;
     if tree.attach(&child).is_err() {
         terminate_child(&mut child);
         return Err(CredentialBackendHostError::ProcessSpawn);
     }
-    let stdin = child.stdin.take().ok_or(CredentialBackendHostError::ProcessIo)?;
-    let stdout = child.stdout.take().ok_or(CredentialBackendHostError::ProcessIo)?;
-    let stderr = child.stderr.take().ok_or(CredentialBackendHostError::ProcessIo)?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or(CredentialBackendHostError::ProcessIo)?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or(CredentialBackendHostError::ProcessIo)?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or(CredentialBackendHostError::ProcessIo)?;
     let writer = thread::spawn(move || {
         let mut stdin = stdin;
         stdin.write_all(&input)
