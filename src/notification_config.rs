@@ -177,6 +177,8 @@ pub struct NotificationRuntimeConfigSummary {
     pub max_attempts: u32,
     pub configured_channels: Vec<String>,
     pub adapter_count: usize,
+    pub credential_backend_count: usize,
+    pub credential_binding_count: usize,
 }
 
 fn default_concurrency() -> usize {
@@ -294,6 +296,8 @@ impl NotificationRuntimeConfig {
             max_attempts: self.max_attempts,
             configured_channels: self.adapters_by_channel.keys().cloned().collect(),
             adapter_count: self.adapters_by_channel.len(),
+            credential_backend_count: self.credential_backends.len(),
+            credential_binding_count: self.credential_bindings.len(),
         }
     }
 }
@@ -354,6 +358,29 @@ mod tests {
             )]),
             credential_bindings: Vec::new(),
         }
+    }
+
+    #[test]
+    fn legacy_runtime_config_defaults_to_no_credential_backends() {
+        let mut value = serde_json::to_value(config()).unwrap();
+        value.as_object_mut().unwrap().remove("credential_backends");
+        let parsed: NotificationRuntimeConfig = serde_json::from_value(value).unwrap();
+        assert!(parsed.credential_backends.is_empty());
+        parsed.validate().unwrap();
+        assert!(parsed.process_credential_backend().is_ok());
+    }
+
+    #[test]
+    fn rejects_binding_to_unconfigured_credential_backend() {
+        let mut value = config();
+        value.credential_bindings.push(NotificationCredentialBinding {
+            endpoint_ref: "account".into(),
+            channel: "webhook".into(),
+            destination_id: "team".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "missing-backend".into(),
+        });
+        assert!(value.validate().is_err());
     }
 
     #[test]
