@@ -204,16 +204,14 @@ mod tests {
             }
         );
 
-        let outcome =
-            failure_outcome(&NotificationAdapterHostError::CredentialBackendUnavailable);
+        let outcome = failure_outcome(&NotificationAdapterHostError::CredentialBackendUnavailable);
         assert_eq!(
             outcome,
             NotificationDeliveryOutcome::RetryableFailure {
                 message: "dispatch_credential_backend_unavailable".into()
             }
         );
-        let outcome =
-            failure_outcome(&NotificationAdapterHostError::CredentialBackendTimedOut);
+        let outcome = failure_outcome(&NotificationAdapterHostError::CredentialBackendTimedOut);
         assert_eq!(
             outcome,
             NotificationDeliveryOutcome::RetryableFailure {
