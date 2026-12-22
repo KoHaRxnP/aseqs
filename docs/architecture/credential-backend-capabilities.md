@@ -1,6 +1,6 @@
 # Credential Backend Capability Model
 
-**Status:** Design guidance; no production backend is implemented.
+**Status:** Subprocess host and backend interface implemented; concrete production providers are not implemented.
 
 ## 1. Purpose
 
@@ -106,10 +106,15 @@ lookup before invoking the backend. This in-process trait cannot forcibly
 interrupt a blocked implementation or bound its allocations before it returns;
 it is therefore not an acceptable production worker execution boundary.
 
-ADR-0019 proposes a supervised subprocess backend protocol with a bounded
-JSONL response, host-enforced timeout, and process-tree cleanup. The protocol
-is specified in `credential-backend-protocol-v1.md`. The backend still must
-authenticate the ASEQS workload and independently authorize the full request.
+ADR-0019 records the decision for a supervised subprocess backend protocol.
+The host implementation is in `src/credential_backend.rs` and the protocol is
+specified in `credential-backend-protocol-v1.md`. `ProcessNotificationCredentialBackend`
+selects only preconfigured process specifications by opaque `backend_ref`; it
+never treats a reference as an executable path. The host enforces a 30-second
+maximum timeout, a 128 KiB stdout bound before parsing, concurrent stream
+draining, strict response framing/fields, credential field limits, and
+process-tree cleanup. The backend still must authenticate the ASEQS workload
+and independently authorize the full request.
 
 ## 4. Secret lifetime and delivery
 
@@ -117,10 +122,10 @@ Resolved values are passed to one adapter process through its private stdin
 request. They must not be written to SQLite, CAS, command-line arguments,
 environment variables, diagnostics, traces, or durable delivery history.
 
-The current in-process implementation validates credential field count and
+The in-process test/embedding interface validates credential field count and
 byte size only after the backend has returned and allocated its map. The
-proposed subprocess host will enforce the response byte limit while draining
-stdout, before JSON parsing, then validate field count and aggregate sizes.
+production subprocess host enforces the response byte limit while draining
+stdout, before JSON parsing, then validates field count and aggregate sizes.
 Neither approach guarantees memory zeroization: strings, pipe buffers, and
 serialized JSON may be copied by the allocator and serializer. ASEQS does not
 claim that secrets are absent from process memory.
@@ -176,9 +181,12 @@ safe credential error classification, credential field validation after
 in-process resolution, private-stdin adapter delivery, and safe generic error
 mapping. CI currently validates the implementation on Ubuntu and Windows.
 
-Designed but not implemented: supervised credential backend subprocess,
-strict JSONL request/response protocol, streaming response-size enforcement,
-host-enforced backend timeout, and backend process-tree cleanup (ADR-0019).
+Implemented: supervised credential backend subprocess, strict JSONL
+request/response protocol, streaming response-size enforcement, host-enforced
+backend timeout, Unix process-group / Windows Job Object cleanup, and typed
+mapping for denied, missing, temporary, and timeout outcomes. The host is not
+a sandbox, Windows Job Object assignment retains the documented post-spawn
+race, and deployment-level OS isolation is still required.
 
 Not implemented: Windows Credential Manager backend, macOS Keychain backend,
 Linux Secret Service backend, cloud workload identity, external secret-manager
