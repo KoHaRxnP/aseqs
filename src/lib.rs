@@ -45,7 +45,6 @@ pub use coordinator::{
     VerifierPlanRecoveryReport, VerifierPlanReport, execute_verifier_plan,
     recover_interrupted_verifier_plan_run,
 };
-pub use domain::*;
 pub use credential_backend::{
     CredentialBackendHostError, CredentialBackendProcessSpec, CredentialBackendRequest,
     CredentialBackendResponse, MAX_CREDENTIAL_BACKEND_REQUEST_BYTES,
@@ -54,6 +53,7 @@ pub use credential_backend::{
     NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL_VERSION, ProcessNotificationCredentialBackend,
     run_credential_backend,
 };
+pub use domain::*;
 pub use evaluator::{
     ASSESSMENT_INPUT_DIGEST_CONTRACT, Assessment, EVALUATOR_CONTRACT_VERSION, EvaluationError,
     GateDecision, GateState, ObligationResult, ReasonCode, assessment_digest,
