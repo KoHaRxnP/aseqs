@@ -379,6 +379,7 @@ fn parse_line(bytes: &[u8]) -> Result<&[u8], CredentialBackendHostError> {
         return Err(CredentialBackendHostError::InvalidFraming);
     }
     let line = &bytes[..bytes.len() - 1];
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
     if line.is_empty() || line.contains(&b'\n') || line.contains(&b'\r') {
         return Err(CredentialBackendHostError::InvalidFraming);
     }
@@ -659,7 +660,7 @@ mod tests {
     #[test]
     fn windows_subprocess_backend_enforces_timeout() {
         let directory = tempfile::tempdir().unwrap();
-        let mut spec = windows_process_spec(directory.path(), "ping -n 10 127.0.0.1 > nul");
+        let mut spec = windows_process_spec(directory.path(), "timeout /t 10 /nobreak > nul");
         spec.timeout_ms = 25;
         assert_eq!(
             run_credential_backend(
