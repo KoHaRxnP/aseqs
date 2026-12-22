@@ -219,7 +219,9 @@ pub fn run_credential_backend(
         thread::sleep(POLL_INTERVAL);
     };
     tree.finish();
-    let _ = writer.join();
+    writer.join()
+        .map_err(|_| CredentialBackendHostError::ProcessIo)?
+        .map_err(|_| CredentialBackendHostError::ProcessIo)?;
     let stdout = stdout_reader.join().map_err(|_| CredentialBackendHostError::ProcessIo)?
         .map_err(|_| CredentialBackendHostError::ProcessIo)?;
     let _stderr = stderr_reader.join().map_err(|_| CredentialBackendHostError::ProcessIo)?
