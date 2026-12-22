@@ -5,8 +5,8 @@ pub mod alerts;
 pub mod artifact_store;
 pub mod canonical;
 pub mod comparison;
-pub mod credential_backend;
 pub mod coordinator;
+pub mod credential_backend;
 pub mod domain;
 pub mod evaluator;
 pub mod explanation;
@@ -48,10 +48,10 @@ pub use coordinator::{
 pub use domain::*;
 pub use credential_backend::{
     CredentialBackendHostError, CredentialBackendProcessSpec, CredentialBackendRequest,
-    CredentialBackendResponse, NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL,
-    NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL_VERSION, MAX_CREDENTIAL_BACKEND_REQUEST_BYTES,
+    CredentialBackendResponse, MAX_CREDENTIAL_BACKEND_REQUEST_BYTES,
     MAX_CREDENTIAL_BACKEND_STDERR_BYTES, MAX_CREDENTIAL_BACKEND_STDOUT_BYTES,
-    MAX_CREDENTIAL_BACKEND_TIMEOUT_MS, ProcessNotificationCredentialBackend,
+    MAX_CREDENTIAL_BACKEND_TIMEOUT_MS, NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL,
+    NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL_VERSION, ProcessNotificationCredentialBackend,
     run_credential_backend,
 };
 pub use evaluator::{
