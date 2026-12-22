@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     NotificationAdapterProcessSpec, NotificationCredentialRequest, NotificationDispatchPolicy,
-    NotificationWorkerOptions, notification_worker::NotificationWorkerError,
+    NotificationWorkerOptions, ProcessNotificationCredentialBackend,
+    CredentialBackendProcessSpec, notification_worker::NotificationWorkerError,
 };
 
 pub const NOTIFICATION_RUNTIME_CONFIG_VERSION: u32 = 1;
@@ -28,6 +29,9 @@ pub struct NotificationRuntimeConfig {
     #[serde(default = "default_max_attempts")]
     pub max_attempts: u32,
     pub adapters_by_channel: BTreeMap<String, NotificationAdapterProcessSpec>,
+    /// Trusted process definitions selected only through opaque backend_ref values.
+    #[serde(default)]
+    pub credential_backends: BTreeMap<String, CredentialBackendProcessSpec>,
     #[serde(default)]
     pub credential_bindings: Vec<NotificationCredentialBinding>,
 }
@@ -206,9 +210,22 @@ impl NotificationRuntimeConfig {
         options
             .validate()
             .map_err(|error: NotificationWorkerError| error.to_string())?;
+        for (backend_ref, spec) in &self.credential_backends {
+            if backend_ref.trim().is_empty()
+                || backend_ref.len() > 256
+                || backend_ref.bytes().any(|byte| byte.is_ascii_control())
+            {
+                return Err("invalid credential backend reference".into());
+            }
+            spec.validate()
+                .map_err(|_| format!("invalid credential backend specification for {backend_ref}"))?;
+        }
         let mut binding_scopes = std::collections::BTreeSet::new();
         for binding in &self.credential_bindings {
             binding.validate().map_err(|error| error.to_string())?;
+            if !self.credential_backends.contains_key(&binding.backend_ref) {
+                return Err("credential binding references an unconfigured backend".into());
+            }
             if !self
                 .adapters_by_channel
                 .get(&binding.channel)
@@ -248,6 +265,14 @@ impl NotificationRuntimeConfig {
         Ok(())
     }
 
+    /// Build the process-isolated backend from this validated runtime configuration.
+    /// The returned value owns only non-secret process specifications.
+    pub fn process_credential_backend(&self) -> Result<ProcessNotificationCredentialBackend, String> {
+        self.validate()?;
+        ProcessNotificationCredentialBackend::new(self.credential_backends.clone())
+            .map_err(|_| "invalid credential backend configuration".into())
+    }
+
     pub fn worker_options(&self) -> NotificationWorkerOptions {
         NotificationWorkerOptions {
             concurrency: self.concurrency,
@@ -278,6 +303,24 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn test_backend_spec() -> CredentialBackendProcessSpec {
+        CredentialBackendProcessSpec {
+            executable: if cfg!(windows) {
+                PathBuf::from(r"C:\aseqs\backend.exe")
+            } else {
+                PathBuf::from("/opt/aseqs/backend")
+            },
+            arguments: Vec::new(),
+            environment: BTreeMap::new(),
+            working_directory: if cfg!(windows) {
+                PathBuf::from(r"C:\aseqs")
+            } else {
+                PathBuf::from("/opt/aseqs")
+            },
+            timeout_ms: 1_000,
+        }
+    }
+
     fn config() -> NotificationRuntimeConfig {
         NotificationRuntimeConfig {
             schema_version: 1,
@@ -286,6 +329,7 @@ mod tests {
             idle_poll_interval_ms: 1_000,
             lease_seconds: 305,
             max_attempts: 12,
+            credential_backends: BTreeMap::new(),
             adapters_by_channel: BTreeMap::from([(
                 "webhook".into(),
                 NotificationAdapterProcessSpec {
@@ -384,6 +428,7 @@ mod tests {
             adapter_id: "example.webhook".into(),
             backend_ref: "secret-a".into(),
         };
+        value.credential_backends = BTreeMap::from([("secret-a".into(), test_backend_spec())]);
         value.credential_bindings = vec![binding.clone(), binding];
         assert_eq!(
             value.validate().unwrap_err(),
@@ -394,6 +439,7 @@ mod tests {
     #[test]
     fn rejects_binding_to_unconfigured_adapter() {
         let mut value = config();
+        value.credential_backends = BTreeMap::from([("secret-a".into(), test_backend_spec())]);
         value
             .credential_bindings
             .push(NotificationCredentialBinding {
@@ -426,6 +472,7 @@ mod tests {
     #[test]
     fn configured_resolver_checks_scope_before_calling_backend() {
         let mut config = config();
+        config.credential_backends = BTreeMap::from([("vault-item-a".into(), test_backend_spec())]);
         config.credential_bindings = vec![NotificationCredentialBinding {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
@@ -472,6 +519,7 @@ mod tests {
     #[test]
     fn unauthorized_scope_never_reaches_credential_backend() {
         let mut config = config();
+        config.credential_backends = BTreeMap::from([("vault-item-a".into(), test_backend_spec())]);
         config.credential_bindings = vec![NotificationCredentialBinding {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
