@@ -376,13 +376,15 @@ mod tests {
     #[test]
     fn rejects_binding_to_unconfigured_credential_backend() {
         let mut value = config();
-        value.credential_bindings.push(NotificationCredentialBinding {
-            endpoint_ref: "account".into(),
-            channel: "webhook".into(),
-            destination_id: "team".into(),
-            adapter_id: "example.webhook".into(),
-            backend_ref: "missing-backend".into(),
-        });
+        value
+            .credential_bindings
+            .push(NotificationCredentialBinding {
+                endpoint_ref: "account".into(),
+                channel: "webhook".into(),
+                destination_id: "team".into(),
+                adapter_id: "example.webhook".into(),
+                backend_ref: "missing-backend".into(),
+            });
         assert!(value.validate().is_err());
     }
 
