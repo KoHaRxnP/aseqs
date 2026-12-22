@@ -667,8 +667,11 @@ mod tests {
             "[Console]::Out.WriteLine('{}')",
             response.replace('\'', "''")
         );
+        let mut spec = windows_process_spec(directory.path(), &script);
+        // PowerShell startup can exceed the short default on hosted Windows runners.
+        spec.timeout_ms = 10_000;
         let result = run_credential_backend(
-            &windows_process_spec(directory.path(), &script),
+            &spec,
             "vault-item",
             &windows_credential_request(),
             "corr_windows",
