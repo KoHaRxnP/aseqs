@@ -296,7 +296,7 @@ fn capture<R: Read>(mut reader: R, limit: usize) -> std::io::Result<Capture> {
         let retain = limit.saturating_sub(bytes.len()).min(count);
         bytes.extend_from_slice(&buffer[..retain]);
     }
-    Ok(Capture { bytes, total, exceeded: total > limit })
+    Ok(Capture { bytes, exceeded: total > limit })
 }
 
 fn parse_line(bytes: &[u8]) -> Result<&[u8], CredentialBackendHostError> {
