@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::MapAccess, de::Visitor};
 use thiserror::Error;
 
 use crate::{
@@ -83,7 +83,7 @@ pub struct CredentialBackendResponse {
     pub message_type: String,
     pub correlation_id: String,
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_unique_credentials")]
     pub credentials: BTreeMap<String, String>,
     #[serde(default)]
     pub error_code: Option<String>,
@@ -117,6 +117,38 @@ pub enum CredentialBackendHostError {
     InvalidJson,
     #[error("credential backend response failed protocol validation")]
     InvalidResponse,
+}
+
+fn deserialize_unique_credentials<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct CredentialsVisitor;
+
+    impl<'de> Visitor<'de> for CredentialsVisitor {
+        type Value = BTreeMap<String, String>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a credential object with unique string keys")
+        }
+
+        fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut credentials = BTreeMap::new();
+            while let Some((key, value)) = access.next_entry::<String, String>()? {
+                if credentials.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate credential key"));
+                }
+            }
+            Ok(credentials)
+        }
+    }
+
+    deserializer.deserialize_map(CredentialsVisitor)
 }
 
 struct Capture {
@@ -361,7 +393,8 @@ impl NotificationCredentialBackend for ProcessNotificationCredentialBackend {
     ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
         let spec = self.processes.get(backend_ref)
             .ok_or(NotificationCredentialError::NotConfigured)?;
-        match run_credential_backend(spec, backend_ref, request, "credential-lookup-v1") {
+        let correlation_id = uuid::Uuid::now_v7().to_string();
+        match run_credential_backend(spec, backend_ref, request, &correlation_id) {
             Ok(credentials) => Ok(credentials),
             Err(CredentialBackendHostError::TimedOut) => {
                 Err(NotificationCredentialError::BackendTimedOut)
@@ -418,6 +451,8 @@ mod tests {
     fn response_rejects_unknown_fields_and_mismatched_protocol() {
         let unknown = r#"{"protocol":"aseqs.credential-backend","protocol_version":1,"message_type":"result","correlation_id":"c","status":"success","credentials":{},"unexpected":true}"#;
         assert!(serde_json::from_str::<CredentialBackendResponse>(unknown).is_err());
+        let duplicate = r#"{"protocol":"aseqs.credential-backend","protocol_version":1,"message_type":"result","correlation_id":"c","status":"success","credentials":{"token":"first","token":"second"}}"#;
+        assert!(serde_json::from_str::<CredentialBackendResponse>(duplicate).is_err());
         let invalid = CredentialBackendResponse {
             protocol: "other".into(),
             protocol_version: 1,
