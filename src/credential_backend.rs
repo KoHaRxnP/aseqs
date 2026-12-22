@@ -245,18 +245,25 @@ pub fn run_credential_backend(
         if Instant::now() >= deadline {
             let _ = tree.terminate();
             terminate_child(&mut child);
-            let status = child.wait().map_err(|_| CredentialBackendHostError::ProcessIo)?;
+            let status = child
+                .wait()
+                .map_err(|_| CredentialBackendHostError::ProcessIo)?;
             break (status, true);
         }
         thread::sleep(POLL_INTERVAL);
     };
     tree.finish();
-    writer.join()
+    writer
+        .join()
         .map_err(|_| CredentialBackendHostError::ProcessIo)?
         .map_err(|_| CredentialBackendHostError::ProcessIo)?;
-    let stdout = stdout_reader.join().map_err(|_| CredentialBackendHostError::ProcessIo)?
+    let stdout = stdout_reader
+        .join()
+        .map_err(|_| CredentialBackendHostError::ProcessIo)?
         .map_err(|_| CredentialBackendHostError::ProcessIo)?;
-    let _stderr = stderr_reader.join().map_err(|_| CredentialBackendHostError::ProcessIo)?
+    let _stderr = stderr_reader
+        .join()
+        .map_err(|_| CredentialBackendHostError::ProcessIo)?
         .map_err(|_| CredentialBackendHostError::ProcessIo)?;
     if timed_out {
         return Err(CredentialBackendHostError::TimedOut);
@@ -317,8 +324,11 @@ fn validate_credentials(
                 || key.as_bytes().contains(&0)
                 || value.as_bytes().contains(&0)
         })
-        || credentials.iter().map(|(key, value)| key.len().saturating_add(value.len()))
-            .sum::<usize>() > crate::MAX_NOTIFICATION_CREDENTIAL_BYTES
+        || credentials
+            .iter()
+            .map(|(key, value)| key.len().saturating_add(value.len()))
+            .sum::<usize>()
+            > crate::MAX_NOTIFICATION_CREDENTIAL_BYTES
     {
         return Err(CredentialBackendHostError::OutputLimit);
     }
@@ -331,12 +341,17 @@ fn capture<R: Read>(mut reader: R, limit: usize) -> std::io::Result<Capture> {
     let mut buffer = [0u8; 8192];
     loop {
         let count = reader.read(&mut buffer)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         total = total.saturating_add(count);
         let retain = limit.saturating_sub(bytes.len()).min(count);
         bytes.extend_from_slice(&buffer[..retain]);
     }
-    Ok(Capture { bytes, exceeded: total > limit })
+    Ok(Capture {
+        bytes,
+        exceeded: total > limit,
+    })
 }
 
 fn parse_line(bytes: &[u8]) -> Result<&[u8], CredentialBackendHostError> {
@@ -376,9 +391,11 @@ impl ProcessNotificationCredentialBackend {
     pub fn new(
         processes: BTreeMap<String, CredentialBackendProcessSpec>,
     ) -> Result<Self, CredentialBackendHostError> {
-        if processes.is_empty() || processes.iter().any(|(key, spec)| {
-            key.trim().is_empty() || key.len() > 256 || spec.validate().is_err()
-        }) {
+        if processes.is_empty()
+            || processes.iter().any(|(key, spec)| {
+                key.trim().is_empty() || key.len() > 256 || spec.validate().is_err()
+            })
+        {
             return Err(CredentialBackendHostError::InvalidSpecification);
         }
         Ok(Self { processes })
@@ -391,7 +408,9 @@ impl NotificationCredentialBackend for ProcessNotificationCredentialBackend {
         backend_ref: &str,
         request: &NotificationCredentialRequest,
     ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
-        let spec = self.processes.get(backend_ref)
+        let spec = self
+            .processes
+            .get(backend_ref)
             .ok_or(NotificationCredentialError::NotConfigured)?;
         let correlation_id = uuid::Uuid::now_v7().to_string();
         match run_credential_backend(spec, backend_ref, request, &correlation_id) {
