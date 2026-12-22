@@ -155,6 +155,25 @@ impl<B: NotificationCredentialBackend> crate::NotificationCredentialResolver
     }
 }
 
+/// Owned production resolver assembled from a validated runtime configuration.
+/// Exact destination authorization is checked before the selected backend process
+/// is started. The backend registry contains trusted process specifications only.
+pub struct ProcessConfiguredNotificationCredentialResolver {
+    bindings: Vec<NotificationCredentialBinding>,
+    backend: ProcessNotificationCredentialBackend,
+}
+
+impl crate::NotificationCredentialResolver for ProcessConfiguredNotificationCredentialResolver {
+    fn resolve(
+        &self,
+        request: &NotificationCredentialRequest,
+    ) -> Result<BTreeMap<String, String>, crate::NotificationCredentialError> {
+        let backend_ref = resolve_notification_credential_backend_ref(&self.bindings, request)
+            .map_err(|_| crate::NotificationCredentialError::NotConfigured)?;
+        self.backend.resolve(backend_ref, request)
+    }
+}
+
 fn valid_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -276,6 +295,19 @@ impl NotificationRuntimeConfig {
         self.validate()?;
         ProcessNotificationCredentialBackend::new(self.credential_backends.clone())
             .map_err(|_| "invalid credential backend configuration".into())
+    }
+
+    /// Build an owned resolver that enforces exact credential-binding scope
+    /// before invoking a configured process-isolated credential backend.
+    pub fn process_credential_resolver(
+        &self,
+    ) -> Result<ProcessConfiguredNotificationCredentialResolver, String> {
+        self.validate()?;
+        let backend = self.process_credential_backend()?;
+        Ok(ProcessConfiguredNotificationCredentialResolver {
+            bindings: self.credential_bindings.clone(),
+            backend,
+        })
     }
 
     pub fn worker_options(&self) -> NotificationWorkerOptions {
@@ -465,6 +497,32 @@ mod tests {
         assert_eq!(
             value.validate().unwrap_err(),
             NotificationCredentialBindingError::DuplicateBinding.to_string()
+        );
+    }
+
+    #[test]
+    fn process_resolver_denies_unauthorized_scope_before_spawning_backend() {
+        let mut value = config();
+        value.credential_backends =
+            BTreeMap::from([("vault-item-a".into(), test_backend_spec())]);
+        value.credential_bindings = vec![NotificationCredentialBinding {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_a".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "vault-item-a".into(),
+        }];
+        let resolver = value.process_credential_resolver().unwrap();
+        let denied = NotificationCredentialRequest {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_b".into(),
+            adapter_id: "example.webhook".into(),
+        };
+
+        assert_eq!(
+            crate::NotificationCredentialResolver::resolve(&resolver, &denied),
+            Err(crate::NotificationCredentialError::NotConfigured)
         );
     }
 
