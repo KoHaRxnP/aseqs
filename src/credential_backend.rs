@@ -63,7 +63,6 @@ impl CredentialBackendProcessSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct CredentialBackendRequest {
     pub protocol: String,
     pub protocol_version: u32,
@@ -426,6 +425,80 @@ mod tests {
         let values = BTreeMap::from([("token".into(), "x".repeat(MAX_CREDENTIAL_BACKEND_STDOUT_BYTES))]);
         assert_eq!(validate_credentials(&values), Err(CredentialBackendHostError::OutputLimit));
         assert_eq!(parse_line(b"{}\n{}\n"), Err(CredentialBackendHostError::InvalidFraming));
+    }
+
+    #[cfg(unix)]
+    fn process_spec(directory: &std::path::Path, script: &str) -> CredentialBackendProcessSpec {
+        CredentialBackendProcessSpec {
+            executable: PathBuf::from("/bin/sh"),
+            arguments: vec!["-c".into(), script.into()],
+            environment: BTreeMap::new(),
+            working_directory: directory.to_path_buf(),
+            timeout_ms: 2_000,
+        }
+    }
+
+    #[cfg(unix)]
+    fn credential_request() -> NotificationCredentialRequest {
+        NotificationCredentialRequest {
+            endpoint_ref: "secret://ops".into(),
+            channel: "webhook".into(),
+            destination_id: "ops".into(),
+            adapter_id: "example.webhook".into(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_backend_returns_validated_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        let response = serde_json::json!({
+            "protocol": NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL,
+            "protocol_version": 1,
+            "message_type": "result",
+            "correlation_id": "corr_test",
+            "status": "success",
+            "credentials": {"token": "test-secret"}
+        }).to_string();
+        let script = format!("printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
+        let result = run_credential_backend(
+            &process_spec(directory.path(), &script),
+            "vault-item",
+            &credential_request(),
+            "corr_test",
+        ).unwrap();
+        assert_eq!(result.get("token").map(String::as_str), Some("test-secret"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subprocess_backend_enforces_timeout_and_maps_backend_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut spec = process_spec(directory.path(), "sleep 2");
+        spec.timeout_ms = 25;
+        assert_eq!(
+            run_credential_backend(&spec, "vault-item", &credential_request(), "corr_test"),
+            Err(CredentialBackendHostError::TimedOut)
+        );
+
+        let response = serde_json::json!({
+            "protocol": NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL,
+            "protocol_version": 1,
+            "message_type": "result",
+            "correlation_id": "corr_test",
+            "status": "failure",
+            "error_code": "access_denied"
+        }).to_string();
+        let script = format!("printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
+        assert_eq!(
+            run_credential_backend(
+                &process_spec(directory.path(), &script),
+                "vault-item",
+                &credential_request(),
+                "corr_test",
+            ),
+            Err(CredentialBackendHostError::AccessDenied)
+        );
     }
 
     #[test]
