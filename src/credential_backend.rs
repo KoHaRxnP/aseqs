@@ -567,14 +567,14 @@ mod tests {
             "vault-item".into(),
             CredentialBackendProcessSpec {
                 executable: if cfg!(windows) {
-                    PathBuf::from(r"C:\\aseqs\\backend.exe")
+                    PathBuf::from(r"C:\aseqs\backend.exe")
                 } else {
                     PathBuf::from("/opt/aseqs/backend")
                 },
                 arguments: vec![],
                 environment: BTreeMap::new(),
                 working_directory: if cfg!(windows) {
-                    PathBuf::from(r"C:\\aseqs")
+                    PathBuf::from(r"C:\aseqs")
                 } else {
                     PathBuf::from("/opt/aseqs")
                 },
