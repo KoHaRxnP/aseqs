@@ -46,10 +46,11 @@ complete context rather than treating endpoint_ref as sufficient authority.
 Credential values must not enter outbox payloads, CAS, command-line arguments,
 environment variables, diagnostics, traces, or durable attempt records. The
 adapter receives only the credentials needed for its configured destination.
-No production credential-store backend is included. The library now includes
-a configured resolver that joins exact-scope bindings to an injected
-`NotificationCredentialBackend`; tests verify that unauthorized requests are
-rejected before backend invocation.
+No provider-specific production credential-store integration is included.
+The library includes a configured resolver that joins exact-scope bindings to
+a `NotificationCredentialBackend`, plus a process-isolated backend host and a
+runtime-configured registry of trusted process specifications. Tests verify
+that unauthorized requests are rejected before backend invocation.
 
 ## 4. Response
 
@@ -101,7 +102,7 @@ safe machine-code outcome mapping, bounded subprocess host, injected
 credential-resolver interface, outbox-backed single-item dispatcher, and unit
 tests.
 
-Not implemented: production credential-store integration, OS sandboxing,
+Not implemented: provider-specific production credential-store integration, OS sandboxing,
 network provider adapters, and CLI dispatch commands. A bounded library worker
 pool is implemented; it does not yet include a service manager, durable worker
 supervision across process restarts, or a production credential resolver.
@@ -126,9 +127,12 @@ backend reference. Duplicate scopes, unknown channel adapters, and
 destination/adapter mismatches are rejected; there is no wildcard or
 endpoint-only fallback. The `ConfiguredNotificationCredentialResolver` performs this exact-scope
 lookup before calling a `NotificationCredentialBackend`; an unmatched scope
-never reaches the backend. The backend receives both the opaque backend
-reference and original request and remains responsible for workload identity,
-backend-side authorization, retrieval bounds, and safe failure behavior. The
+never reaches the backend. The backend process receives both the opaque backend reference and original
+request and remains responsible for workload identity, backend-side
+authorization, retrieval policy, and safe failure behavior. The runtime
+configuration validates every binding against a preconfigured backend process
+entry; older configurations without backend entries remain valid only when
+they have no credential bindings. The
 resolver error type distinguishes permanent missing/denied/invalid responses
 from explicitly retryable backend unavailability and timeout. Only the latter
 are translated to retryable delivery outcomes; provider error text is never
