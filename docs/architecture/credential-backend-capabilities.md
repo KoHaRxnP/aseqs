@@ -99,13 +99,17 @@ The backend reference is an opaque identifier for a backend implementation;
 ASEQS does not interpret it as a URL, path, or provider-specific secret path.
 The runtime summary deliberately omits both endpoint and backend references.
 
-The library now provides a `NotificationCredentialBackend` interface and a
-`ConfiguredNotificationCredentialResolver`. The resolver performs the exact
-scope lookup before invoking the backend and passes both the opaque backend
-reference and original request to the backend. If no exact binding exists, the
-backend is not called. Backend implementations must still establish workload
-identity and enforce their own access policy; the mapping is not a substitute
-for backend authorization.
+The library currently provides a synchronous `NotificationCredentialBackend`
+trait and a `ConfiguredNotificationCredentialResolver` for deterministic
+unit tests and controlled embedding. The resolver performs the exact scope
+lookup before invoking the backend. This in-process trait cannot forcibly
+interrupt a blocked implementation or bound its allocations before it returns;
+it is therefore not an acceptable production worker execution boundary.
+
+ADR-0019 proposes a supervised subprocess backend protocol with a bounded
+JSONL response, host-enforced timeout, and process-tree cleanup. The protocol
+is specified in `credential-backend-protocol-v1.md`. The backend still must
+authenticate the ASEQS workload and independently authorize the full request.
 
 ## 4. Secret lifetime and delivery
 
@@ -113,10 +117,13 @@ Resolved values are passed to one adapter process through its private stdin
 request. They must not be written to SQLite, CAS, command-line arguments,
 environment variables, diagnostics, traces, or durable delivery history.
 
-The current implementation bounds credential field count and byte size.
-It does not guarantee memory zeroization: strings and serialized JSON may be
-copied by the allocator and serializer. The current protocol therefore limits
-exposure but does not claim that secrets are absent from process memory.
+The current in-process implementation validates credential field count and
+byte size only after the backend has returned and allocated its map. The
+proposed subprocess host will enforce the response byte limit while draining
+stdout, before JSON parsing, then validate field count and aggregate sizes.
+Neither approach guarantees memory zeroization: strings, pipe buffers, and
+serialized JSON may be copied by the allocator and serializer. ASEQS does not
+claim that secrets are absent from process memory.
 
 Adapter processes are trusted code within the configured host boundary.
 Stdin transport is not a sandbox. A malicious adapter can read and exfiltrate
@@ -162,12 +169,16 @@ A production backend is not accepted until it has:
 
 ## 7. Current implementation status
 
-Implemented: scoped resolver request, injected resolver trait,
-exact-scope runtime credential bindings, a configured resolver/backend
-interface, duplicate/adapter-mismatch rejection, tests proving unauthorized
-scopes never reach the backend, typed safe credential error classification
-with explicit retryability, credential count/size validation,
-private-stdin delivery, and safe generic error mapping.
+Implemented: scoped resolver request, injected synchronous resolver/backend
+traits, exact-scope runtime credential bindings, duplicate/adapter-mismatch
+rejection, tests proving unauthorized scopes never reach the backend, typed
+safe credential error classification, credential field validation after
+in-process resolution, private-stdin adapter delivery, and safe generic error
+mapping. CI currently validates the implementation on Ubuntu and Windows.
+
+Designed but not implemented: supervised credential backend subprocess,
+strict JSONL request/response protocol, streaming response-size enforcement,
+host-enforced backend timeout, and backend process-tree cleanup (ADR-0019).
 
 Not implemented: Windows Credential Manager backend, macOS Keychain backend,
 Linux Secret Service backend, cloud workload identity, external secret-manager
