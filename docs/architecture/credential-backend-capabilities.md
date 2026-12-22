@@ -110,12 +110,17 @@ The backend reference is an opaque identifier for a backend implementation;
 ASEQS does not interpret it as a URL, path, or provider-specific secret path.
 The runtime summary deliberately omits both endpoint and backend references.
 
-The library currently provides a synchronous `NotificationCredentialBackend`
+The library provides a synchronous `NotificationCredentialBackend`
 trait and a `ConfiguredNotificationCredentialResolver` for deterministic
-unit tests and controlled embedding. The resolver performs the exact scope
-lookup before invoking the backend. This in-process trait cannot forcibly
-interrupt a blocked implementation or bound its allocations before it returns;
-it is therefore not an acceptable production worker execution boundary.
+unit tests and controlled embedding. It also provides the owned
+`ProcessConfiguredNotificationCredentialResolver`, assembled by
+`NotificationRuntimeConfig::process_credential_resolver()`. This factory
+validates the complete runtime configuration, owns a copy of the exact-scope
+bindings and the process-backend registry, and performs the four-part scope
+lookup before starting the selected backend process. The in-process trait
+cannot forcibly interrupt a blocked implementation or bound its allocations
+before it returns; it is therefore not an acceptable production worker
+execution boundary.
 
 ADR-0019 records the decision for a supervised subprocess backend protocol.
 The host implementation is in `src/credential_backend.rs` and the protocol is
