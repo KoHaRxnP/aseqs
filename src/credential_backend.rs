@@ -249,7 +249,9 @@ pub fn run_credential_backend(
         "failure" if response.credentials.is_empty() => match response.error_code.as_deref() {
             Some("access_denied") => Err(CredentialBackendHostError::AccessDenied),
             Some("not_found") => Err(CredentialBackendHostError::NotFound),
-            Some("temporarily_unavailable") => Err(CredentialBackendHostError::TemporarilyUnavailable),
+            Some("temporarily_unavailable") => {
+                Err(CredentialBackendHostError::TemporarilyUnavailable)
+            }
             Some("invalid_request") | None => Err(CredentialBackendHostError::InvalidResponse),
             _ => Err(CredentialBackendHostError::InvalidResponse),
         },
@@ -361,25 +363,31 @@ impl NotificationCredentialBackend for ProcessNotificationCredentialBackend {
             .ok_or(NotificationCredentialError::NotConfigured)?;
         match run_credential_backend(spec, backend_ref, request, "credential-lookup-v1") {
             Ok(credentials) => Ok(credentials),
-            Err(CredentialBackendHostError::TimedOut) =>
-                Err(NotificationCredentialError::BackendTimedOut),
-            Err(CredentialBackendHostError::ProcessIo
-                | CredentialBackendHostError::TemporarilyUnavailable) =>
-                Err(NotificationCredentialError::BackendUnavailable),
-            Err(CredentialBackendHostError::AccessDenied) =>
-                Err(NotificationCredentialError::AccessDenied),
-            Err(CredentialBackendHostError::NotFound) =>
-                Err(NotificationCredentialError::NotConfigured),
-            Err(CredentialBackendHostError::InvalidExecutableOrWorkingDirectory
-                | CredentialBackendHostError::ProcessSpawn) =>
-                Err(NotificationCredentialError::BackendUnavailable),
-            Err(CredentialBackendHostError::InvalidSpecification
+            Err(CredentialBackendHostError::TimedOut) => {
+                Err(NotificationCredentialError::BackendTimedOut)
+            }
+            Err(
+                CredentialBackendHostError::ProcessIo
+                | CredentialBackendHostError::TemporarilyUnavailable,
+            ) => Err(NotificationCredentialError::BackendUnavailable),
+            Err(CredentialBackendHostError::AccessDenied) => {
+                Err(NotificationCredentialError::AccessDenied)
+            }
+            Err(CredentialBackendHostError::NotFound) => {
+                Err(NotificationCredentialError::NotConfigured)
+            }
+            Err(
+                CredentialBackendHostError::InvalidExecutableOrWorkingDirectory
+                | CredentialBackendHostError::ProcessSpawn,
+            ) => Err(NotificationCredentialError::BackendUnavailable),
+            Err(
+                CredentialBackendHostError::InvalidSpecification
                 | CredentialBackendHostError::OutputLimit
                 | CredentialBackendHostError::NonZeroExit
                 | CredentialBackendHostError::InvalidFraming
                 | CredentialBackendHostError::InvalidJson
-                | CredentialBackendHostError::InvalidResponse) =>
-                Err(NotificationCredentialError::InvalidBackendResponse),
+                | CredentialBackendHostError::InvalidResponse,
+            ) => Err(NotificationCredentialError::InvalidBackendResponse),
         }
     }
 }
@@ -419,14 +427,26 @@ mod tests {
             credentials: BTreeMap::new(),
             error_code: None,
         };
-        assert_eq!(validate_response(&invalid, "c"), Err(CredentialBackendHostError::InvalidResponse));
+        assert_eq!(
+            validate_response(&invalid, "c"),
+            Err(CredentialBackendHostError::InvalidResponse)
+        );
     }
 
     #[test]
     fn rejects_oversized_credentials_and_multiple_jsonl_records() {
-        let values = BTreeMap::from([("token".into(), "x".repeat(MAX_CREDENTIAL_BACKEND_STDOUT_BYTES))]);
-        assert_eq!(validate_credentials(&values), Err(CredentialBackendHostError::OutputLimit));
-        assert_eq!(parse_line(b"{}\n{}\n"), Err(CredentialBackendHostError::InvalidFraming));
+        let values = BTreeMap::from([(
+            "token".into(),
+            "x".repeat(MAX_CREDENTIAL_BACKEND_STDOUT_BYTES),
+        )]);
+        assert_eq!(
+            validate_credentials(&values),
+            Err(CredentialBackendHostError::OutputLimit)
+        );
+        assert_eq!(
+            parse_line(b"{}\n{}\n"),
+            Err(CredentialBackendHostError::InvalidFraming)
+        );
     }
 
     #[cfg(unix)]
@@ -461,14 +481,16 @@ mod tests {
             "correlation_id": "corr_test",
             "status": "success",
             "credentials": {"token": "test-secret"}
-        }).to_string();
+        })
+        .to_string();
         let script = format!("printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
         let result = run_credential_backend(
             &process_spec(directory.path(), &script),
             "vault-item",
             &credential_request(),
             "corr_test",
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(result.get("token").map(String::as_str), Some("test-secret"));
     }
 
@@ -490,7 +512,8 @@ mod tests {
             "correlation_id": "corr_test",
             "status": "failure",
             "error_code": "access_denied"
-        }).to_string();
+        })
+        .to_string();
         let script = format!("printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
         assert_eq!(
             run_credential_backend(
@@ -514,7 +537,8 @@ mod tests {
                 working_directory: PathBuf::from("/opt/aseqs"),
                 timeout_ms: 1000,
             },
-        )])).unwrap();
+        )]))
+        .unwrap();
         assert!(backend.processes.contains_key("vault-item"));
         assert!(!backend.processes.contains_key("/bin/sh"));
     }
