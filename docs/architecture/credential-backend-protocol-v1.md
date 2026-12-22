@@ -62,8 +62,9 @@ The v1 error codes are:
 - `invalid_request`
 
 Free-form error messages and provider diagnostics are forbidden. Unknown
-fields, unknown error codes, duplicate JSON object keys where detectable,
-unexpected status fields, or mismatched correlation metadata cause rejection.
+fields, unknown error codes, duplicate top-level fields, duplicate credential
+map keys, unexpected status fields, or mismatched correlation metadata cause
+rejection.
 
 The host maps `access_denied`, `not_found`, and `invalid_request` to
 permanent credential errors. `temporarily_unavailable` is retryable. Process
