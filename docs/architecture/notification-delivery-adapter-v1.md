@@ -48,9 +48,12 @@ environment variables, diagnostics, traces, or durable attempt records. The
 adapter receives only the credentials needed for its configured destination.
 No provider-specific production credential-store integration is included.
 The library includes a configured resolver that joins exact-scope bindings to
-a `NotificationCredentialBackend`, plus a process-isolated backend host and a
-runtime-configured registry of trusted process specifications. Tests verify
-that unauthorized requests are rejected before backend invocation.
+a `NotificationCredentialBackend`, plus an owned
+`ProcessConfiguredNotificationCredentialResolver` factory on
+`NotificationRuntimeConfig`. The factory joins exact-scope bindings to the
+runtime-configured registry of trusted process specifications and checks
+authorization before starting the selected backend process. Tests verify that
+unauthorized requests are rejected before backend invocation.
 
 ## 4. Response
 
@@ -125,9 +128,10 @@ Runtime configuration can map the exact four-part scope
 (`endpoint_ref`, `channel`, `destination_id`, `adapter_id`) to an opaque
 backend reference. Duplicate scopes, unknown channel adapters, and
 destination/adapter mismatches are rejected; there is no wildcard or
-endpoint-only fallback. The `ConfiguredNotificationCredentialResolver` performs this exact-scope
-lookup before calling a `NotificationCredentialBackend`; an unmatched scope
-never reaches the backend. The backend process receives both the opaque backend reference and original
+endpoint-only fallback. The `ConfiguredNotificationCredentialResolver` and
+owned `ProcessConfiguredNotificationCredentialResolver` both perform this
+exact-scope lookup before calling a `NotificationCredentialBackend`; an
+unmatched scope never reaches the backend process. The backend process receives both the opaque backend reference and original
 request and remains responsible for workload identity, backend-side
 authorization, retrieval policy, and safe failure behavior. The runtime
 configuration validates every binding against a preconfigured backend process
@@ -301,4 +305,4 @@ The version-1 JSON document uses `schema_version: 1` and contains:
 
 Unknown JSON fields are rejected at both the runtime-config and nested adapter-spec levels. Adapter executable and working-directory paths must be absolute, process limits are bounded, channel identifiers are validated, and the lease must exceed each configured adapter timeout by the dispatcher completion margin. The validation output contains only worker settings and channel names; it never echoes adapter arguments or environment values.
 
-This command does not launch workers, resolve credentials, claim outbox records, or contact providers. Environment entries in adapter specifications are explicitly non-secret configuration. Credentials remain the responsibility of an injected `NotificationCredentialResolver`; no production resolver is included. The runtime config is therefore a validated process-registry description, not a complete deployable notification service configuration.
+This command does not launch workers, resolve credentials, claim outbox records, or contact providers. Environment entries in adapter specifications are explicitly non-secret configuration. Credentials remain the responsibility of a `NotificationCredentialResolver`. The runtime config can now construct an owned process-isolated resolver, but it still does not provide a concrete production secret-store backend or workload identity. It is therefore not a complete deployable notification service configuration.
