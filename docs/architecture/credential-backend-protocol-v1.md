@@ -1,6 +1,6 @@
 # Credential Backend Process Protocol v1
 
-**Status:** Design contract; host and production backends are not implemented.
+**Status:** Implemented host protocol contract; concrete production backends are not implemented.
 
 ## 1. Purpose and trust boundary
 
@@ -76,7 +76,7 @@ success.
 The host applies configured limits before parsing:
 
 - request bytes: bounded by the protocol implementation;
-- stdout bytes: bounded while draining the pipe, before JSON deserialization;
+- stdout bytes: at most 128 KiB, bounded while draining the pipe, before JSON deserialization;
 - stderr bytes: drained with bounded retention and discarded;
 - process runtime: bounded from immediately before spawn through response
   production;
@@ -85,10 +85,9 @@ The host applies configured limits before parsing:
 - credential value length: at most 16 KiB;
 - aggregate credential key/value bytes: at most 16 KiB.
 
-The response's JSON overhead means the stdout byte limit must be larger than
-the aggregate credential limit. The protocol implementation must choose a
-fixed upper bound that safely accommodates the maximum valid encoded
-response, while rejecting anything larger.
+The response JSON limit is fixed at 128 KiB, larger than the 16 KiB aggregate
+credential limit to accommodate JSON escaping and object overhead. Anything
+larger is rejected before deserialization.
 
 ## 6. Secret lifecycle
 
@@ -112,7 +111,10 @@ The host starts the backend in a dedicated process group on Unix and under a
 Windows Job Object where supported. It drains both output streams concurrently,
 writes the request, waits until process exit or deadline, then validates exit
 status and framing. Timeout and host I/O failure trigger process-tree
-termination and pipe cleanup.
+termination and pipe cleanup. The implemented maximum timeout is 30 seconds.
+`ProcessNotificationCredentialBackend` resolves `backend_ref` only through a
+preconfigured map of process specifications; the reference is never treated
+as a path or command.
 
 The Windows Job Object assignment race documented for the adapter host also
 applies here: assignment occurs immediately after process creation, not before
