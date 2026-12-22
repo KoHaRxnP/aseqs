@@ -139,6 +139,6 @@ pub use notification_config::{
     ConfiguredNotificationCredentialResolver, NOTIFICATION_RUNTIME_CONFIG_VERSION,
     NotificationCredentialBackend, NotificationCredentialBinding,
     NotificationCredentialBindingError, NotificationRuntimeConfig,
-    ProcessConfiguredNotificationCredentialResolver,
-    NotificationRuntimeConfigSummary, resolve_notification_credential_backend_ref,
+    NotificationRuntimeConfigSummary, ProcessConfiguredNotificationCredentialResolver,
+    resolve_notification_credential_backend_ref,
 };
