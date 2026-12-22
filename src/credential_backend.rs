@@ -558,7 +558,7 @@ mod tests {
             "credentials": {"token": "test-secret"}
         })
         .to_string();
-        let script = format!("printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
+        let script = format!("cat >/dev/null; printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
         let result = run_credential_backend(
             &process_spec(directory.path(), &script),
             "vault-item",
@@ -589,7 +589,7 @@ mod tests {
             "error_code": "access_denied"
         })
         .to_string();
-        let script = format!("printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
+        let script = format!("cat >/dev/null; printf '%s\\n' '{}'", response.replace('\'', "'\\''"));
         assert_eq!(
             run_credential_backend(
                 &process_spec(directory.path(), &script),
