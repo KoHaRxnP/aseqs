@@ -411,10 +411,12 @@ impl ProcessNotificationCredentialBackend {
     pub fn new(
         processes: BTreeMap<String, CredentialBackendProcessSpec>,
     ) -> Result<Self, CredentialBackendHostError> {
-        if processes.is_empty()
-            || processes.iter().any(|(key, spec)| {
-                key.trim().is_empty() || key.len() > 256 || spec.validate().is_err()
-            })
+        if processes.iter().any(|(key, spec)| {
+            key.trim().is_empty()
+                || key.len() > 256
+                || key.bytes().any(|byte| byte.is_ascii_control())
+                || spec.validate().is_err()
+        })
         {
             return Err(CredentialBackendHostError::InvalidSpecification);
         }
