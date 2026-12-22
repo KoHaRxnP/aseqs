@@ -619,15 +619,20 @@ mod tests {
     #[cfg(windows)]
     fn windows_process_spec(
         directory: &std::path::Path,
-        command: &str,
+        script: &str,
     ) -> CredentialBackendProcessSpec {
+        let script_path = directory.join("credential-backend-test.ps1");
+        let mut script_bytes = b"\\xef\\xbb\\xbf".to_vec();
+        script_bytes.extend_from_slice(script.as_bytes());
+        std::fs::write(&script_path, script_bytes).unwrap();
+
         CredentialBackendProcessSpec {
             executable: PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
             arguments: vec![
                 "-NoProfile".into(),
                 "-NonInteractive".into(),
-                "-Command".into(),
-                command.into(),
+                "-File".into(),
+                script_path.to_string_lossy().into_owned(),
             ],
             environment: BTreeMap::new(),
             working_directory: directory.to_path_buf(),
@@ -658,12 +663,12 @@ mod tests {
             "credentials": {"token": "test-secret"}
         })
         .to_string();
-        let command = format!(
-            "[Console]::In.ReadLine() | Out-Null; [Console]::Out.WriteLine('{}')",
+        let script = format!(
+            "[Console]::Out.WriteLine('{}')",
             response.replace('\'', "''")
         );
         let result = run_credential_backend(
-            &windows_process_spec(directory.path(), &command),
+            &windows_process_spec(directory.path(), &script),
             "vault-item",
             &windows_credential_request(),
             "corr_windows",
