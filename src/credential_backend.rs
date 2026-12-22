@@ -614,9 +614,7 @@ mod tests {
         command: &str,
     ) -> CredentialBackendProcessSpec {
         CredentialBackendProcessSpec {
-            executable: PathBuf::from(
-                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
-            ),
+            executable: PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
             arguments: vec![
                 "-NoProfile".into(),
                 "-NonInteractive".into(),
