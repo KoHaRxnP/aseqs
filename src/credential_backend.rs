@@ -622,7 +622,7 @@ mod tests {
         script: &str,
     ) -> CredentialBackendProcessSpec {
         let script_path = directory.join("credential-backend-test.ps1");
-        let mut script_bytes = b"\\xef\\xbb\\xbf".to_vec();
+        let mut script_bytes = b"\xef\xbb\xbf".to_vec();
         script_bytes.extend_from_slice(script.as_bytes());
         std::fs::write(&script_path, script_bytes).unwrap();
 
