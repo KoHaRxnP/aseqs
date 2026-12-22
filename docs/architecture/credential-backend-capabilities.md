@@ -89,6 +89,17 @@ The resolver must:
 No resolver may widen permissions because two destinations happen to share an
 endpoint reference.
 
+The runtime configuration now has a `credential_backends` map from opaque
+backend references to trusted `CredentialBackendProcessSpec` definitions
+(executable, arguments, explicitly configured environment, working directory,
+and timeout). A reference is never interpreted as a command or path. Each
+credential binding must point to a key in this map, and validation rejects
+unreferenced process definitions only if their own specification is invalid.
+The `process_credential_backend()` factory validates the runtime configuration
+and constructs the process-isolated backend registry. Older runtime JSON files
+without `credential_backends` remain readable as an empty registry; they can
+continue to run when no credential bindings are configured.
+
 The runtime configuration supports explicit
 `NotificationCredentialBinding` entries. Each entry binds the complete tuple
 (`endpoint_ref`, `channel`, `destination_id`, `adapter_id`) to an opaque
@@ -176,10 +187,11 @@ A production backend is not accepted until it has:
 
 Implemented: scoped resolver request, injected synchronous resolver/backend
 traits, exact-scope runtime credential bindings, duplicate/adapter-mismatch
-rejection, tests proving unauthorized scopes never reach the backend, typed
-safe credential error classification, credential field validation after
-in-process resolution, private-stdin adapter delivery, and safe generic error
-mapping. CI currently validates the implementation on Ubuntu and Windows.
+rejection, runtime-configured process backend registry, backward-compatible
+empty registry defaults, process-backend factory, tests proving unauthorized
+scopes never reach the backend, typed safe credential error classification,
+credential field validation after in-process resolution, private-stdin adapter
+delivery, and safe generic error mapping.
 
 Implemented: supervised credential backend subprocess, strict JSONL
 request/response protocol, streaming response-size enforcement, host-enforced
