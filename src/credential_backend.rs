@@ -614,8 +614,15 @@ mod tests {
         command: &str,
     ) -> CredentialBackendProcessSpec {
         CredentialBackendProcessSpec {
-            executable: PathBuf::from(r"C:\Windows\System32\cmd.exe"),
-            arguments: vec!["/D".into(), "/S".into(), "/C".into(), command.into()],
+            executable: PathBuf::from(
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            ),
+            arguments: vec![
+                "-NoProfile".into(),
+                "-NonInteractive".into(),
+                "-Command".into(),
+                command.into(),
+            ],
             environment: BTreeMap::new(),
             working_directory: directory.to_path_buf(),
             timeout_ms: 2_000,
@@ -645,7 +652,10 @@ mod tests {
             "credentials": {"token": "test-secret"}
         })
         .to_string();
-        let command = format!("more > nul & echo {response}");
+        let command = format!(
+            "[Console]::In.ReadLine() | Out-Null; [Console]::Out.WriteLine('{}')",
+            response.replace('\'', "''")
+        );
         let result = run_credential_backend(
             &windows_process_spec(directory.path(), &command),
             "vault-item",
@@ -660,8 +670,8 @@ mod tests {
     #[test]
     fn windows_subprocess_backend_enforces_timeout() {
         let directory = tempfile::tempdir().unwrap();
-        let mut spec = windows_process_spec(directory.path(), "timeout /t 10 /nobreak > nul");
-        spec.timeout_ms = 25;
+        let mut spec = windows_process_spec(directory.path(), "Start-Sleep -Seconds 10");
+        spec.timeout_ms = 1_000;
         assert_eq!(
             run_credential_backend(
                 &spec,
