@@ -416,8 +416,7 @@ impl ProcessNotificationCredentialBackend {
                 || key.len() > 256
                 || key.bytes().any(|byte| byte.is_ascii_control())
                 || spec.validate().is_err()
-        })
-        {
+        }) {
             return Err(CredentialBackendHostError::InvalidSpecification);
         }
         Ok(Self { processes })
