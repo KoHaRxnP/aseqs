@@ -8,9 +8,9 @@ use std::{collections::BTreeMap, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    NotificationAdapterProcessSpec, NotificationCredentialRequest, NotificationDispatchPolicy,
-    NotificationWorkerOptions, ProcessNotificationCredentialBackend,
-    CredentialBackendProcessSpec, notification_worker::NotificationWorkerError,
+    CredentialBackendProcessSpec, NotificationAdapterProcessSpec, NotificationCredentialRequest,
+    NotificationDispatchPolicy, NotificationWorkerOptions, ProcessNotificationCredentialBackend,
+    notification_worker::NotificationWorkerError,
 };
 
 pub const NOTIFICATION_RUNTIME_CONFIG_VERSION: u32 = 1;
@@ -219,8 +219,9 @@ impl NotificationRuntimeConfig {
             {
                 return Err("invalid credential backend reference".into());
             }
-            spec.validate()
-                .map_err(|_| format!("invalid credential backend specification for {backend_ref}"))?;
+            spec.validate().map_err(|_| {
+                format!("invalid credential backend specification for {backend_ref}")
+            })?;
         }
         let mut binding_scopes = std::collections::BTreeSet::new();
         for binding in &self.credential_bindings {
@@ -269,7 +270,9 @@ impl NotificationRuntimeConfig {
 
     /// Build the process-isolated backend from this validated runtime configuration.
     /// The returned value owns only non-secret process specifications.
-    pub fn process_credential_backend(&self) -> Result<ProcessNotificationCredentialBackend, String> {
+    pub fn process_credential_backend(
+        &self,
+    ) -> Result<ProcessNotificationCredentialBackend, String> {
         self.validate()?;
         ProcessNotificationCredentialBackend::new(self.credential_backends.clone())
             .map_err(|_| "invalid credential backend configuration".into())
