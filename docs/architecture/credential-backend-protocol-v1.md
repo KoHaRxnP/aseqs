@@ -22,7 +22,9 @@ least-privilege check, not proof of backend authority.
 - stdout contains protocol data only.
 - stderr is diagnostic-only; ASEQS drains and discards it.
 - The host clears inherited environment variables and applies only explicit,
-  non-secret configuration.
+  non-secret configuration. On Windows, it additionally preserves the
+  OS-provided `SystemRoot` variable because child runtime and system-library
+  resolution may require it; no other inherited variables are retained.
 - Credentials must never be supplied through argv or environment variables.
 - The host enforces timeout and bounded stdout/stderr retention and terminates
   the backend process tree on timeout or host-side failure.
