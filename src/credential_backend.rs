@@ -566,10 +566,18 @@ mod tests {
         let backend = ProcessNotificationCredentialBackend::new(BTreeMap::from([(
             "vault-item".into(),
             CredentialBackendProcessSpec {
-                executable: PathBuf::from("/opt/aseqs/backend"),
+                executable: if cfg!(windows) {
+                    PathBuf::from(r"C:\\aseqs\\backend.exe")
+                } else {
+                    PathBuf::from("/opt/aseqs/backend")
+                },
                 arguments: vec![],
                 environment: BTreeMap::new(),
-                working_directory: PathBuf::from("/opt/aseqs"),
+                working_directory: if cfg!(windows) {
+                    PathBuf::from(r"C:\\aseqs")
+                } else {
+                    PathBuf::from("/opt/aseqs")
+                },
                 timeout_ms: 1000,
             },
         )]))
