@@ -209,7 +209,15 @@ pub fn run_credential_backend(
         .args(&spec.arguments)
         .current_dir(working_directory)
         .env_clear()
-        .envs(&spec.environment)
+        .envs(&spec.environment);
+    // Windows child processes require SystemRoot for reliable runtime and
+    // system-library resolution. Preserve only this OS-provided variable;
+    // all other inherited environment remains cleared.
+    #[cfg(windows)]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", system_root);
+    }
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
