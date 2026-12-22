@@ -106,6 +106,12 @@ pub enum CredentialBackendHostError {
     OutputLimit,
     #[error("credential backend process returned a non-zero exit status")]
     NonZeroExit,
+    #[error("credential backend denied access")]
+    AccessDenied,
+    #[error("credential backend reference was not found")]
+    NotFound,
+    #[error("credential backend is temporarily unavailable")]
+    TemporarilyUnavailable,
     #[error("credential backend returned invalid JSON Lines framing")]
     InvalidFraming,
     #[error("credential backend response JSON is invalid")]
@@ -116,7 +122,6 @@ pub enum CredentialBackendHostError {
 
 struct Capture {
     bytes: Vec<u8>,
-    total: usize,
     exceeded: bool,
 }
 
@@ -241,9 +246,9 @@ pub fn run_credential_backend(
             Ok(response.credentials)
         }
         "failure" if response.credentials.is_empty() => match response.error_code.as_deref() {
-            Some("access_denied") => Err(CredentialBackendHostError::InvalidResponse),
-            Some("not_found") => Err(CredentialBackendHostError::InvalidResponse),
-            Some("temporarily_unavailable") => Err(CredentialBackendHostError::ProcessIo),
+            Some("access_denied") => Err(CredentialBackendHostError::AccessDenied),
+            Some("not_found") => Err(CredentialBackendHostError::NotFound),
+            Some("temporarily_unavailable") => Err(CredentialBackendHostError::TemporarilyUnavailable),
             Some("invalid_request") | None => Err(CredentialBackendHostError::InvalidResponse),
             _ => Err(CredentialBackendHostError::InvalidResponse),
         },
@@ -357,8 +362,13 @@ impl NotificationCredentialBackend for ProcessNotificationCredentialBackend {
             Ok(credentials) => Ok(credentials),
             Err(CredentialBackendHostError::TimedOut) =>
                 Err(NotificationCredentialError::BackendTimedOut),
-            Err(CredentialBackendHostError::ProcessIo) =>
+            Err(CredentialBackendHostError::ProcessIo
+                | CredentialBackendHostError::TemporarilyUnavailable) =>
                 Err(NotificationCredentialError::BackendUnavailable),
+            Err(CredentialBackendHostError::AccessDenied) =>
+                Err(NotificationCredentialError::AccessDenied),
+            Err(CredentialBackendHostError::NotFound) =>
+                Err(NotificationCredentialError::NotConfigured),
             Err(CredentialBackendHostError::InvalidExecutableOrWorkingDirectory
                 | CredentialBackendHostError::ProcessSpawn) =>
                 Err(NotificationCredentialError::BackendUnavailable),
