@@ -607,6 +607,72 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    fn windows_process_spec(
+        directory: &std::path::Path,
+        command: &str,
+    ) -> CredentialBackendProcessSpec {
+        CredentialBackendProcessSpec {
+            executable: PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+            arguments: vec!["/D".into(), "/S".into(), "/C".into(), command.into()],
+            environment: BTreeMap::new(),
+            working_directory: directory.to_path_buf(),
+            timeout_ms: 2_000,
+        }
+    }
+
+    #[cfg(windows)]
+    fn windows_credential_request() -> NotificationCredentialRequest {
+        NotificationCredentialRequest {
+            endpoint_ref: "secret://ops".into(),
+            channel: "webhook".into(),
+            destination_id: "ops".into(),
+            adapter_id: "example.webhook".into(),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_subprocess_backend_returns_validated_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        let response = serde_json::json!({
+            "protocol": NOTIFICATION_CREDENTIAL_BACKEND_PROTOCOL,
+            "protocol_version": 1,
+            "message_type": "result",
+            "correlation_id": "corr_windows",
+            "status": "success",
+            "credentials": {"token": "test-secret"}
+        })
+        .to_string();
+        let command = format!("more > nul & echo {response}");
+        let result = run_credential_backend(
+            &windows_process_spec(directory.path(), &command),
+            "vault-item",
+            &windows_credential_request(),
+            "corr_windows",
+        )
+        .unwrap();
+        assert_eq!(result.get("token").map(String::as_str), Some("test-secret"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_subprocess_backend_enforces_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut spec =
+            windows_process_spec(directory.path(), "ping -n 10 127.0.0.1 > nul");
+        spec.timeout_ms = 25;
+        assert_eq!(
+            run_credential_backend(
+                &spec,
+                "vault-item",
+                &windows_credential_request(),
+                "corr_windows",
+            ),
+            Err(CredentialBackendHostError::TimedOut)
+        );
+    }
+
     #[test]
     fn backend_ref_can_only_select_a_preconfigured_process() {
         let backend = ProcessNotificationCredentialBackend::new(BTreeMap::from([(
