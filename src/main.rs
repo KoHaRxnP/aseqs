@@ -132,16 +132,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         "notification" => {
             let Some(action) = args.next() else {
-                return Err("usage: aseqs notification <outbox [--limit <1..1000>] | history --intent <intent-id>>".into());
+                return Err("usage: aseqs notification <outbox|recovery|history|requeue|requeue-history|validate-config> ...".into());
             };
             match action.as_str() {
                 "validate-config" => notification_validate_config(&mut args),
                 "outbox" => notification_outbox(&mut args),
+                "recovery" => notification_recovery(&mut args),
                 "history" => notification_history(&mut args),
                 "requeue" => notification_requeue(&mut args),
                 "requeue-history" => notification_requeue_history(&mut args),
                 _ => Err(
-                    "usage: aseqs notification <outbox|history|requeue|requeue-history> ...".into(),
+                    "usage: aseqs notification <outbox|recovery|history|requeue|requeue-history|validate-config> ...".into(),
                 ),
             }
         }
@@ -607,6 +608,37 @@ fn notification_outbox(args: &mut impl Iterator<Item = String>) -> Result<(), Bo
     Ok(())
 }
 
+fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let mut now = None;
+    let mut limit = 100usize;
+    let mut limit_seen = false;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--at" if now.is_none() => {
+                now = Some(args.next().ok_or("missing value for --at")?.parse::<u64>()?);
+            }
+            "--limit" if !limit_seen => {
+                limit_seen = true;
+                limit = args.next().ok_or("missing value for --limit")?.parse()?;
+            }
+            _ => return Err(format!("unexpected or duplicate option: {option}").into()),
+        }
+    }
+    let now = now.ok_or("notification recovery requires --at <unix-seconds>")?;
+    if now > i64::MAX as u64 || !(1..=1_000).contains(&limit) {
+        return Err("notification recovery timestamp or limit is invalid".into());
+    }
+    let config = load_project_config()?;
+    let store = open_store()?;
+    let entries = store.list_notification_delivery_recovery(&config.project_id, now, limit)?;
+    print_json(&serde_json::json!({
+        "evaluated_at_unix_seconds": now,
+        "count": entries.len(),
+        "entries": entries
+    }))?;
+    Ok(())
+}
+
 fn notification_history(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let intent_value = required_option(args, "--intent")?;
     if args.next().is_some() {
@@ -1063,6 +1095,7 @@ USAGE:
   aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]
   aseqs incident observations [--limit <1..1000>]
   aseqs notification validate-config --config <notification-runtime.json>\n  aseqs notification outbox [--limit <1..1000>]
+  aseqs notification recovery --at <unix-seconds> [--limit <1..1000>]
   aseqs notification history --intent <intent-id>
   aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>
   aseqs notification requeue-history --intent <intent-id>
@@ -1072,7 +1105,7 @@ The project database and artifact store are created under .aseqs/.
 revision capture requires a Git repository root and records a workspace snapshot.
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
-verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.\nnotification requeue is an explicit, audited dead-letter recovery action; --at is caller-supplied Unix time and --event makes retries idempotent.\nnotification requeue-history displays the append-only operator requeue audit.
+verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.\nnotification recovery classifies unresolved delivery starts against the current outbox projection; --at supplies the evaluation time explicitly. Expired leases are not proof of delivery failure.\nnotification requeue is an explicit, audited dead-letter recovery action; --at is caller-supplied Unix time and --event makes retries idempotent.\nnotification requeue-history displays the append-only operator requeue audit.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
 incident sync derives alerts from persisted assessment history, opens or reopens matching incidents, and records idempotent alert observations; actor labels are not authenticated.
