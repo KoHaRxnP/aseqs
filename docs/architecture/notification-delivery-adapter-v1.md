@@ -186,6 +186,33 @@ adapters. Callers must supply an explicit channel-to-process registry and a
 credential resolver. Notifications remain at-least-once, and the stable intent
 ID remains the provider idempotency key.
 
+### Ambiguous delivery and provider idempotency
+
+A process exit, timeout, host crash, or storage failure after the provider has
+accepted a request can leave ASEQS without a durable completion even though the
+external side effect occurred. The next attempt is therefore allowed to invoke
+the adapter again. ASEQS cannot atomically commit a local SQLite transaction
+together with an unrelated provider's remote operation, so it cannot promise
+exactly-once external delivery.
+
+The adapter receives the same `idempotency_key` on every attempt for one
+intent; it must not replace that value with an attempt ID, correlation ID, or
+new random key. When the provider supports idempotency, the adapter must pass
+this stable key through the provider's documented idempotency mechanism and
+handle a repeated request by returning the original logical result/receipt
+rather than creating a second side effect. If the provider has no suitable
+idempotency facility, duplicate external effects remain possible and must be
+treated as an explicit integration limitation.
+
+The integration test
+`retry_after_external_acceptance_reuses_stable_idempotency_key` simulates the
+ambiguous boundary: the first adapter invocation records a provider-side effect
+and exits before returning a response; the retry receives the same intent key,
+recognizes the prior effect, and returns success without applying it again.
+This validates ASEQS's stable-key contract and the adapter behavior required
+for deduplication; it does not establish that any real provider supports or
+honors idempotency.
+
 
 ## 10. Outbox inspection
 
