@@ -433,6 +433,17 @@ pub enum NotificationDeliveryRecoveryState {
     ProjectionConflict,
 }
 
+/// One unresolved immutable delivery start interpreted against the current outbox projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryRecoveryItem {
+    pub history: NotificationDeliveryHistoryEntry,
+    pub state: NotificationDeliveryRecoveryState,
+    pub outbox_status: String,
+    pub current_attempt_count: u32,
+    pub next_attempt_at_unix_seconds: u64,
+    pub lease_until_unix_seconds: Option<u64>,
+}
+
 /// Classify history without rewriting it or guessing whether an external side
 /// effect occurred. A missing completion remains unknown even after a later
 /// attempt supersedes it.
