@@ -595,7 +595,7 @@ mod tests {
 
             assert_eq!(
                 dispatch_one_notification(
-                        &mut store,
+                    &mut store,
                     "integration-worker",
                     104,
                     &policy,
