@@ -6097,7 +6097,8 @@ impl SqliteStore {
 
     /// List unresolved delivery starts for one project and classify them against
     /// the current outbox projection. `now_unix_seconds` is explicit so this
-    /// query remains deterministic and does not read the system clock.
+    /// query remains deterministic and does not read the system clock. The
+    /// result limit applies after scanning the project's outbox in insertion order.
     pub fn list_notification_delivery_recovery(
         &self,
         project_id: &ProjectId,
@@ -6110,9 +6111,68 @@ impl SqliteStore {
             ));
         }
 
-        let summaries = self.list_notification_outbox(project_id, 1_000)?;
+        let mut statement = self.connection.prepare(
+            "SELECT intent_id, payload_json, payload_digest, status, attempt_count,
+                    next_attempt_at, delivered_at, lease_until
+             FROM notification_outbox
+             WHERE project_id = ?1
+             ORDER BY inserted_sequence ASC",
+        )?;
+        let rows = statement.query_map(params![project_id.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, Option<i64>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+            ))
+        })?;
+
         let mut items = Vec::new();
-        for summary in summaries {
+        for row in rows {
+            let (
+                intent_id,
+                payload_json,
+                payload_digest,
+                status,
+                attempts,
+                next_attempt,
+                delivered_at,
+                lease_until,
+            ) = row?;
+            let intent: crate::notification::NotificationIntent =
+                serde_json::from_str(&payload_json)?;
+            if String::from_utf8(canonical_json(&intent)?).ok().as_deref()
+                != Some(payload_json.as_str())
+                || canonical_digest(&intent)?.as_str() != payload_digest
+                || intent.intent_id.as_str() != intent_id
+            {
+                return Err(StoreError::InvalidInput(
+                    "notification outbox payload integrity check failed",
+                ));
+            }
+            let summary = NotificationOutboxSummary {
+                intent_id: intent.intent_id,
+                channel: intent.channel,
+                destination_id: intent.destination_id,
+                status,
+                attempt_count: u32::try_from(attempts)
+                    .map_err(|_| StoreError::InvalidInput("notification attempt count is invalid"))?,
+                next_attempt_at_unix_seconds: u64::try_from(next_attempt)
+                    .map_err(|_| StoreError::InvalidInput("notification retry timestamp is invalid"))?,
+                delivered_at_unix_seconds: delivered_at
+                    .map(u64::try_from)
+                    .transpose()
+                    .map_err(|_| StoreError::InvalidInput("notification delivery timestamp is invalid"))?,
+                lease_until_unix_seconds: lease_until
+                    .map(u64::try_from)
+                    .transpose()
+                    .map_err(|_| StoreError::InvalidInput("notification lease timestamp is invalid"))?,
+            };
+
             let history = self.list_notification_delivery_history(&summary.intent_id)?;
             let projection = crate::notification::NotificationDeliveryProjection {
                 status: &summary.status,
