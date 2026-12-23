@@ -6159,18 +6159,18 @@ impl SqliteStore {
                 channel: intent.channel,
                 destination_id: intent.destination_id,
                 status,
-                attempt_count: u32::try_from(attempts)
-                    .map_err(|_| StoreError::InvalidInput("notification attempt count is invalid"))?,
-                next_attempt_at_unix_seconds: u64::try_from(next_attempt)
-                    .map_err(|_| StoreError::InvalidInput("notification retry timestamp is invalid"))?,
-                delivered_at_unix_seconds: delivered_at
-                    .map(u64::try_from)
-                    .transpose()
-                    .map_err(|_| StoreError::InvalidInput("notification delivery timestamp is invalid"))?,
-                lease_until_unix_seconds: lease_until
-                    .map(u64::try_from)
-                    .transpose()
-                    .map_err(|_| StoreError::InvalidInput("notification lease timestamp is invalid"))?,
+                attempt_count: u32::try_from(attempts).map_err(|_| {
+                    StoreError::InvalidInput("notification attempt count is invalid")
+                })?,
+                next_attempt_at_unix_seconds: u64::try_from(next_attempt).map_err(|_| {
+                    StoreError::InvalidInput("notification retry timestamp is invalid")
+                })?,
+                delivered_at_unix_seconds: delivered_at.map(u64::try_from).transpose().map_err(
+                    |_| StoreError::InvalidInput("notification delivery timestamp is invalid"),
+                )?,
+                lease_until_unix_seconds: lease_until.map(u64::try_from).transpose().map_err(
+                    |_| StoreError::InvalidInput("notification lease timestamp is invalid"),
+                )?,
             };
 
             let history = self.list_notification_delivery_history(&summary.intent_id)?;
