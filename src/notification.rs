@@ -325,6 +325,71 @@ pub struct NotificationDeliveryHistoryEntry {
     pub completion: Option<NotificationDeliveryAttempt>,
 }
 
+/// Current projection used to interpret an incomplete immutable delivery start.
+/// This is deliberately a snapshot, not an additional source of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotificationDeliveryProjection<'a> {
+    pub status: &'a str,
+    pub attempt_count: u32,
+    pub next_attempt_at_unix_seconds: u64,
+    pub lease_until_unix_seconds: Option<u64>,
+}
+
+/// Operational interpretation of one immutable delivery-history entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationDeliveryRecoveryState {
+    Completed,
+    ActiveLease,
+    ExpiredLease,
+    RetryScheduled,
+    RetryDue,
+    SupersededUnknown,
+    ProjectionConflict,
+}
+
+/// Classify history without rewriting it or guessing whether an external side
+/// effect occurred. A missing completion remains unknown even after a later
+/// attempt supersedes it.
+pub fn classify_notification_delivery_history(
+    entry: &NotificationDeliveryHistoryEntry,
+    projection: NotificationDeliveryProjection<'_>,
+    now_unix_seconds: u64,
+) -> NotificationDeliveryRecoveryState {
+    if entry.completion.is_some() {
+        return NotificationDeliveryRecoveryState::Completed;
+    }
+
+    if entry.start.attempt_number < projection.attempt_count {
+        return NotificationDeliveryRecoveryState::SupersededUnknown;
+    }
+    if entry.start.attempt_number != projection.attempt_count {
+        return NotificationDeliveryRecoveryState::ProjectionConflict;
+    }
+
+    match projection.status {
+        "leased" => match projection.lease_until_unix_seconds {
+            Some(until) if until > now_unix_seconds => {
+                NotificationDeliveryRecoveryState::ActiveLease
+            }
+            Some(_) => NotificationDeliveryRecoveryState::ExpiredLease,
+            None => NotificationDeliveryRecoveryState::ProjectionConflict,
+        },
+        "pending" => {
+            if projection.lease_until_unix_seconds.is_some() {
+                return NotificationDeliveryRecoveryState::ProjectionConflict;
+            }
+            if projection.next_attempt_at_unix_seconds > now_unix_seconds {
+                NotificationDeliveryRecoveryState::RetryScheduled
+            } else {
+                NotificationDeliveryRecoveryState::RetryDue
+            }
+        }
+        "delivered" | "dead_letter" => NotificationDeliveryRecoveryState::ProjectionConflict,
+        _ => NotificationDeliveryRecoveryState::ProjectionConflict,
+    }
+}
+
 /// Immutable record of a completed delivery attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationDeliveryAttempt {
