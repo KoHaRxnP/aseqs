@@ -1140,6 +1140,7 @@ pub struct NotificationOutboxSummary {
     pub attempt_count: u32,
     pub next_attempt_at_unix_seconds: u64,
     pub delivered_at_unix_seconds: Option<u64>,
+    pub lease_until_unix_seconds: Option<u64>,
 }
 
 pub struct SqliteStore {
@@ -6031,7 +6032,7 @@ impl SqliteStore {
         }
         let mut statement = self.connection.prepare(
             "SELECT intent_id, payload_json, payload_digest, status, attempt_count,
-                    next_attempt_at, delivered_at
+                    next_attempt_at, delivered_at, lease_until
              FROM notification_outbox
              WHERE project_id = ?1
              ORDER BY inserted_sequence ASC
@@ -6046,6 +6047,7 @@ impl SqliteStore {
                 row.get::<_, i64>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, Option<i64>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
             ))
         })?;
         let mut summaries = Vec::new();
@@ -6058,6 +6060,7 @@ impl SqliteStore {
                 attempts,
                 next_attempt,
                 delivered_at,
+                lease_until,
             ) = row?;
             let intent: crate::notification::NotificationIntent =
                 serde_json::from_str(&payload_json)?;
@@ -6084,9 +6087,72 @@ impl SqliteStore {
                 delivered_at_unix_seconds: delivered_at.map(u64::try_from).transpose().map_err(
                     |_| StoreError::InvalidInput("notification delivery timestamp is invalid"),
                 )?,
+                lease_until_unix_seconds: lease_until.map(u64::try_from).transpose().map_err(
+                    |_| StoreError::InvalidInput("notification lease timestamp is invalid"),
+                )?,
             });
         }
         Ok(summaries)
+    }
+
+    /// List unresolved delivery starts for one project and classify them against
+    /// the current outbox projection. `now_unix_seconds` is explicit so this
+    /// query remains deterministic and does not read the system clock.
+    pub fn list_notification_delivery_recovery(
+        &self,
+        project_id: &ProjectId,
+        now_unix_seconds: u64,
+        limit: usize,
+    ) -> Result<Vec<crate::notification::NotificationDeliveryRecoveryItem>, StoreError> {
+        if now_unix_seconds > i64::MAX as u64 || !(1..=1_000).contains(&limit) {
+            return Err(StoreError::InvalidInput(
+                "notification recovery timestamp or limit is invalid",
+            ));
+        }
+
+        let summaries = self.list_notification_outbox(project_id, 1_000)?;
+        let mut items = Vec::new();
+        for summary in summaries {
+            let history = self.list_notification_delivery_history(&summary.intent_id)?;
+            let projection = crate::notification::NotificationDeliveryProjection {
+                status: &summary.status,
+                attempt_count: summary.attempt_count,
+                next_attempt_at_unix_seconds: summary.next_attempt_at_unix_seconds,
+                lease_until_unix_seconds: summary.lease_until_unix_seconds,
+            };
+            for entry in history {
+                if entry.completion.is_some() {
+                    continue;
+                }
+                let state = crate::notification::classify_notification_delivery_history(
+                    &entry,
+                    projection,
+                    now_unix_seconds,
+                );
+                items.push(crate::notification::NotificationDeliveryRecoveryItem {
+                    history: entry,
+                    state,
+                    outbox_status: summary.status.clone(),
+                    current_attempt_count: summary.attempt_count,
+                    next_attempt_at_unix_seconds: summary.next_attempt_at_unix_seconds,
+                    lease_until_unix_seconds: summary.lease_until_unix_seconds,
+                });
+            }
+        }
+        items.sort_by(|left, right| {
+            left.history
+                .start
+                .intent_id
+                .cmp(&right.history.start.intent_id)
+                .then_with(|| {
+                    left.history
+                        .start
+                        .attempt_number
+                        .cmp(&right.history.start.attempt_number)
+                })
+        });
+        items.truncate(limit);
+        Ok(items)
     }
 
     /// Load immutable attempt history, verifying canonical payloads and digests.
