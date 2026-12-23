@@ -513,8 +513,14 @@ mod tests {
             let policy = NotificationDispatchPolicy::default();
 
             let first = dispatch_one_notification(
-                &mut store, "integration-worker", 100, &policy, &adapters, &resolver,
-            ).unwrap();
+                &mut store,
+                "integration-worker",
+                100,
+                &policy,
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
             let attempt = match first {
                 NotificationDispatchResult::Completed { attempt, .. } => attempt,
                 NotificationDispatchResult::Empty => panic!("expected successful delivery"),
@@ -527,13 +533,21 @@ mod tests {
             );
 
             let second = dispatch_one_notification(
-                &mut store, "integration-worker", 101, &policy, &adapters, &resolver,
-            ).unwrap();
+                &mut store,
+                "integration-worker",
+                101,
+                &policy,
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
             assert_eq!(second, NotificationDispatchResult::Empty);
             assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
 
             let outbox = store.list_notification_outbox(&project, 10).unwrap();
-            let attempts = store.list_notification_delivery_attempts(&intent.intent_id).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
             assert_eq!(outbox[0].status, "delivered");
             assert_eq!(outbox[0].attempt_count, 1);
             assert_eq!(attempts.len(), 1);
@@ -575,16 +589,30 @@ mod tests {
 
             assert_eq!(
                 dispatch_one_notification(
-                    &mut store, "integration-worker", 104, &policy, &adapters, &resolver,
-                ).unwrap(),
+                        &mut store,
+                    "integration-worker",
+                    104,
+                    &policy,
+                    &adapters,
+                    &resolver,
+                )
+                .unwrap(),
                 NotificationDispatchResult::Empty
             );
             let second = dispatch_one_notification(
-                &mut store, "integration-worker", 105, &policy, &adapters, &resolver,
-            ).unwrap();
+                &mut store,
+                "integration-worker",
+                105,
+                &policy,
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
             let second_attempt = match second {
                 NotificationDispatchResult::Completed { attempt, .. } => attempt,
-                NotificationDispatchResult::Empty => panic!("expected item to be due at retry time"),
+                NotificationDispatchResult::Empty => {
+                    panic!("expected item to be due at retry time")
+                }
             };
             assert_eq!(second_attempt.attempt_number, 2);
             assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
@@ -618,7 +646,8 @@ mod tests {
                 &NotificationDispatchPolicy::default(),
                 &adapters,
                 &resolver,
-            ).unwrap();
+            )
+            .unwrap();
             let attempt = match result {
                 NotificationDispatchResult::Completed { attempt, .. } => attempt,
                 NotificationDispatchResult::Empty => panic!("expected timed-out attempt"),
@@ -644,20 +673,30 @@ mod tests {
             let mut store = SqliteStore::open_in_memory().unwrap();
             let (project, intent) = enqueue_test_intent(&mut store);
 
-            let first = store.claim_notification_delivery("crashed-worker", 100, 10)
-                .unwrap().expect("first worker claims item");
+            let first = store
+                .claim_notification_delivery("crashed-worker", 100, 10)
+                .unwrap()
+                .expect("first worker claims item");
             assert_eq!(first.attempt_number, 1);
-            assert!(store.claim_notification_delivery("replacement-worker", 109, 10)
-                .unwrap().is_none());
+            assert!(
+                store
+                    .claim_notification_delivery("replacement-worker", 109, 10)
+                    .unwrap()
+                    .is_none()
+            );
 
-            let reclaimed = store.claim_notification_delivery("replacement-worker", 110, 10)
-                .unwrap().expect("expired lease is reclaimable");
+            let reclaimed = store
+                .claim_notification_delivery("replacement-worker", 110, 10)
+                .unwrap()
+                .expect("expired lease is reclaimable");
             assert_eq!(reclaimed.attempt_number, 2);
             assert_eq!(reclaimed.lease_owner, "replacement-worker");
             assert_ne!(first.lease_token, reclaimed.lease_token);
 
             let outbox = store.list_notification_outbox(&project, 10).unwrap();
-            let history = store.list_notification_delivery_history(&intent.intent_id).unwrap();
+            let history = store
+                .list_notification_delivery_history(&intent.intent_id)
+                .unwrap();
             assert_eq!(outbox[0].status, "leased");
             assert_eq!(outbox[0].attempt_count, 2);
             assert_eq!(history.len(), 2);
