@@ -384,6 +384,52 @@ mod tests {
         }
 
         #[test]
+        fn credential_access_denial_dead_letters_without_starting_adapter() {
+            let directory = tempfile::tempdir().unwrap();
+            let marker_path = directory.path().join("adapter-started");
+            let script = format!("touch '{}'; exit 0", marker_path.display());
+            let spec = adapter_spec(directory.path(), script);
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Err(NotificationCredentialError::AccessDenied),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+
+            let result = dispatch_one_notification(
+                &mut store,
+                "integration-worker",
+                100,
+                &NotificationDispatchPolicy::default(),
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
+
+            assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
+            assert!(!marker_path.exists());
+            let attempt = match result {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected one claimed notification"),
+            };
+            assert_eq!(
+                attempt.outcome,
+                NotificationDeliveryOutcome::PermanentFailure {
+                    message: "dispatch_configuration".into()
+                }
+            );
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
+            let persisted = serde_json::to_string(&(&outbox, &attempts)).unwrap();
+            assert!(!persisted.contains(TEST_SECRET));
+            assert_eq!(outbox[0].status, "dead_letter");
+            assert_eq!(outbox[0].attempt_count, 1);
+        }
+
+        #[test]
         fn credential_backend_failure_is_recorded_without_starting_adapter() {
             let directory = tempfile::tempdir().unwrap();
             let marker_path = directory.path().join("adapter-started");
