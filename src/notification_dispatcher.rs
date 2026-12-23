@@ -573,8 +573,14 @@ mod tests {
             let policy = NotificationDispatchPolicy::default();
 
             let first = dispatch_one_notification(
-                &mut store, "integration-worker", 100, &policy, &adapters, &resolver,
-            ).unwrap();
+                &mut store,
+                "integration-worker",
+                100,
+                &policy,
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
             let attempt = match first {
                 NotificationDispatchResult::Completed { attempt, .. } => attempt,
                 NotificationDispatchResult::Empty => panic!("expected retryable attempt"),
@@ -618,7 +624,9 @@ mod tests {
             assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
 
             let outbox = store.list_notification_outbox(&project, 10).unwrap();
-            let attempts = store.list_notification_delivery_attempts(&intent.intent_id).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
             assert_eq!(outbox[0].status, "pending");
             assert_eq!(outbox[0].attempt_count, 2);
             assert_eq!(attempts.len(), 2);
@@ -702,7 +710,6 @@ mod tests {
             assert_eq!(history.len(), 2);
             assert!(history.iter().all(|entry| entry.completion.is_none()));
         }
-
     }
 
     #[test]
