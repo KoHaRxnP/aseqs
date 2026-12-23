@@ -14,7 +14,7 @@ use aseqs::{
     analyze_quality_trend, canonical_digest, capture_source, capture_source_materialized,
     domain::validate_prefixed_uuid, evaluate_quality_alerts, execute_verifier_for_revision,
     execute_verifier_plan, explain_assessment_change, load_verified_materialization,
-    match_alerts_to_incidents, reconstruct_source_materialization,
+    match_alerts_to_incidents, notification::notification_delivery_requires_attention, reconstruct_source_materialization,
     recover_interrupted_verifier_plan_run, validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
@@ -612,6 +612,8 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     let mut now = None;
     let mut limit = 100usize;
     let mut limit_seen = false;
+    let mut stale_after_seconds = 300u64;
+    let mut stale_seen = false;
     while let Some(option) = args.next() {
         match option.as_str() {
             "--at" if now.is_none() => {
@@ -625,6 +627,12 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
                 limit_seen = true;
                 limit = args.next().ok_or("missing value for --limit")?.parse()?;
             }
+            "--stale-after-seconds" if !stale_seen => {
+                stale_seen = true;
+                stale_after_seconds = args.next()
+                    .ok_or("missing value for --stale-after-seconds")?
+                    .parse()?;
+            }
             _ => return Err(format!("unexpected or duplicate option: {option}").into()),
         }
     }
@@ -635,9 +643,19 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     let config = load_project_config()?;
     let store = open_store()?;
     let entries = store.list_notification_delivery_recovery(&config.project_id, now, limit)?;
+    let attention = entries.iter().filter(|entry| {
+        notification_delivery_requires_attention(
+            entry.state,
+            now.saturating_sub(entry.history.start.started_at_unix_seconds),
+            stale_after_seconds,
+        )
+    }).collect::<Vec<_>>();
     print_json(&serde_json::json!({
         "evaluated_at_unix_seconds": now,
+        "stale_after_seconds": stale_after_seconds,
         "count": entries.len(),
+        "attention_count": attention.len(),
+        "attention": attention,
         "entries": entries
     }))?;
     Ok(())
@@ -1099,7 +1117,7 @@ USAGE:
   aseqs incident sync --history [--limit <2..1000>] [--policy <alert-policy.json>]
   aseqs incident observations [--limit <1..1000>]
   aseqs notification validate-config --config <notification-runtime.json>\n  aseqs notification outbox [--limit <1..1000>]
-  aseqs notification recovery --at <unix-seconds> [--limit <1..1000>]
+  aseqs notification recovery --at <unix-seconds> [--limit <1..1000>] [--stale-after-seconds <seconds>]
   aseqs notification history --intent <intent-id>
   aseqs notification requeue --intent <intent-id> --event <nre_uuid> --actor <label> --reason <text> --at <unix-seconds>
   aseqs notification requeue-history --intent <intent-id>
@@ -1109,7 +1127,7 @@ The project database and artifact store are created under .aseqs/.
 revision capture requires a Git repository root and records a workspace snapshot.
 verifier run and verifier plan execute only against the revision's CAS-reconstructed source materialization.
 verifier history displays the append-only ledger for a plan run.
-verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.\nnotification recovery classifies unresolved delivery starts against the current outbox projection; --at supplies the evaluation time explicitly. Expired leases are not proof of delivery failure.\nnotification requeue is an explicit, audited dead-letter recovery action; --at is caller-supplied Unix time and --event makes retries idempotent.\nnotification requeue-history displays the append-only operator requeue audit.
+verifier recover records an interruption checkpoint; it never resumes or replays verifiers.\nnotification outbox lists secret-free delivery state and verifies persisted intent digests.\nnotification recovery classifies unresolved delivery starts against the current outbox projection; --at supplies the evaluation time explicitly. --stale-after-seconds (default 300) marks old expired leases, due retries, superseded unknowns, and projection conflicts for operator review. Expired leases are not proof of delivery failure.\nnotification requeue is an explicit, audited dead-letter recovery action; --at is caller-supplied Unix time and --event makes retries idempotent.\nnotification requeue-history displays the append-only operator requeue audit.
 compare reports policy, evidence, gate, obligation, and source changes between two persisted assessments.
 trend analyzes an explicitly ordered history of persisted assessments; --history selects the latest project assessments automatically.
 incident sync derives alerts from persisted assessment history, opens or reopens matching incidents, and records idempotent alert observations; actor labels are not authenticated.
