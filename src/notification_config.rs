@@ -410,8 +410,7 @@ mod tests {
         use std::sync::Arc;
 
         let mut value = config();
-        value.credential_backends =
-            BTreeMap::from([("vault-item-a".into(), test_backend_spec())]);
+        value.credential_backends = BTreeMap::from([("vault-item-a".into(), test_backend_spec())]);
         value.credential_bindings = vec![NotificationCredentialBinding {
             endpoint_ref: "provider-account".into(),
             channel: "webhook".into(),
