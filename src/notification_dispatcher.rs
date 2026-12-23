@@ -711,6 +711,125 @@ mod tests {
             assert_eq!(outbox[0].attempt_count, 2);
             assert_eq!(history.len(), 2);
             assert!(history.iter().all(|entry| entry.completion.is_none()));
+
+        #[test]
+        fn retry_after_external_acceptance_reuses_stable_idempotency_key() {
+            let directory = tempfile::tempdir().unwrap();
+            let calls_path = directory.path().join("adapter-calls.txt");
+            let effects_path = directory.path().join("provider-effects.txt");
+            let calls_literal = serde_json::to_string(calls_path.to_str().unwrap()).unwrap();
+            let effects_literal = serde_json::to_string(effects_path.to_str().unwrap()).unwrap();
+            let script = format!(
+                r#"import json,sys,pathlib
+r=json.loads(sys.stdin.readline())
+calls=pathlib.Path({calls})
+effects=pathlib.Path({effects})
+key=r["idempotency_key"]
+with calls.open("a") as f:
+    f.write(key+"\\n")
+seen=effects.read_text().splitlines() if effects.exists() else []
+if key not in seen:
+    with effects.open("a") as f:
+        f.write(key+"\\n")
+if r["attempt_number"] == 1:
+    sys.exit(7)
+print(json.dumps({{
+    "protocol":"aseqs.notification",
+    "protocol_version":1,
+    "message_type":"result",
+    "correlation_id":r["correlation_id"],
+    "adapter_id":r["adapter_id"],
+    "adapter_version":"1.0.0",
+    "intent_id":r["intent_id"],
+    "idempotency_key":key,
+    "channel":r["channel"],
+    "outcome":"delivered",
+    "provider_receipt":"provider-accepted"
+}}))
+"#,
+                calls = calls_literal,
+                effects = effects_literal,
+            );
+            let spec = NotificationAdapterProcessSpec {
+                adapter_id: "example.webhook".into(),
+                adapter_version: "1.0.0".into(),
+                executable: PathBuf::from("/usr/bin/python3"),
+                arguments: vec!["-c".into(), script],
+                environment: BTreeMap::new(),
+                working_directory: directory.path().to_path_buf(),
+                timeout_ms: 2_000,
+                max_stdout_bytes: 4096,
+                max_stderr_bytes: 4096,
+            };
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Ok(BTreeMap::new()),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+            let policy = NotificationDispatchPolicy::default();
+
+            let first = dispatch_one_notification(
+                &mut store,
+                "integration-worker",
+                100,
+                &policy,
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
+            let first_attempt = match first {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected ambiguous first attempt"),
+            };
+            assert_eq!(
+                first_attempt.outcome,
+                NotificationDeliveryOutcome::RetryableFailure {
+                    message: "dispatch_process_failure".into()
+                }
+            );
+            assert_eq!(first_attempt.retry_at_unix_seconds, Some(101));
+
+            let second = dispatch_one_notification(
+                &mut store,
+                "replacement-worker",
+                101,
+                &policy,
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
+            let second_attempt = match second {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected retry after ambiguous result"),
+            };
+            assert_eq!(
+                second_attempt.outcome,
+                NotificationDeliveryOutcome::Delivered {
+                    provider_receipt: Some("provider-accepted".into())
+                }
+            );
+
+            let calls = std::fs::read_to_string(calls_path).unwrap();
+            let call_keys: Vec<_> = calls.lines().collect();
+            assert_eq!(call_keys.len(), 2);
+            assert_eq!(call_keys[0], intent.intent_id.as_str());
+            assert_eq!(call_keys[1], intent.intent_id.as_str());
+
+            let effects = std::fs::read_to_string(effects_path).unwrap();
+            let effect_keys: Vec<_> = effects.lines().collect();
+            assert_eq!(effect_keys, vec![intent.intent_id.as_str()]);
+
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
+            assert_eq!(outbox[0].status, "delivered");
+            assert_eq!(outbox[0].attempt_count, 2);
+            assert_eq!(attempts.len(), 2);
+            assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
+        }
         }
     }
 
