@@ -10171,6 +10171,101 @@ mod tests {
     }
 
     #[test]
+    fn notification_recovery_listing_classifies_project_history() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, _) = setup(&mut store);
+        let alert = incident_alert();
+        let alert_policy = crate::alerts::QualityAlertPolicy::default();
+        let trend_digest = canonical_digest(&serde_json::json!({
+            "assessment_ids": [],
+            "alert_policy": alert_policy
+        }))
+        .unwrap();
+        let observation = crate::alert_observation::QualityAlertObservation {
+            observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            alert_fingerprint: crate::incident::alert_fingerprint(&alert).unwrap(),
+            trend_digest,
+            assessment_ids: Vec::new(),
+            alert_policy,
+            observed_at_unix_seconds: 10,
+            alert,
+            incident_id: None,
+        };
+        store.record_alert_observation(&observation).unwrap();
+        let policy = crate::notification::NotificationPolicy {
+            enabled: true,
+            minimum_severity: crate::alerts::QualityAlertSeverity::Warning,
+            destinations: vec![crate::notification::NotificationDestination {
+                id: "dst_recovery".to_owned(),
+                channel: "webhook".to_owned(),
+                endpoint_ref: "secret://delivery/recovery".to_owned(),
+                enabled: true,
+            }],
+        };
+        let intents =
+            crate::notification::plan_notification_intents(&observation, &policy).unwrap();
+        store.enqueue_notification_intents(&intents, 10).unwrap();
+
+        store
+            .claim_notification_delivery("worker-a", 10, 5)
+            .unwrap()
+            .unwrap();
+        let active = store
+            .list_notification_delivery_recovery(&project, 14, 10)
+            .unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(
+            active[0].state,
+            crate::notification::NotificationDeliveryRecoveryState::ActiveLease
+        );
+        assert_eq!(active[0].lease_until_unix_seconds, Some(15));
+
+        let expired = store
+            .list_notification_delivery_recovery(&project, 15, 10)
+            .unwrap();
+        assert_eq!(
+            expired[0].state,
+            crate::notification::NotificationDeliveryRecoveryState::ExpiredLease
+        );
+
+        store
+            .claim_notification_delivery("worker-b", 15, 5)
+            .unwrap()
+            .unwrap();
+        let reclaimed = store
+            .list_notification_delivery_recovery(&project, 15, 10)
+            .unwrap();
+        assert_eq!(reclaimed.len(), 2);
+        assert_eq!(
+            reclaimed[0].state,
+            crate::notification::NotificationDeliveryRecoveryState::SupersededUnknown
+        );
+        assert_eq!(reclaimed[0].history.start.attempt_number, 1);
+        assert_eq!(
+            reclaimed[1].state,
+            crate::notification::NotificationDeliveryRecoveryState::ActiveLease
+        );
+        assert_eq!(reclaimed[1].history.start.attempt_number, 2);
+
+        let limited = store
+            .list_notification_delivery_recovery(&project, 15, 1)
+            .unwrap();
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].history.start.attempt_number, 1);
+        assert!(
+            store
+                .list_notification_delivery_recovery(&project, u64::MAX, 10)
+                .is_err()
+        );
+        assert!(
+            store
+                .list_notification_delivery_recovery(&project, 15, 0)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn notification_outbox_listing_is_secret_free_and_detects_tampering() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, _) = setup(&mut store);
