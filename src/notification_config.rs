@@ -406,6 +406,56 @@ mod tests {
     }
 
     #[test]
+    fn runtime_config_resolver_is_accepted_by_notification_worker_pool() {
+        use std::sync::Arc;
+
+        let mut value = config();
+        value.credential_backends =
+            BTreeMap::from([("vault-item-a".into(), test_backend_spec())]);
+        value.credential_bindings = vec![NotificationCredentialBinding {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_a".into(),
+            adapter_id: "example.webhook".into(),
+            backend_ref: "vault-item-a".into(),
+        }];
+
+        let resolver: Arc<dyn crate::NotificationCredentialResolver + Send + Sync> =
+            Arc::new(value.process_credential_resolver().unwrap());
+
+        let denied = NotificationCredentialRequest {
+            endpoint_ref: "provider-account".into(),
+            channel: "webhook".into(),
+            destination_id: "team_b".into(),
+            adapter_id: "example.webhook".into(),
+        };
+        assert_eq!(
+            crate::NotificationCredentialResolver::resolve(resolver.as_ref(), &denied),
+            Err(crate::NotificationCredentialError::NotConfigured)
+        );
+
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("runtime-resolver.sqlite");
+        let shutdown = crate::notification_worker::NotificationWorkerShutdown::new();
+        shutdown.request_shutdown();
+
+        let report = crate::run_notification_workers(
+            database,
+            &value.worker_id_prefix,
+            value.worker_options(),
+            Arc::new(value.adapters_by_channel.clone()),
+            resolver,
+            Arc::new(crate::notification_worker::SystemNotificationWorkerClock),
+            shutdown,
+        )
+        .unwrap();
+
+        assert_eq!(report.workers_started, value.concurrency);
+        assert_eq!(report.completed_deliveries, 0);
+        assert_eq!(report.empty_polls, 0);
+    }
+
+    #[test]
     fn rejects_binding_to_unconfigured_credential_backend() {
         let mut value = config();
         value
