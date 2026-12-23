@@ -227,6 +227,203 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    mod credential_dispatch_integration {
+        use super::*;
+        use crate::{
+            alert_observation::QualityAlertObservation,
+            alerts::{QualityAlert, QualityAlertKind, QualityAlertPolicy, QualityAlertSeverity},
+            canonical::canonical_digest,
+            domain::ProjectId,
+            notification::{
+                NotificationDestination, NotificationPolicy, NotificationDeliveryOutcome,
+                plan_notification_intents,
+            },
+            notification_adapter_host::{
+                NotificationCredentialError, NotificationCredentialRequest,
+            },
+            storage::SqliteStore,
+        };
+        use std::{
+            path::PathBuf,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+
+        const TEST_SECRET: &str = "credential-test-secret-must-not-persist";
+
+        struct TestResolver {
+            calls: AtomicUsize,
+            result: Result<BTreeMap<String, String>, NotificationCredentialError>,
+        }
+
+        impl NotificationCredentialResolver for TestResolver {
+            fn resolve(
+                &self,
+                request: &NotificationCredentialRequest,
+            ) -> Result<BTreeMap<String, String>, NotificationCredentialError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(request.endpoint_ref, "provider-account");
+                assert_eq!(request.channel, "webhook");
+                assert_eq!(request.destination_id, "team-a");
+                assert_eq!(request.adapter_id, "example.webhook");
+                self.result.clone()
+            }
+        }
+
+        fn enqueue_test_intent(
+            store: &mut SqliteStore,
+        ) -> (ProjectId, crate::notification::NotificationIntent) {
+            let project = ProjectId::parse(format!("prj_{}", uuid::Uuid::now_v7())).unwrap();
+            store.create_project(&project).unwrap();
+            let alert = QualityAlert {
+                severity: QualityAlertSeverity::Critical,
+                kind: QualityAlertKind::SustainedRegression,
+            };
+            let alert_policy = QualityAlertPolicy::default();
+            let assessment_ids: Vec<String> = Vec::new();
+            let observation = QualityAlertObservation {
+                observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
+                project_id: project.clone(),
+                alert_fingerprint: crate::incident::alert_fingerprint(&alert).unwrap(),
+                trend_digest: canonical_digest(&serde_json::json!({
+                    "assessment_ids": assessment_ids,
+                    "alert_policy": alert_policy
+                }))
+                .unwrap(),
+                assessment_ids,
+                alert_policy,
+                observed_at_unix_seconds: 100,
+                alert,
+                incident_id: None,
+            };
+            store.record_alert_observation(&observation).unwrap();
+
+            let policy = NotificationPolicy {
+                enabled: true,
+                minimum_severity: QualityAlertSeverity::Critical,
+                destinations: vec![NotificationDestination {
+                    id: "team-a".into(),
+                    channel: "webhook".into(),
+                    endpoint_ref: "provider-account".into(),
+                    enabled: true,
+                }],
+            };
+            let intents = plan_notification_intents(&observation, &policy).unwrap();
+            assert_eq!(store.enqueue_notification_intents(&intents, 100).unwrap(), 1);
+            (project, intents.into_iter().next().unwrap())
+        }
+
+        fn adapter_spec(directory: &std::path::Path, script: String) -> NotificationAdapterProcessSpec {
+            NotificationAdapterProcessSpec {
+                adapter_id: "example.webhook".into(),
+                adapter_version: "1.0.0".into(),
+                executable: PathBuf::from("/bin/sh"),
+                arguments: vec!["-c".into(), script],
+                environment: BTreeMap::new(),
+                working_directory: directory.to_path_buf(),
+                timeout_ms: 2_000,
+                max_stdout_bytes: 4096,
+                max_stderr_bytes: 4096,
+            }
+        }
+
+        #[test]
+        fn dispatch_passes_credentials_to_adapter_but_never_persists_them() {
+            let directory = tempfile::tempdir().unwrap();
+            let capture_path = directory.path().join("adapter-input.json");
+            let script = format!("cat > '{}' ; exit 7", capture_path.display());
+            let spec = adapter_spec(directory.path(), script);
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Ok(BTreeMap::from([("token".into(), TEST_SECRET.into())])),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+
+            let result = dispatch_one_notification(
+                &mut store,
+                "integration-worker",
+                100,
+                &NotificationDispatchPolicy::default(),
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
+
+            assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
+            let adapter_input = std::fs::read_to_string(capture_path).unwrap();
+            assert!(adapter_input.contains(TEST_SECRET));
+            let attempt = match result {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected one claimed notification"),
+            };
+            assert_eq!(
+                attempt.outcome,
+                NotificationDeliveryOutcome::RetryableFailure {
+                    message: "dispatch_process_failure".into()
+                }
+            );
+
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
+            let persisted = serde_json::to_string(&(&outbox, &attempts)).unwrap();
+            assert!(!persisted.contains(TEST_SECRET));
+            assert_eq!(outbox[0].status, "pending");
+            assert_eq!(outbox[0].attempt_count, 1);
+            assert_eq!(attempts.len(), 1);
+            assert_eq!(attempts[0].outcome, attempt.outcome);
+        }
+
+        #[test]
+        fn credential_backend_failure_is_recorded_without_starting_adapter() {
+            let directory = tempfile::tempdir().unwrap();
+            let marker_path = directory.path().join("adapter-started");
+            let script = format!("touch '{}'; exit 0", marker_path.display());
+            let spec = adapter_spec(directory.path(), script);
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Err(NotificationCredentialError::BackendUnavailable),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+
+            let result = dispatch_one_notification(
+                &mut store,
+                "integration-worker",
+                100,
+                &NotificationDispatchPolicy::default(),
+                &adapters,
+                &resolver,
+            )
+            .unwrap();
+
+            assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
+            assert!(!marker_path.exists());
+            let attempt = match result {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected one claimed notification"),
+            };
+            assert_eq!(
+                attempt.outcome,
+                NotificationDeliveryOutcome::RetryableFailure {
+                    message: "dispatch_credential_backend_unavailable".into()
+                }
+            );
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
+            let persisted = serde_json::to_string(&(&outbox, &attempts)).unwrap();
+            assert!(!persisted.contains(TEST_SECRET));
+            assert_eq!(outbox[0].status, "pending");
+            assert_eq!(outbox[0].attempt_count, 1);
+        }
+    }
+
     #[test]
     fn policy_rejects_unbounded_attempts_and_leases() {
         let excessive_attempts = NotificationDispatchPolicy {
