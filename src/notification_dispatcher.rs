@@ -474,6 +474,196 @@ mod tests {
             assert_eq!(outbox[0].status, "pending");
             assert_eq!(outbox[0].attempt_count, 1);
         }
+        fn python_adapter_spec(
+            directory: &std::path::Path,
+            result_fields: &str,
+            timeout_ms: u64,
+        ) -> NotificationAdapterProcessSpec {
+            let script = format!(
+                "import json,sys; r=json.loads(sys.stdin.readline()); print(json.dumps({{'protocol':'aseqs.notification','protocol_version':1,'message_type':'result','correlation_id':r['correlation_id'],'adapter_id':r['adapter_id'],'adapter_version':'1.0.0','intent_id':r['intent_id'],'idempotency_key':r['idempotency_key'],'channel':r['channel'],{result_fields}}}))"
+            );
+            NotificationAdapterProcessSpec {
+                adapter_id: "example.webhook".into(),
+                adapter_version: "1.0.0".into(),
+                executable: PathBuf::from("/usr/bin/python3"),
+                arguments: vec!["-c".into(), script],
+                environment: BTreeMap::new(),
+                working_directory: directory.to_path_buf(),
+                timeout_ms,
+                max_stdout_bytes: 4096,
+                max_stderr_bytes: 4096,
+            }
+        }
+
+        #[test]
+        fn successful_delivery_is_terminal_and_not_dispatched_twice() {
+            let directory = tempfile::tempdir().unwrap();
+            let spec = python_adapter_spec(
+                directory.path(),
+                "'outcome':'delivered','provider_receipt':'receipt_test'",
+                2_000,
+            );
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Ok(BTreeMap::from([("token".into(), TEST_SECRET.into())])),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+            let policy = NotificationDispatchPolicy::default();
+
+            let first = dispatch_one_notification(
+                &mut store, "integration-worker", 100, &policy, &adapters, &resolver,
+            ).unwrap();
+            let attempt = match first {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected successful delivery"),
+            };
+            assert_eq!(
+                attempt.outcome,
+                NotificationDeliveryOutcome::Delivered {
+                    provider_receipt: Some("receipt_test".into())
+                }
+            );
+
+            let second = dispatch_one_notification(
+                &mut store, "integration-worker", 101, &policy, &adapters, &resolver,
+            ).unwrap();
+            assert_eq!(second, NotificationDispatchResult::Empty);
+            assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
+
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store.list_notification_delivery_attempts(&intent.intent_id).unwrap();
+            assert_eq!(outbox[0].status, "delivered");
+            assert_eq!(outbox[0].attempt_count, 1);
+            assert_eq!(attempts.len(), 1);
+            let persisted = serde_json::to_string(&(&outbox, &attempts)).unwrap();
+            assert!(!persisted.contains(TEST_SECRET));
+        }
+
+        #[test]
+        fn retryable_adapter_result_waits_until_retry_time() {
+            let directory = tempfile::tempdir().unwrap();
+            let spec = python_adapter_spec(
+                directory.path(),
+                "'outcome':'retryable_failure','code':'provider_busy','retry_after_seconds':5",
+                2_000,
+            );
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Ok(BTreeMap::new()),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+            let policy = NotificationDispatchPolicy::default();
+
+            let first = dispatch_one_notification(
+                &mut store, "integration-worker", 100, &policy, &adapters, &resolver,
+            ).unwrap();
+            let attempt = match first {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected retryable attempt"),
+            };
+            assert_eq!(
+                attempt.outcome,
+                NotificationDeliveryOutcome::RetryableFailure {
+                    message: "adapter_retryable:provider_busy".into()
+                }
+            );
+            assert_eq!(attempt.retry_at_unix_seconds, Some(105));
+
+            assert_eq!(
+                dispatch_one_notification(
+                    &mut store, "integration-worker", 104, &policy, &adapters, &resolver,
+                ).unwrap(),
+                NotificationDispatchResult::Empty
+            );
+            let second = dispatch_one_notification(
+                &mut store, "integration-worker", 105, &policy, &adapters, &resolver,
+            ).unwrap();
+            let second_attempt = match second {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected item to be due at retry time"),
+            };
+            assert_eq!(second_attempt.attempt_number, 2);
+            assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
+
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store.list_notification_delivery_attempts(&intent.intent_id).unwrap();
+            assert_eq!(outbox[0].status, "pending");
+            assert_eq!(outbox[0].attempt_count, 2);
+            assert_eq!(attempts.len(), 2);
+            assert_eq!(attempts[0].retry_at_unix_seconds, Some(105));
+        }
+
+        #[test]
+        fn timed_out_adapter_is_retryable_and_does_not_persist_credentials() {
+            let directory = tempfile::tempdir().unwrap();
+            let spec = adapter_spec(directory.path(), "sleep 2".into());
+            let mut spec = spec;
+            spec.timeout_ms = 25;
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+            let resolver = TestResolver {
+                calls: AtomicUsize::new(0),
+                result: Ok(BTreeMap::from([("token".into(), TEST_SECRET.into())])),
+            };
+            let adapters = BTreeMap::from([("webhook".into(), spec)]);
+
+            let result = dispatch_one_notification(
+                &mut store,
+                "integration-worker",
+                100,
+                &NotificationDispatchPolicy::default(),
+                &adapters,
+                &resolver,
+            ).unwrap();
+            let attempt = match result {
+                NotificationDispatchResult::Completed { attempt, .. } => attempt,
+                NotificationDispatchResult::Empty => panic!("expected timed-out attempt"),
+            };
+            assert_eq!(
+                attempt.outcome,
+                NotificationDeliveryOutcome::RetryableFailure {
+                    message: "dispatch_process_failure".into()
+                }
+            );
+            assert_eq!(attempt.retry_at_unix_seconds, Some(101));
+
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let attempts = store.list_notification_delivery_attempts(&intent.intent_id).unwrap();
+            let persisted = serde_json::to_string(&(&outbox, &attempts)).unwrap();
+            assert!(!persisted.contains(TEST_SECRET));
+            assert_eq!(outbox[0].status, "pending");
+            assert_eq!(attempts.len(), 1);
+        }
+
+        #[test]
+        fn expired_delivery_lease_can_be_reclaimed_after_worker_crash() {
+            let mut store = SqliteStore::open_in_memory().unwrap();
+            let (project, intent) = enqueue_test_intent(&mut store);
+
+            let first = store.claim_notification_delivery("crashed-worker", 100, 10)
+                .unwrap().expect("first worker claims item");
+            assert_eq!(first.attempt_number, 1);
+            assert!(store.claim_notification_delivery("replacement-worker", 109, 10)
+                .unwrap().is_none());
+
+            let reclaimed = store.claim_notification_delivery("replacement-worker", 110, 10)
+                .unwrap().expect("expired lease is reclaimable");
+            assert_eq!(reclaimed.attempt_number, 2);
+            assert_eq!(reclaimed.lease_owner, "replacement-worker");
+            assert_ne!(first.lease_token, reclaimed.lease_token);
+
+            let outbox = store.list_notification_outbox(&project, 10).unwrap();
+            let history = store.list_notification_delivery_history(&intent.intent_id).unwrap();
+            assert_eq!(outbox[0].status, "leased");
+            assert_eq!(outbox[0].attempt_count, 2);
+            assert_eq!(history.len(), 2);
+            assert!(history.iter().all(|entry| entry.completion.is_none()));
+        }
+
     }
 
     #[test]
