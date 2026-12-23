@@ -727,11 +727,11 @@ calls=pathlib.Path({calls})
 effects=pathlib.Path({effects})
 key=r["idempotency_key"]
 with calls.open("a") as f:
-    f.write(key+"\\n")
+    f.write(key+chr(10))
 seen=effects.read_text().splitlines() if effects.exists() else []
 if key not in seen:
     with effects.open("a") as f:
-        f.write(key+"\\n")
+        f.write(key+chr(10))
 if r["attempt_number"] == 1:
     sys.exit(7)
 print(json.dumps({{
