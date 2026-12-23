@@ -615,7 +615,11 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     while let Some(option) = args.next() {
         match option.as_str() {
             "--at" if now.is_none() => {
-                now = Some(args.next().ok_or("missing value for --at")?.parse::<u64>()?);
+                now = Some(
+                    args.next()
+                        .ok_or("missing value for --at")?
+                        .parse::<u64>()?,
+                );
             }
             "--limit" if !limit_seen => {
                 limit_seen = true;
