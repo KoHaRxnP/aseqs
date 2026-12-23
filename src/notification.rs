@@ -271,7 +271,6 @@ mod tests {
         ));
     }
 
-
     fn incomplete_history_entry(attempt_number: u32) -> NotificationDeliveryHistoryEntry {
         NotificationDeliveryHistoryEntry {
             start: NotificationDeliveryStart {
