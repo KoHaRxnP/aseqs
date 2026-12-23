@@ -669,7 +669,9 @@ mod tests {
             assert_eq!(attempt.retry_at_unix_seconds, Some(101));
 
             let outbox = store.list_notification_outbox(&project, 10).unwrap();
-            let attempts = store.list_notification_delivery_attempts(&intent.intent_id).unwrap();
+            let attempts = store
+                .list_notification_delivery_attempts(&intent.intent_id)
+                .unwrap();
             let persisted = serde_json::to_string(&(&outbox, &attempts)).unwrap();
             assert!(!persisted.contains(TEST_SECRET));
             assert_eq!(outbox[0].status, "pending");
