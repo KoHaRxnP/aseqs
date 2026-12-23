@@ -236,7 +236,7 @@ mod tests {
             canonical::canonical_digest,
             domain::ProjectId,
             notification::{
-                NotificationDestination, NotificationPolicy, NotificationDeliveryOutcome,
+                NotificationDeliveryOutcome, NotificationDestination, NotificationPolicy,
                 plan_notification_intents,
             },
             notification_adapter_host::{
@@ -309,11 +309,17 @@ mod tests {
                 }],
             };
             let intents = plan_notification_intents(&observation, &policy).unwrap();
-            assert_eq!(store.enqueue_notification_intents(&intents, 100).unwrap(), 1);
+            assert_eq!(
+                store.enqueue_notification_intents(&intents, 100).unwrap(),
+                1
+            );
             (project, intents.into_iter().next().unwrap())
         }
 
-        fn adapter_spec(directory: &std::path::Path, script: String) -> NotificationAdapterProcessSpec {
+        fn adapter_spec(
+            directory: &std::path::Path,
+            script: String,
+        ) -> NotificationAdapterProcessSpec {
             NotificationAdapterProcessSpec {
                 adapter_id: "example.webhook".into(),
                 adapter_version: "1.0.0".into(),
