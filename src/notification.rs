@@ -274,7 +274,7 @@ mod tests {
     fn incomplete_history_entry(attempt_number: u32) -> NotificationDeliveryHistoryEntry {
         NotificationDeliveryHistoryEntry {
             start: NotificationDeliveryStart {
-                start_id: format!("nst_018f1f2a-7b3c-7abc-8def-0123456789ab"),
+                start_id: "nst_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
                 intent_id: ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
                 attempt_number,
                 started_at_unix_seconds: 100,
