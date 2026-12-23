@@ -803,7 +803,9 @@ print(json.dumps({{
             .unwrap();
             let second_attempt = match second {
                 NotificationDispatchResult::Completed { attempt, .. } => attempt,
-                NotificationDispatchResult::Empty => panic!("expected retry after ambiguous result"),
+                NotificationDispatchResult::Empty => {
+                    panic!("expected retry after ambiguous result")
+                }
             };
             assert_eq!(
                 second_attempt.outcome,
