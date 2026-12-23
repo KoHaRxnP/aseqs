@@ -328,6 +328,29 @@ mod tests {
     }
 
     #[test]
+    fn attention_requires_age_threshold_and_reviewable_state() {
+        let threshold = 300;
+        assert!(!notification_delivery_requires_attention(
+            NotificationDeliveryRecoveryState::ExpiredLease, 299, threshold
+        ));
+        assert!(notification_delivery_requires_attention(
+            NotificationDeliveryRecoveryState::ExpiredLease, 300, threshold
+        ));
+        assert!(notification_delivery_requires_attention(
+            NotificationDeliveryRecoveryState::SupersededUnknown, 900, threshold
+        ));
+        assert!(notification_delivery_requires_attention(
+            NotificationDeliveryRecoveryState::ProjectionConflict, 900, threshold
+        ));
+        assert!(!notification_delivery_requires_attention(
+            NotificationDeliveryRecoveryState::ActiveLease, 900, threshold
+        ));
+        assert!(!notification_delivery_requires_attention(
+            NotificationDeliveryRecoveryState::RetryScheduled, 900, threshold
+        ));
+    }
+
+    #[test]
     fn completed_history_is_not_reclassified_from_current_projection() {
         let mut entry = incomplete_history_entry(1);
         entry.completion = Some(NotificationDeliveryAttempt {
@@ -442,6 +465,24 @@ pub struct NotificationDeliveryRecoveryItem {
     pub current_attempt_count: u32,
     pub next_attempt_at_unix_seconds: u64,
     pub lease_until_unix_seconds: Option<u64>,
+}
+
+/// Decide whether an unresolved delivery record warrants operator review.
+/// Age is measured from the immutable start timestamp; elapsed time alone does
+/// not prove that a provider accepted or rejected a send.
+pub fn notification_delivery_requires_attention(
+    state: NotificationDeliveryRecoveryState,
+    age_seconds: u64,
+    stale_after_seconds: u64,
+) -> bool {
+    age_seconds >= stale_after_seconds
+        && matches!(
+            state,
+            NotificationDeliveryRecoveryState::ExpiredLease
+                | NotificationDeliveryRecoveryState::RetryDue
+                | NotificationDeliveryRecoveryState::SupersededUnknown
+                | NotificationDeliveryRecoveryState::ProjectionConflict
+        )
 }
 
 /// Classify history without rewriting it or guessing whether an external side
