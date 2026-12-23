@@ -270,6 +270,92 @@ mod tests {
             Err(NotificationError::InvalidChannel)
         ));
     }
+
+    
+    fn incomplete_history_entry(attempt_number: u32) -> NotificationDeliveryHistoryEntry {
+        NotificationDeliveryHistoryEntry {
+            start: NotificationDeliveryStart {
+                start_id: format!("nst_018f1f2a-7b3c-7abc-8def-0123456789ab"),
+                intent_id: ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
+                attempt_number,
+                started_at_unix_seconds: 100,
+                lease_owner: "worker-a".into(),
+                lease_until_unix_seconds: 110,
+            },
+            completion: None,
+        }
+    }
+
+    #[test]
+    fn unresolved_delivery_classification_distinguishes_operational_states() {
+        let entry = incomplete_history_entry(1);
+        let classify = |status, attempt_count, next_attempt, lease_until, now| {
+            classify_notification_delivery_history(
+                &entry,
+                NotificationDeliveryProjection {
+                    status,
+                    attempt_count,
+                    next_attempt_at_unix_seconds: next_attempt,
+                    lease_until_unix_seconds: lease_until,
+                },
+                now,
+            )
+        };
+
+        assert_eq!(
+            classify("leased", 1, 100, Some(110), 109),
+            NotificationDeliveryRecoveryState::ActiveLease
+        );
+        assert_eq!(
+            classify("leased", 1, 100, Some(110), 110),
+            NotificationDeliveryRecoveryState::ExpiredLease
+        );
+        assert_eq!(
+            classify("pending", 1, 120, None, 110),
+            NotificationDeliveryRecoveryState::RetryScheduled
+        );
+        assert_eq!(
+            classify("pending", 1, 110, None, 110),
+            NotificationDeliveryRecoveryState::RetryDue
+        );
+        assert_eq!(
+            classify("leased", 2, 100, Some(130), 110),
+            NotificationDeliveryRecoveryState::SupersededUnknown
+        );
+        assert_eq!(
+            classify("delivered", 1, 100, None, 110),
+            NotificationDeliveryRecoveryState::ProjectionConflict
+        );
+    }
+
+    #[test]
+    fn completed_history_is_not_reclassified_from_current_projection() {
+        let mut entry = incomplete_history_entry(1);
+        entry.completion = Some(NotificationDeliveryAttempt {
+            attempt_id: "nda_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            intent_id: entry.start.intent_id.clone(),
+            attempt_number: 1,
+            started_at_unix_seconds: 100,
+            completed_at_unix_seconds: 105,
+            outcome: NotificationDeliveryOutcome::RetryableFailure {
+                message: "provider_busy".into(),
+            },
+            retry_at_unix_seconds: Some(110),
+        });
+        assert_eq!(
+            classify_notification_delivery_history(
+                &entry,
+                NotificationDeliveryProjection {
+                    status: "delivered",
+                    attempt_count: 2,
+                    next_attempt_at_unix_seconds: 110,
+                    lease_until_unix_seconds: None,
+                },
+                120,
+            ),
+            NotificationDeliveryRecoveryState::Completed
+        );
+    }
 }
 
 /// Result of one delivery attempt. The provider adapter must use the stable
