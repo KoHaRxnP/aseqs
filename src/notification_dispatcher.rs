@@ -711,6 +711,7 @@ mod tests {
             assert_eq!(outbox[0].attempt_count, 2);
             assert_eq!(history.len(), 2);
             assert!(history.iter().all(|entry| entry.completion.is_none()));
+        }
 
         #[test]
         fn retry_after_external_acceptance_reuses_stable_idempotency_key() {
@@ -829,7 +830,6 @@ print(json.dumps({{
             assert_eq!(outbox[0].attempt_count, 2);
             assert_eq!(attempts.len(), 2);
             assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
-        }
         }
     }
 
