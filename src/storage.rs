@@ -6143,7 +6143,8 @@ impl SqliteStore {
             left.history
                 .start
                 .intent_id
-                .cmp(&right.history.start.intent_id)
+                .as_str()
+                .cmp(right.history.start.intent_id.as_str())
                 .then_with(|| {
                     left.history
                         .start
