@@ -419,6 +419,90 @@ mod tests {
         ));
     }
 
+    fn incomplete_history(lease_until: u64) -> NotificationDeliveryHistoryEntry {
+        NotificationDeliveryHistoryEntry {
+            start: NotificationDeliveryStart {
+                start_id: "nst_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+                intent_id: ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
+                attempt_number: 1,
+                started_at_unix_seconds: 100,
+                lease_owner: "worker".into(),
+                lease_until_unix_seconds: lease_until,
+            },
+            completion: None,
+        }
+    }
+
+    fn requeue(prior_attempt_count: u32, recorded_at: u64) -> NotificationRequeueEvent {
+        NotificationRequeueEvent {
+            event_id: "nre_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            intent_id: ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
+            prior_attempt_count,
+            actor: "operator".into(),
+            reason: "reviewed".into(),
+            recorded_at_unix_seconds: recorded_at,
+        }
+    }
+
+    #[test]
+    fn outbox_projection_audit_checks_status_history_and_requeue_boundaries() {
+        let empty: [NotificationDeliveryHistoryEntry; 0] = [];
+        let no_requeues: [NotificationRequeueEvent; 0] = [];
+        assert!(!notification_outbox_projection_has_conflicts(
+            "pending", 0, 100, None, None, &empty, &no_requeues
+        ));
+        assert!(notification_outbox_projection_has_conflicts(
+            "mystery", 0, 100, None, None, &empty, &no_requeues
+        ));
+        assert!(notification_outbox_projection_has_conflicts(
+            "pending", 1, 100, None, None, &empty, &no_requeues
+        ));
+
+        let leased = [incomplete_history(150)];
+        assert!(!notification_outbox_projection_has_conflicts(
+            "leased", 1, 100, None, Some(150), &leased, &no_requeues
+        ));
+        assert!(notification_outbox_projection_has_conflicts(
+            "leased", 1, 100, None, Some(151), &leased, &no_requeues
+        ));
+        assert!(notification_outbox_projection_has_conflicts(
+            "delivered", 1, 100, Some(150), None, &leased, &no_requeues
+        ));
+
+        let delivered = [NotificationDeliveryHistoryEntry {
+            start: incomplete_history(150).start,
+            completion: Some(completed_attempt(
+                NotificationDeliveryOutcome::Delivered { provider_receipt: None },
+                None,
+            )),
+        }];
+        assert!(!notification_outbox_projection_has_conflicts(
+            "delivered", 1, 100, Some(105), None, &delivered, &no_requeues
+        ));
+        assert!(notification_outbox_projection_has_conflicts(
+            "delivered", 1, 100, Some(106), None, &delivered, &no_requeues
+        ));
+
+        let permanent = [NotificationDeliveryHistoryEntry {
+            start: incomplete_history(150).start,
+            completion: Some(completed_attempt(
+                NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
+                None,
+            )),
+        }];
+        assert!(notification_outbox_projection_has_conflicts(
+            "pending", 1, 110, None, None, &permanent, &no_requeues
+        ));
+        let matching_requeues = [requeue(1, 110)];
+        assert!(!notification_outbox_projection_has_conflicts(
+            "pending", 1, 110, None, None, &permanent, &matching_requeues
+        ));
+        let mismatched_requeues = [requeue(1, 111)];
+        assert!(notification_outbox_projection_has_conflicts(
+            "pending", 1, 110, None, None, &permanent, &mismatched_requeues
+        ));
+    }
+
     #[test]
     fn attention_requires_age_threshold_and_reviewable_state() {
         let threshold = 300;
@@ -668,6 +752,79 @@ pub fn notification_terminal_projection_matches(
             matching_requeue_exists && completion.retry_at_unix_seconds.is_none()
         }
         _ => false,
+    }
+}
+
+/// Validate one mutable outbox projection against its immutable delivery history.
+pub fn notification_outbox_projection_has_conflicts(
+    status: &str,
+    attempt_count: u32,
+    next_attempt_at_unix_seconds: u64,
+    delivered_at_unix_seconds: Option<u64>,
+    lease_until_unix_seconds: Option<u64>,
+    history: &[NotificationDeliveryHistoryEntry],
+    requeues: &[NotificationRequeueEvent],
+) -> bool {
+    if usize::try_from(attempt_count).ok() != Some(history.len()) {
+        return true;
+    }
+
+    for entry in history.iter().filter(|entry| entry.completion.is_none()) {
+        let state = classify_notification_delivery_history(
+            entry,
+            NotificationDeliveryProjection {
+                status,
+                attempt_count,
+                next_attempt_at_unix_seconds,
+                lease_until_unix_seconds,
+            },
+            next_attempt_at_unix_seconds,
+        );
+        if state == NotificationDeliveryRecoveryState::ProjectionConflict {
+            return true;
+        }
+    }
+
+    if history.is_empty() && matches!(status, "delivered" | "dead_letter") {
+        return true;
+    }
+
+    if let Some(latest) = history.last() {
+        if let Some(completion) = &latest.completion {
+            let matching_requeue_exists = requeues.last().is_some_and(|event| {
+                event.prior_attempt_count == attempt_count
+                    && event.recorded_at_unix_seconds == next_attempt_at_unix_seconds
+            });
+            if !notification_terminal_projection_matches(
+                status,
+                delivered_at_unix_seconds,
+                next_attempt_at_unix_seconds,
+                completion,
+                matching_requeue_exists,
+            ) {
+                return true;
+            }
+        } else if matches!(status, "delivered" | "dead_letter") {
+            return true;
+        }
+    }
+
+    match status {
+        "delivered" => {
+            delivered_at_unix_seconds.is_none() || lease_until_unix_seconds.is_some()
+        }
+        "dead_letter" | "pending" => {
+            delivered_at_unix_seconds.is_some() || lease_until_unix_seconds.is_some()
+        }
+        "leased" => {
+            delivered_at_unix_seconds.is_some()
+                || lease_until_unix_seconds.is_none()
+                || history.last().is_none_or(|entry| {
+                    entry.completion.is_some()
+                        || Some(entry.start.lease_until_unix_seconds) != lease_until_unix_seconds
+                })
+        }
+        _ => true,
     }
 }
 
