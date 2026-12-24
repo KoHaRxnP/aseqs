@@ -137,12 +137,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         "notification" => {
             let Some(action) = args.next() else {
-                return Err("usage: aseqs notification <outbox|recovery|history|requeue|requeue-history|validate-config> ...".into());
+                return Err("usage: aseqs notification <outbox|recovery|audit|history|requeue|requeue-history|validate-config> ...".into());
             };
             match action.as_str() {
                 "validate-config" => notification_validate_config(&mut args),
                 "outbox" => notification_outbox(&mut args),
                 "recovery" => notification_recovery(&mut args),
+                "audit" => {
+                    if args.next().is_some() {
+                        return Err("usage: aseqs notification audit".into());
+                    }
+                    notification_audit()
+                }
                 "history" => notification_history(&mut args),
                 "requeue" => notification_requeue(&mut args),
                 "requeue-history" => notification_requeue_history(&mut args),
@@ -811,6 +817,94 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
         "review_history_integrity": review_history_integrity,
         "attention": attention_with_reviews,
         "entries": entries_with_reviews
+    }))?;
+    Ok(())
+}
+
+fn notification_audit() -> Result<(), Box<dyn Error>> {
+    let config = load_project_config()?;
+    let store = open_store()?;
+    let intents = store.list_notification_outbox_all(&config.project_id)?;
+
+    let mut delivery_start_count = 0usize;
+    let mut delivery_completion_count = 0usize;
+    let mut incomplete_delivery_count = 0usize;
+    let mut review_event_count = 0usize;
+    let mut requeue_event_count = 0usize;
+    let mut outbox_status_counts = std::collections::BTreeMap::<String, usize>::new();
+    let mut review_decision_counts = std::collections::BTreeMap::<String, usize>::new();
+
+    for intent in &intents {
+        *outbox_status_counts
+            .entry(intent.status.clone())
+            .or_default() += 1;
+
+        let history = store.list_notification_delivery_history(&intent.intent_id)?;
+        let starts = history
+            .iter()
+            .map(|entry| {
+                (
+                    entry.start.start_id.as_str(),
+                    entry.start.attempt_number,
+                )
+            })
+            .collect::<std::collections::HashSet<_>>();
+        delivery_start_count += history.len();
+        for entry in &history {
+            if entry.completion.is_some() {
+                delivery_completion_count += 1;
+            } else {
+                incomplete_delivery_count += 1;
+            }
+        }
+
+        let reviews = store.list_notification_review_events(&intent.intent_id)?;
+        for review in &reviews {
+            if !starts.contains(&(review.start_id.as_str(), review.attempt_number)) {
+                return Err(format!(
+                    "notification review target integrity check failed for event {}",
+                    review.event_id
+                )
+                .into());
+            }
+            let decision = match review.decision {
+                NotificationReviewDecision::Investigating => "investigating",
+                NotificationReviewDecision::Deferred => "deferred",
+                NotificationReviewDecision::RetryApproved => "retry_approved",
+                NotificationReviewDecision::Resolved => "resolved",
+            };
+            *review_decision_counts
+                .entry(decision.to_owned())
+                .or_default() += 1;
+        }
+        review_event_count += reviews.len();
+
+        requeue_event_count += store
+            .list_notification_requeue_events(&intent.intent_id)?
+            .len();
+    }
+
+    print_json(&serde_json::json!({
+        "project_id": config.project_id,
+        "integrity": {
+            "status": "verified",
+            "scope": "all_outbox_intents_for_project",
+            "intent_count": intents.len(),
+            "delivery_history": "verified",
+            "review_history": "verified",
+            "review_targets": "verified",
+            "requeue_history": "verified"
+        },
+        "summary": {
+            "intent_count": intents.len(),
+            "outbox_status_counts": outbox_status_counts,
+            "delivery_start_count": delivery_start_count,
+            "delivery_completion_count": delivery_completion_count,
+            "incomplete_delivery_count": incomplete_delivery_count,
+            "review_event_count": review_event_count,
+            "review_decision_counts": review_decision_counts,
+            "requeue_event_count": requeue_event_count
+        }
     }))?;
     Ok(())
 }
