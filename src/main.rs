@@ -838,6 +838,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
     let mut review_decision_counts = std::collections::BTreeMap::<String, usize>::new();
 
     for intent in &intents {
+        let mut intent_projection_conflict = false;
         *outbox_status_counts
             .entry(intent.status.clone())
             .or_default() += 1;
@@ -849,7 +850,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             .collect::<std::collections::HashSet<_>>();
         delivery_start_count += history.len();
         if usize::try_from(intent.attempt_count).ok() != Some(history.len()) {
-            projection_conflict_count += 1;
+            intent_projection_conflict = true;
         }
         for entry in &history {
             if entry.completion.is_some() {
@@ -867,13 +868,13 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
                     intent.next_attempt_at_unix_seconds,
                 );
                 if state == NotificationDeliveryRecoveryState::ProjectionConflict {
-                    projection_conflict_count += 1;
+                    intent_projection_conflict = true;
                 }
             }
         }
         let requeues = store.list_notification_requeue_events(&intent.intent_id)?;
         if history.is_empty() && matches!(intent.status.as_str(), "delivered" | "dead_letter") {
-            projection_conflict_count += 1;
+            intent_projection_conflict = true;
         }
         if let Some(latest) = history.last() {
             if let Some(completion) = &latest.completion {
@@ -889,10 +890,10 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
                     matching_requeue_exists,
                 );
                 if !terminal_status_matches {
-                    projection_conflict_count += 1;
+                    intent_projection_conflict = true;
                 }
             } else if matches!(intent.status.as_str(), "delivered" | "dead_letter") {
-                projection_conflict_count += 1;
+                intent_projection_conflict = true;
             }
         }
         match intent.status.as_str() {
@@ -900,13 +901,13 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
                 if intent.delivered_at_unix_seconds.is_none()
                     || intent.lease_until_unix_seconds.is_some() =>
             {
-                projection_conflict_count += 1;
+                intent_projection_conflict = true;
             }
             "dead_letter" | "pending"
                 if intent.delivered_at_unix_seconds.is_some()
                     || intent.lease_until_unix_seconds.is_some() =>
             {
-                projection_conflict_count += 1;
+                intent_projection_conflict = true;
             }
             "leased"
                 if intent.delivered_at_unix_seconds.is_some()
@@ -917,7 +918,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
                                 != intent.lease_until_unix_seconds
                     }) =>
             {
-                projection_conflict_count += 1;
+                intent_projection_conflict = true;
             }
             "pending" | "leased" | "delivered" | "dead_letter" => {}
             _ => projection_conflict_count += 1,
@@ -945,6 +946,9 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
         review_event_count += reviews.len();
 
         requeue_event_count += requeues.len();
+        if intent_projection_conflict {
+            projection_conflict_count += 1;
+        }
     }
 
     print_json(&serde_json::json!({
