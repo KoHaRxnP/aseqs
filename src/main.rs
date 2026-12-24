@@ -921,7 +921,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
                 intent_projection_conflict = true;
             }
             "pending" | "leased" | "delivered" | "dead_letter" => {}
-            _ => projection_conflict_count += 1,
+            _ => intent_projection_conflict = true,
         }
 
         let reviews = store.list_notification_review_events(&intent.intent_id)?;
