@@ -155,7 +155,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "review" => notification_review(&mut args),
                 "review-history" => notification_review_history(&mut args),
                 _ => Err(
-                    "usage: aseqs notification <outbox|recovery|history|requeue|requeue-history|validate-config> ...".into(),
+                    "usage: aseqs notification <outbox|recovery|audit|history|requeue|requeue-history|review|review-history|validate-config> ...".into(),
                 ),
             }
         }
