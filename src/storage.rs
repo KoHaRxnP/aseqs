@@ -10472,6 +10472,33 @@ mod tests {
             )
             .unwrap();
         assert_eq!(status, "delivered");
+
+        let all_outbox = store.list_notification_outbox_all(&project).unwrap();
+        assert_eq!(all_outbox.len(), 1);
+        assert_eq!(
+            all_outbox,
+            store.list_notification_outbox(&project, 10).unwrap()
+        );
+        let audited_intent = &all_outbox[0];
+        let audit_history = store
+            .list_notification_delivery_history(&audited_intent.intent_id)
+            .unwrap();
+        let audit_requeues = store
+            .list_notification_requeue_events(&audited_intent.intent_id)
+            .unwrap();
+        assert!(
+            !crate::notification::notification_outbox_projection_has_conflicts(
+                &audited_intent.status,
+                audited_intent.attempt_count,
+                audited_intent.next_attempt_at_unix_seconds,
+                audited_intent.delivered_at_unix_seconds,
+                audited_intent.lease_until_unix_seconds,
+                &audit_history,
+                &audit_requeues,
+            ),
+            "the delivered outbox projection must agree with its immutable history"
+        );
+
         assert!(
             store
                 .connection
