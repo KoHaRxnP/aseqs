@@ -6545,17 +6545,20 @@ impl SqliteStore {
     /// This method never changes notification_outbox or initiates a delivery.
     pub fn record_notification_review_event(
         &mut self,
-        intent_id: &ContentDigest,
-        start_id: &str,
-        attempt_number: u32,
-        event_id: &str,
-        decision: crate::notification::NotificationReviewDecision,
-        actor: &str,
-        reason: &str,
-        recorded_at_unix_seconds: u64,
+        request: crate::notification::NotificationReviewRequest,
     ) -> Result<crate::notification::NotificationReviewEvent, StoreError> {
-        validate_prefixed_uuid(event_id, "nrv")?;
-        validate_prefixed_uuid(start_id, "nst")?;
+        let crate::notification::NotificationReviewRequest {
+            intent_id,
+            start_id,
+            attempt_number,
+            event_id,
+            decision,
+            actor,
+            reason,
+            recorded_at_unix_seconds,
+        } = request;
+        validate_prefixed_uuid(&event_id, "nrv")?;
+        validate_prefixed_uuid(&start_id, "nst")?;
         if attempt_number == 0 {
             return Err(StoreError::InvalidInput(
                 "notification review attempt number must be positive",
@@ -6577,9 +6580,9 @@ impl SqliteStore {
             ));
         }
         let event = crate::notification::NotificationReviewEvent {
-            event_id: event_id.to_owned(),
+            event_id: event_id.clone(),
             intent_id: intent_id.clone(),
-            start_id: start_id.to_owned(),
+            start_id: start_id.clone(),
             attempt_number,
             decision,
             actor: actor.to_owned(),
@@ -10693,29 +10696,29 @@ mod tests {
             .start;
         let review_id = format!("nrv_{}", uuid::Uuid::now_v7());
         let review = store
-            .record_notification_review_event(
-                &intents[0].intent_id,
-                &review_target.start_id,
-                2,
-                &review_id,
-                crate::notification::NotificationReviewDecision::RetryApproved,
-                "operator",
-                "Provider configuration was corrected and retry is approved",
-                21,
-            )
+            .record_notification_review_event(crate::notification::NotificationReviewRequest {
+                intent_id: intents[0].intent_id.clone(),
+                start_id: review_target.start_id.clone(),
+                attempt_number: 2,
+                event_id: review_id.clone(),
+                decision: crate::notification::NotificationReviewDecision::RetryApproved,
+                actor: "operator".to_owned(),
+                reason: "Provider configuration was corrected and retry is approved".to_owned(),
+                recorded_at_unix_seconds: 21,
+            })
             .unwrap();
         assert_eq!(
             store
-                .record_notification_review_event(
-                    &intents[0].intent_id,
-                    &review_target.start_id,
-                    2,
-                    &review_id,
-                    crate::notification::NotificationReviewDecision::RetryApproved,
-                    "operator",
-                    "Provider configuration was corrected and retry is approved",
-                    21,
-                )
+                .record_notification_review_event(crate::notification::NotificationReviewRequest {
+                    intent_id: intents[0].intent_id.clone(),
+                    start_id: review_target.start_id.clone(),
+                    attempt_number: 2,
+                    event_id: review_id.clone(),
+                    decision: crate::notification::NotificationReviewDecision::RetryApproved,
+                    actor: "operator".to_owned(),
+                    reason: "Provider configuration was corrected and retry is approved".to_owned(),
+                    recorded_at_unix_seconds: 21,
+                })
                 .unwrap(),
             review
         );
@@ -10735,16 +10738,16 @@ mod tests {
         );
         assert!(
             store
-                .record_notification_review_event(
-                    &intents[0].intent_id,
-                    "nst_018f1f2a-7b3c-7abc-8def-0123456789ab",
-                    99,
-                    &format!("nrv_{}", uuid::Uuid::now_v7()),
-                    crate::notification::NotificationReviewDecision::Investigating,
-                    "operator",
-                    "invalid target",
-                    21,
-                )
+                .record_notification_review_event(crate::notification::NotificationReviewRequest {
+                    intent_id: intents[0].intent_id.clone(),
+                    start_id: "nst_018f1f2a-7b3c-7abc-8def-0123456789ab".to_owned(),
+                    attempt_number: 99,
+                    event_id: format!("nrv_{}", uuid::Uuid::now_v7()),
+                    decision: crate::notification::NotificationReviewDecision::Investigating,
+                    actor: "operator".to_owned(),
+                    reason: "invalid target".to_owned(),
+                    recorded_at_unix_seconds: 21,
+                })
                 .is_err()
         );
         assert_eq!(
