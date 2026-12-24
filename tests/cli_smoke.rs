@@ -482,7 +482,6 @@ fn cli_runs_verifier_against_captured_materialization() {
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
 
-
 #[test]
 fn notification_audit_verifies_an_empty_project_wide_ledger() {
     let directory =
@@ -502,8 +501,7 @@ fn notification_audit_verifies_an_empty_project_wide_ledger() {
         "notification audit failed: {}",
         String::from_utf8_lossy(&audit.stderr)
     );
-    let report: Value =
-        serde_json::from_slice(&audit.stdout).expect("audit should emit JSON");
+    let report: Value = serde_json::from_slice(&audit.stdout).expect("audit should emit JSON");
     assert_eq!(report["integrity"]["status"], "verified");
     assert_eq!(
         report["integrity"]["scope"],
