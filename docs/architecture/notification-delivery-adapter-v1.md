@@ -377,3 +377,29 @@ attention calculation. In particular, a `resolved` annotation does not erase
 an incomplete delivery start, and a `retry_approved` annotation does not make
 a retry due. Operators must continue to rely on the immutable delivery history
 and current outbox projection for operational state.
+
+
+## Recovery triage and deterministic operator ordering
+
+Each recovery entry now includes its age (measured from the immutable delivery
+start) and a deterministic `triage` projection. Priority is classified as:
+
+- `critical`: the current outbox projection conflicts with the incomplete
+  immutable delivery history;
+- `action_required`: an expired lease, due retry, or superseded unknown
+  outcome has reached the configured stale-age threshold;
+- `waiting`: an active lease, scheduled retry, or an item below the threshold.
+
+The `attention` collection remains limited to stale, reviewable delivery
+states. It is ordered by priority (critical first), then age (oldest first),
+then immutable start ID as a stable tie-breaker. This ordering does not change
+the recovery state or mutate delivery records.
+
+The triage projection carries the latest exact-target review decision as
+advisory metadata. A `retry_approved` review does not suppress an actionable
+retry; `deferred` does not snooze or hide an item. A `resolved` review on an
+incomplete delivery start is explicitly flagged as
+`resolved_review_on_incomplete_delivery` so operators can reconcile the
+annotation with the still-incomplete delivery history. Even a projection
+conflict remains critical regardless of its review annotation. None of these
+labels establishes whether an external provider performed the side effect.
