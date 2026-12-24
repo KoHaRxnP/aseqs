@@ -363,6 +363,41 @@ mod tests {
     }
 
     #[test]
+    fn recovery_triage_keeps_review_annotations_advisory() {
+        let conflict = notification_recovery_triage(
+            NotificationDeliveryRecoveryState::ProjectionConflict,
+            10,
+            300,
+            Some(NotificationReviewDecision::Resolved),
+        );
+        assert_eq!(conflict.priority, NotificationRecoveryPriority::Critical);
+        assert!(!conflict.requires_attention);
+        assert!(conflict.resolved_review_on_incomplete_delivery);
+
+        let approved = notification_recovery_triage(
+            NotificationDeliveryRecoveryState::RetryDue,
+            300,
+            300,
+            Some(NotificationReviewDecision::RetryApproved),
+        );
+        assert_eq!(approved.priority, NotificationRecoveryPriority::ActionRequired);
+        assert!(approved.requires_attention);
+        assert_eq!(
+            approved.review_decision,
+            Some(NotificationReviewDecision::RetryApproved)
+        );
+
+        let deferred = notification_recovery_triage(
+            NotificationDeliveryRecoveryState::ExpiredLease,
+            10,
+            300,
+            Some(NotificationReviewDecision::Deferred),
+        );
+        assert_eq!(deferred.priority, NotificationRecoveryPriority::Waiting);
+        assert!(!deferred.requires_attention);
+    }
+
+    #[test]
     fn completed_history_is_not_reclassified_from_current_projection() {
         let mut entry = incomplete_history_entry(1);
         entry.completion = Some(NotificationDeliveryAttempt {
@@ -532,6 +567,57 @@ pub fn notification_delivery_requires_attention(
                 | NotificationDeliveryRecoveryState::SupersededUnknown
                 | NotificationDeliveryRecoveryState::ProjectionConflict
         )
+}
+
+/// Deterministic operator triage priority. This is a presentation aid, not an authorization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationRecoveryPriority {
+    Critical,
+    ActionRequired,
+    Waiting,
+}
+
+/// Review-aware summary for one incomplete delivery start. Review decisions never
+/// change the underlying delivery classification or suppress operational attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationRecoveryTriage {
+    pub priority: NotificationRecoveryPriority,
+    pub review_decision: Option<NotificationReviewDecision>,
+    pub requires_attention: bool,
+    pub resolved_review_on_incomplete_delivery: bool,
+}
+
+/// Produce a stable triage projection using only explicit recovery state, age,
+/// threshold, and the latest exact-target review annotation.
+pub fn notification_recovery_triage(
+    state: NotificationDeliveryRecoveryState,
+    age_seconds: u64,
+    stale_after_seconds: u64,
+    latest_review: Option<NotificationReviewDecision>,
+) -> NotificationRecoveryTriage {
+    let requires_attention =
+        notification_delivery_requires_attention(state, age_seconds, stale_after_seconds);
+    let priority = match state {
+        NotificationDeliveryRecoveryState::ProjectionConflict => {
+            NotificationRecoveryPriority::Critical
+        }
+        NotificationDeliveryRecoveryState::ExpiredLease
+        | NotificationDeliveryRecoveryState::RetryDue
+        | NotificationDeliveryRecoveryState::SupersededUnknown
+            if requires_attention =>
+        {
+            NotificationRecoveryPriority::ActionRequired
+        }
+        _ => NotificationRecoveryPriority::Waiting,
+    };
+    NotificationRecoveryTriage {
+        priority,
+        review_decision: latest_review,
+        requires_attention,
+        resolved_review_on_incomplete_delivery: latest_review
+            == Some(NotificationReviewDecision::Resolved),
+    }
 }
 
 /// Classify history without rewriting it or guessing whether an external side
