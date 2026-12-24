@@ -481,3 +481,48 @@ fn cli_runs_verifier_against_captured_materialization() {
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
+
+
+#[test]
+fn notification_audit_verifies_an_empty_project_wide_ledger() {
+    let directory =
+        std::env::temp_dir().join(format!("aseqs-notification-audit-{}", uuid::Uuid::now_v7()));
+    fs::create_dir_all(&directory).expect("temporary project directory should be created");
+
+    let initialized = run_cli(&directory, &["init"]);
+    assert!(
+        initialized.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+
+    let audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        audit.status.success(),
+        "notification audit failed: {}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    let report: Value =
+        serde_json::from_slice(&audit.stdout).expect("audit should emit JSON");
+    assert_eq!(report["integrity"]["status"], "verified");
+    assert_eq!(
+        report["integrity"]["scope"],
+        "all_outbox_intents_for_project"
+    );
+    assert_eq!(report["integrity"]["outbox_projection"], "consistent");
+    assert_eq!(report["summary"]["intent_count"], 0);
+    assert_eq!(report["summary"]["delivery_start_count"], 0);
+    assert_eq!(report["summary"]["delivery_completion_count"], 0);
+    assert_eq!(report["summary"]["incomplete_delivery_count"], 0);
+    assert_eq!(report["summary"]["projection_conflict_count"], 0);
+    assert_eq!(report["summary"]["review_event_count"], 0);
+    assert_eq!(report["summary"]["requeue_event_count"], 0);
+
+    let invalid_arguments = run_cli(&directory, &["notification", "audit", "--limit", "10"]);
+    assert!(
+        !invalid_arguments.status.success(),
+        "project-wide audit must reject a misleading limit argument"
+    );
+
+    fs::remove_dir_all(directory).expect("temporary project directory should be removed");
+}
