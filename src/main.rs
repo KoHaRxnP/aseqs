@@ -676,13 +676,22 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             })
             .collect::<Vec<_>>();
         let latest_review = reviews.last();
+        let age_seconds = now.saturating_sub(entry.history.start.started_at_unix_seconds);
+        let triage = aseqs::notification::notification_recovery_triage(
+            entry.state,
+            age_seconds,
+            stale_after_seconds,
+            latest_review.map(|event| event.decision),
+        );
         serde_json::json!({
             "recovery": entry,
             "reviews": reviews,
-            "latest_review": latest_review
+            "latest_review": latest_review,
+            "age_seconds": age_seconds,
+            "triage": triage
         })
     };
-    let attention = entries
+    let mut attention = entries
         .iter()
         .filter(|entry| {
             notification_delivery_requires_attention(
@@ -692,6 +701,21 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             )
         })
         .collect::<Vec<_>>();
+    attention.sort_by(|left, right| {
+        let left_age = now.saturating_sub(left.history.start.started_at_unix_seconds);
+        let right_age = now.saturating_sub(right.history.start.started_at_unix_seconds);
+        let left_triage = aseqs::notification::notification_recovery_triage(
+            left.state, left_age, stale_after_seconds, None,
+        );
+        let right_triage = aseqs::notification::notification_recovery_triage(
+            right.state, right_age, stale_after_seconds, None,
+        );
+        left_triage
+            .priority
+            .cmp(&right_triage.priority)
+            .then_with(|| right_age.cmp(&left_age))
+            .then_with(|| left.history.start.start_id.cmp(&right.history.start.start_id))
+    });
     let attention_with_reviews = attention
         .iter()
         .copied()
@@ -701,6 +725,7 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     print_json(&serde_json::json!({
         "evaluated_at_unix_seconds": now,
         "stale_after_seconds": stale_after_seconds,
+        "ordering": "priority_ascending_then_age_descending_then_start_id",
         "count": entries.len(),
         "attention_count": attention.len(),
         "attention": attention_with_reviews,
