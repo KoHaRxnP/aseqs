@@ -6557,16 +6557,24 @@ impl SqliteStore {
         validate_prefixed_uuid(event_id, "nrv")?;
         validate_prefixed_uuid(start_id, "nst")?;
         if attempt_number == 0 {
-            return Err(StoreError::InvalidInput("notification review attempt number must be positive"));
+            return Err(StoreError::InvalidInput(
+                "notification review attempt number must be positive",
+            ));
         }
         if actor.trim().is_empty() || actor.len() > 200 {
-            return Err(StoreError::InvalidInput("notification review actor must be 1 to 200 bytes"));
+            return Err(StoreError::InvalidInput(
+                "notification review actor must be 1 to 200 bytes",
+            ));
         }
         if reason.trim().is_empty() || reason.len() > 2_000 {
-            return Err(StoreError::InvalidInput("notification review reason must be 1 to 2000 bytes"));
+            return Err(StoreError::InvalidInput(
+                "notification review reason must be 1 to 2000 bytes",
+            ));
         }
         if recorded_at_unix_seconds > i64::MAX as u64 {
-            return Err(StoreError::InvalidInput("notification review timestamp is invalid"));
+            return Err(StoreError::InvalidInput(
+                "notification review timestamp is invalid",
+            ));
         }
         let event = crate::notification::NotificationReviewEvent {
             event_id: event_id.to_owned(),
@@ -6581,7 +6589,9 @@ impl SqliteStore {
         let event_json = String::from_utf8(canonical_json(&event)?)
             .map_err(|_| StoreError::InvalidInput("notification review JSON must be UTF-8"))?;
         let event_digest = canonical_digest(&event)?;
-        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing: Option<(String, String)> = tx.query_row(
             "SELECT payload_json, payload_digest FROM notification_review_events WHERE event_id = ?1",
             params![event_id],
@@ -6621,9 +6631,16 @@ impl SqliteStore {
               recorded_at, payload_json, payload_digest)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
-                event.event_id, event.intent_id.as_str(), event.start_id,
-                event.attempt_number, decision_text, event.actor, event.reason,
-                event.recorded_at_unix_seconds as i64, event_json, event_digest.as_str()
+                event.event_id,
+                event.intent_id.as_str(),
+                event.start_id,
+                event.attempt_number,
+                decision_text,
+                event.actor,
+                event.reason,
+                event.recorded_at_unix_seconds as i64,
+                event_json,
+                event_digest.as_str()
             ],
         )?;
         tx.commit()?;
