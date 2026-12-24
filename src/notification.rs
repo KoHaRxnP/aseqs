@@ -449,57 +449,127 @@ mod tests {
         let empty: [NotificationDeliveryHistoryEntry; 0] = [];
         let no_requeues: [NotificationRequeueEvent; 0] = [];
         assert!(!notification_outbox_projection_has_conflicts(
-            "pending", 0, 100, None, None, &empty, &no_requeues
+            "pending",
+            0,
+            100,
+            None,
+            None,
+            &empty,
+            &no_requeues
         ));
         assert!(notification_outbox_projection_has_conflicts(
-            "mystery", 0, 100, None, None, &empty, &no_requeues
+            "mystery",
+            0,
+            100,
+            None,
+            None,
+            &empty,
+            &no_requeues
         ));
         assert!(notification_outbox_projection_has_conflicts(
-            "pending", 1, 100, None, None, &empty, &no_requeues
+            "pending",
+            1,
+            100,
+            None,
+            None,
+            &empty,
+            &no_requeues
         ));
 
         let leased = [incomplete_history(150)];
         assert!(!notification_outbox_projection_has_conflicts(
-            "leased", 1, 100, None, Some(150), &leased, &no_requeues
+            "leased",
+            1,
+            100,
+            None,
+            Some(150),
+            &leased,
+            &no_requeues
         ));
         assert!(notification_outbox_projection_has_conflicts(
-            "leased", 1, 100, None, Some(151), &leased, &no_requeues
+            "leased",
+            1,
+            100,
+            None,
+            Some(151),
+            &leased,
+            &no_requeues
         ));
         assert!(notification_outbox_projection_has_conflicts(
-            "delivered", 1, 100, Some(150), None, &leased, &no_requeues
+            "delivered",
+            1,
+            100,
+            Some(150),
+            None,
+            &leased,
+            &no_requeues
         ));
 
         let delivered = [NotificationDeliveryHistoryEntry {
             start: incomplete_history(150).start,
             completion: Some(completed_attempt(
-                NotificationDeliveryOutcome::Delivered { provider_receipt: None },
+                NotificationDeliveryOutcome::Delivered {
+                    provider_receipt: None,
+                },
                 None,
             )),
         }];
         assert!(!notification_outbox_projection_has_conflicts(
-            "delivered", 1, 100, Some(105), None, &delivered, &no_requeues
+            "delivered",
+            1,
+            100,
+            Some(105),
+            None,
+            &delivered,
+            &no_requeues
         ));
         assert!(notification_outbox_projection_has_conflicts(
-            "delivered", 1, 100, Some(106), None, &delivered, &no_requeues
+            "delivered",
+            1,
+            100,
+            Some(106),
+            None,
+            &delivered,
+            &no_requeues
         ));
 
         let permanent = [NotificationDeliveryHistoryEntry {
             start: incomplete_history(150).start,
             completion: Some(completed_attempt(
-                NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
+                NotificationDeliveryOutcome::PermanentFailure {
+                    message: "rejected".into(),
+                },
                 None,
             )),
         }];
         assert!(notification_outbox_projection_has_conflicts(
-            "pending", 1, 110, None, None, &permanent, &no_requeues
+            "pending",
+            1,
+            110,
+            None,
+            None,
+            &permanent,
+            &no_requeues
         ));
         let matching_requeues = [requeue(1, 110)];
         assert!(!notification_outbox_projection_has_conflicts(
-            "pending", 1, 110, None, None, &permanent, &matching_requeues
+            "pending",
+            1,
+            110,
+            None,
+            None,
+            &permanent,
+            &matching_requeues
         ));
         let mismatched_requeues = [requeue(1, 111)];
         assert!(notification_outbox_projection_has_conflicts(
-            "pending", 1, 110, None, None, &permanent, &mismatched_requeues
+            "pending",
+            1,
+            110,
+            None,
+            None,
+            &permanent,
+            &mismatched_requeues
         ));
     }
 
@@ -810,9 +880,7 @@ pub fn notification_outbox_projection_has_conflicts(
     }
 
     match status {
-        "delivered" => {
-            delivered_at_unix_seconds.is_none() || lease_until_unix_seconds.is_some()
-        }
+        "delivered" => delivered_at_unix_seconds.is_none() || lease_until_unix_seconds.is_some(),
         "dead_letter" | "pending" => {
             delivered_at_unix_seconds.is_some() || lease_until_unix_seconds.is_some()
         }
