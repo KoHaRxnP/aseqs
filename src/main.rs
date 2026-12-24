@@ -662,7 +662,7 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             review_events_by_intent.insert(intent_key, events);
         }
     }
-    let with_reviews = |entry: &_| {
+    let with_reviews = |entry: &aseqs::notification::NotificationDeliveryRecoveryItem| {
         let intent_key = entry.history.start.intent_id.as_str();
         let reviews = review_events_by_intent
             .get(intent_key)
