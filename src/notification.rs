@@ -424,6 +424,30 @@ pub struct NotificationRequeueEvent {
     pub recorded_at_unix_seconds: u64,
 }
 
+/// A recorded operator assessment of one exact notification delivery attempt.
+/// Decisions are advisory audit records and never mutate the outbox or trigger delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationReviewDecision {
+    Investigating,
+    Deferred,
+    RetryApproved,
+    Resolved,
+}
+
+/// Append-only operator review event tied to an immutable delivery start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationReviewEvent {
+    pub event_id: String,
+    pub intent_id: ContentDigest,
+    pub start_id: String,
+    pub attempt_number: u32,
+    pub decision: NotificationReviewDecision,
+    pub actor: String,
+    pub reason: String,
+    pub recorded_at_unix_seconds: u64,
+}
+
 /// Immutable record that a worker claimed a delivery attempt. It is persisted
 /// before the claim is returned, so process crashes remain visible in history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
