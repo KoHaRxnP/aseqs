@@ -874,19 +874,37 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
         if let Some(latest) = history.last() {
             if let Some(completion) = &latest.completion {
                 let terminal_status_matches = match (&intent.status[..], &completion.outcome) {
-                    ("delivered", aseqs::notification::NotificationDeliveryOutcome::Delivered { .. }) => {
-                        intent.delivered_at_unix_seconds == Some(completion.completed_at_unix_seconds)
+                    (
+                        "delivered",
+                        aseqs::notification::NotificationDeliveryOutcome::Delivered { .. },
+                    ) => {
+                        intent.delivered_at_unix_seconds
+                            == Some(completion.completed_at_unix_seconds)
                     }
-                    ("dead_letter", aseqs::notification::NotificationDeliveryOutcome::PermanentFailure { .. }) => true,
-                    ("pending", aseqs::notification::NotificationDeliveryOutcome::RetryableFailure { .. }) => {
-                        completion.retry_at_unix_seconds == Some(intent.next_attempt_at_unix_seconds)
+                    (
+                        "dead_letter",
+                        aseqs::notification::NotificationDeliveryOutcome::PermanentFailure {
+                            ..
+                        },
+                    ) => true,
+                    (
+                        "pending",
+                        aseqs::notification::NotificationDeliveryOutcome::RetryableFailure {
+                            ..
+                        },
+                    ) => {
+                        completion.retry_at_unix_seconds
+                            == Some(intent.next_attempt_at_unix_seconds)
                     }
-                    ("pending", aseqs::notification::NotificationDeliveryOutcome::PermanentFailure { .. }) => {
-                        requeues.last().is_some_and(|event| {
-                            event.prior_attempt_count == intent.attempt_count
-                                && event.recorded_at_unix_seconds == intent.next_attempt_at_unix_seconds
-                        })
-                    }
+                    (
+                        "pending",
+                        aseqs::notification::NotificationDeliveryOutcome::PermanentFailure {
+                            ..
+                        },
+                    ) => requeues.last().is_some_and(|event| {
+                        event.prior_attempt_count == intent.attempt_count
+                            && event.recorded_at_unix_seconds == intent.next_attempt_at_unix_seconds
+                    }),
                     _ => false,
                 };
                 if !terminal_status_matches {
