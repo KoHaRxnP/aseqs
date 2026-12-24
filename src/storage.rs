@@ -6166,8 +6166,16 @@ impl SqliteStore {
         })?;
         let mut summaries = Vec::new();
         for row in rows {
-            let (intent_id, payload_json, payload_digest, status, attempts, next_attempt,
-                delivered_at, lease_until) = row?;
+            let (
+                intent_id,
+                payload_json,
+                payload_digest,
+                status,
+                attempts,
+                next_attempt,
+                delivered_at,
+                lease_until,
+            ) = row?;
             let intent: crate::notification::NotificationIntent =
                 serde_json::from_str(&payload_json)?;
             if String::from_utf8(canonical_json(&intent)?).ok().as_deref()
