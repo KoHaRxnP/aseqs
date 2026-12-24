@@ -10326,7 +10326,7 @@ mod tests {
         .unwrap();
         let observation = crate::alert_observation::QualityAlertObservation {
             observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
-            project_id: project,
+            project_id: project.clone(),
             alert_fingerprint: crate::incident::alert_fingerprint(&alert).unwrap(),
             trend_digest,
             assessment_ids: Vec::new(),
