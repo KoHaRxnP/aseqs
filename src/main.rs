@@ -657,9 +657,11 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     > = std::collections::HashMap::new();
     for entry in &entries {
         let intent_key = entry.history.start.intent_id.as_str().to_owned();
-        if !review_events_by_intent.contains_key(&intent_key) {
+        if let std::collections::hash_map::Entry::Vacant(slot) =
+            review_events_by_intent.entry(intent_key)
+        {
             let events = store.list_notification_review_events(&entry.history.start.intent_id)?;
-            review_events_by_intent.insert(intent_key, events);
+            slot.insert(events);
         }
     }
     let with_reviews = |entry: &aseqs::notification::NotificationDeliveryRecoveryItem| {
@@ -692,7 +694,7 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
         .collect::<Vec<_>>();
     let attention_with_reviews = attention
         .iter()
-        .map(|entry| with_reviews(*entry))
+        .map(with_reviews)
         .collect::<Vec<_>>();
     let entries_with_reviews = entries.iter().map(with_reviews).collect::<Vec<_>>();
     print_json(&serde_json::json!({
