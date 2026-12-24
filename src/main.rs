@@ -692,7 +692,11 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             )
         })
         .collect::<Vec<_>>();
-    let attention_with_reviews = attention.iter().map(with_reviews).collect::<Vec<_>>();
+    let attention_with_reviews = attention
+        .iter()
+        .copied()
+        .map(with_reviews)
+        .collect::<Vec<_>>();
     let entries_with_reviews = entries.iter().map(with_reviews).collect::<Vec<_>>();
     print_json(&serde_json::json!({
         "evaluated_at_unix_seconds": now,
