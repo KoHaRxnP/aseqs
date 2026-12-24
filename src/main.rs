@@ -733,12 +733,83 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
         .map(with_reviews)
         .collect::<Vec<_>>();
     let entries_with_reviews = entries.iter().map(with_reviews).collect::<Vec<_>>();
+
+    let mut critical_count = 0usize;
+    let mut action_required_count = 0usize;
+    let mut waiting_count = 0usize;
+    let mut unreviewed_count = 0usize;
+    let mut resolved_review_on_incomplete_delivery_count = 0usize;
+    let mut latest_review_decision_counts = std::collections::BTreeMap::<String, usize>::new();
+
+    for entry in &entries {
+        let intent_key = entry.history.start.intent_id.as_str();
+        let latest_review = review_events_by_intent
+            .get(intent_key)
+            .into_iter()
+            .flatten()
+            .filter(|event| {
+                event.start_id == entry.history.start.start_id
+                    && event.attempt_number == entry.history.start.attempt_number
+            })
+            .last()
+            .map(|event| event.decision);
+        let age_seconds = now.saturating_sub(entry.history.start.started_at_unix_seconds);
+        let triage = aseqs::notification::notification_recovery_triage(
+            entry.state,
+            age_seconds,
+            stale_after_seconds,
+            latest_review,
+        );
+        match triage.priority {
+            aseqs::notification::NotificationRecoveryPriority::Critical => critical_count += 1,
+            aseqs::notification::NotificationRecoveryPriority::ActionRequired => {
+                action_required_count += 1;
+            }
+            aseqs::notification::NotificationRecoveryPriority::Waiting => waiting_count += 1,
+        }
+        if triage.review_decision.is_none() {
+            unreviewed_count += 1;
+        } else {
+            let decision = match triage.review_decision.expect("checked as present") {
+                NotificationReviewDecision::Investigating => "investigating",
+                NotificationReviewDecision::Deferred => "deferred",
+                NotificationReviewDecision::RetryApproved => "retry_approved",
+                NotificationReviewDecision::Resolved => "resolved",
+            };
+            *latest_review_decision_counts
+                .entry(decision.to_owned())
+                .or_default() += 1;
+        }
+        if triage.resolved_review_on_incomplete_delivery {
+            resolved_review_on_incomplete_delivery_count += 1;
+        }
+    }
+
+    let summary = serde_json::json!({
+        "total_entries": entries.len(),
+        "attention_count": attention.len(),
+        "critical_count": critical_count,
+        "action_required_count": action_required_count,
+        "waiting_count": waiting_count,
+        "unreviewed_count": unreviewed_count,
+        "latest_review_decision_counts": latest_review_decision_counts,
+        "resolved_review_on_incomplete_delivery_count":
+            resolved_review_on_incomplete_delivery_count
+    });
+    let review_history_integrity = serde_json::json!({
+        "status": "verified_for_loaded_intents",
+        "checked_intent_count": review_events_by_intent.len(),
+        "scope": "unique_intents_referenced_by_returned_recovery_entries"
+    });
+
     print_json(&serde_json::json!({
         "evaluated_at_unix_seconds": now,
         "stale_after_seconds": stale_after_seconds,
         "ordering": "priority_ascending_then_age_descending_then_start_id",
         "count": entries.len(),
         "attention_count": attention.len(),
+        "summary": summary,
+        "review_history_integrity": review_history_integrity,
         "attention": attention_with_reviews,
         "entries": entries_with_reviews
     }))?;
