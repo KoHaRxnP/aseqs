@@ -392,7 +392,9 @@ mod tests {
             false
         ));
         let invalid_dead_letter = completed_attempt(
-            NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
+            NotificationDeliveryOutcome::PermanentFailure {
+                message: "rejected".into(),
+            },
             Some(120),
         );
         assert!(!notification_terminal_projection_matches(
@@ -658,7 +660,7 @@ pub fn notification_terminal_projection_matches(
         }
         ("dead_letter", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
             completion.retry_at_unix_seconds.is_none()
-        },
+        }
         ("pending", NotificationDeliveryOutcome::RetryableFailure { .. }) => {
             completion.retry_at_unix_seconds == Some(next_attempt_at_unix_seconds)
         }
