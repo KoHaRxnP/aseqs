@@ -524,3 +524,175 @@ fn notification_audit_verifies_an_empty_project_wide_ledger() {
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
+
+
+#[test]
+fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
+    let directory =
+        std::env::temp_dir().join(format!("aseqs-notification-audit-multi-{}", uuid::Uuid::now_v7()));
+    fs::create_dir_all(&directory).expect("temporary project directory should be created");
+
+    let initialized = run_cli(&directory, &["init"]);
+    assert!(
+        initialized.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&initialized.stderr)
+    );
+    let initialized_json: Value =
+        serde_json::from_slice(&initialized.stdout).expect("init should emit JSON");
+    let project_id = aseqs::ProjectId::parse(
+        initialized_json["project_id"]
+            .as_str()
+            .expect("project id should be emitted"),
+    )
+    .expect("project id should parse");
+
+    let mut store = aseqs::SqliteStore::open(directory.join(".aseqs").join("state.sqlite"))
+        .expect("initialized database should open");
+    let alert = aseqs::QualityAlert {
+        severity: aseqs::QualityAlertSeverity::Critical,
+        kind: aseqs::alerts::QualityAlertKind::SustainedRegression,
+    };
+    let alert_policy = aseqs::QualityAlertPolicy::default();
+    let observation = aseqs::QualityAlertObservation {
+        observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
+        project_id,
+        alert_fingerprint: aseqs::alert_fingerprint(&alert).unwrap(),
+        trend_digest: aseqs::canonical_digest(&json!({
+            "assessment_ids": [],
+            "alert_policy": alert_policy
+        }))
+        .unwrap(),
+        assessment_ids: Vec::new(),
+        alert_policy,
+        observed_at_unix_seconds: 10,
+        alert,
+        incident_id: None,
+    };
+    store.record_alert_observation(&observation).unwrap();
+
+    let policy = aseqs::NotificationPolicy {
+        enabled: true,
+        minimum_severity: aseqs::QualityAlertSeverity::Warning,
+        destinations: vec![
+            aseqs::NotificationDestination {
+                id: "dst_a".into(),
+                channel: "webhook".into(),
+                endpoint_ref: "secret://audit/a".into(),
+                enabled: true,
+            },
+            aseqs::NotificationDestination {
+                id: "dst_b".into(),
+                channel: "webhook".into(),
+                endpoint_ref: "secret://audit/b".into(),
+                enabled: true,
+            },
+        ],
+    };
+    let intents = aseqs::plan_notification_intents(&observation, &policy).unwrap();
+    assert_eq!(intents.len(), 2);
+    assert_eq!(store.enqueue_notification_intents(&intents, 10).unwrap(), 2);
+
+    let first = store
+        .claim_notification_delivery("audit-worker-a", 10, 5)
+        .unwrap()
+        .expect("first intent should be claimed");
+    let second = store
+        .claim_notification_delivery("audit-worker-b", 10, 5)
+        .unwrap()
+        .expect("second intent should be claimed");
+    assert_ne!(first.intent.intent_id, second.intent.intent_id);
+
+    store
+        .complete_notification_delivery(
+            &first,
+            aseqs::NotificationDeliveryOutcome::PermanentFailure {
+                message: "provider_rejected".into(),
+            },
+            11,
+            None,
+        )
+        .unwrap();
+    store
+        .requeue_dead_letter_notification(
+            &first.intent.intent_id,
+            &format!("nre_{}", uuid::Uuid::now_v7()),
+            "operator-a",
+            "Reviewed and approved for another attempt",
+            12,
+        )
+        .unwrap();
+
+    let first_start = store
+        .list_notification_delivery_history(&first.intent.intent_id)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .start;
+    let second_start = store
+        .list_notification_delivery_history(&second.intent.intent_id)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .start;
+    for (intent_id, start, decision, actor) in [
+        (
+            first.intent.intent_id.clone(),
+            first_start,
+            aseqs::notification::NotificationReviewDecision::RetryApproved,
+            "operator-a",
+        ),
+        (
+            second.intent.intent_id.clone(),
+            second_start,
+            aseqs::notification::NotificationReviewDecision::Investigating,
+            "operator-b",
+        ),
+    ] {
+        store
+            .record_notification_review_event(aseqs::notification::NotificationReviewRequest {
+                intent_id,
+                start_id: start.start_id,
+                attempt_number: start.attempt_number,
+                event_id: format!("nrv_{}", uuid::Uuid::now_v7()),
+                decision,
+                actor: actor.into(),
+                reason: "Review exact delivery attempt".into(),
+                recorded_at_unix_seconds: 13,
+            })
+            .unwrap();
+    }
+
+    drop(store);
+    let audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        audit.status.success(),
+        "notification audit failed: {}",
+        String::from_utf8_lossy(&audit.stderr)
+    );
+    let report: Value = serde_json::from_slice(&audit.stdout).expect("audit should emit JSON");
+    assert_eq!(report["integrity"]["status"], "verified");
+    assert_eq!(report["integrity"]["outbox_projection"], "consistent");
+    assert_eq!(report["integrity"]["intent_count"], 2);
+    assert_eq!(report["summary"]["intent_count"], 2);
+    assert_eq!(report["summary"]["outbox_status_counts"]["pending"], 1);
+    assert_eq!(report["summary"]["outbox_status_counts"]["leased"], 1);
+    assert_eq!(report["summary"]["delivery_start_count"], 2);
+    assert_eq!(report["summary"]["delivery_completion_count"], 1);
+    assert_eq!(report["summary"]["incomplete_delivery_count"], 1);
+    assert_eq!(report["summary"]["projection_conflict_count"], 0);
+    assert_eq!(report["summary"]["review_event_count"], 2);
+    assert_eq!(
+        report["summary"]["review_decision_counts"]["retry_approved"],
+        1
+    );
+    assert_eq!(
+        report["summary"]["review_decision_counts"]["investigating"],
+        1
+    );
+    assert_eq!(report["summary"]["requeue_event_count"], 1);
+
+    fs::remove_dir_all(directory).expect("temporary project directory should be removed");
+}
