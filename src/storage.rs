@@ -707,6 +707,48 @@ CREATE TRIGGER notification_requeue_events_no_delete BEFORE DELETE ON notificati
 BEGIN SELECT RAISE(ABORT, 'append-only notification requeue audit'); END;
 "#,
     ),
+    (
+        23,
+        r#"
+CREATE TABLE notification_review_events (
+    event_id TEXT NOT NULL UNIQUE,
+    intent_id TEXT NOT NULL,
+    start_id TEXT NOT NULL,
+    attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+    decision TEXT NOT NULL CHECK(decision IN (
+        'investigating', 'deferred', 'retry_approved', 'resolved'
+    )),
+    actor TEXT NOT NULL CHECK(length(trim(actor)) > 0),
+    reason TEXT NOT NULL CHECK(length(trim(reason)) > 0),
+    recorded_at INTEGER NOT NULL CHECK(recorded_at >= 0),
+    payload_json TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    inserted_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    FOREIGN KEY(intent_id) REFERENCES notification_outbox(intent_id),
+    FOREIGN KEY(start_id) REFERENCES notification_delivery_starts(start_id)
+);
+CREATE INDEX notification_review_events_intent_sequence
+    ON notification_review_events(intent_id, inserted_sequence);
+CREATE INDEX notification_review_events_start_sequence
+    ON notification_review_events(start_id, inserted_sequence);
+CREATE TRIGGER notification_review_events_validate_insert
+BEFORE INSERT ON notification_review_events
+BEGIN
+    SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM notification_delivery_starts s
+        WHERE s.start_id = NEW.start_id
+          AND s.intent_id = NEW.intent_id
+          AND s.attempt_number = NEW.attempt_number
+    ) THEN RAISE(ABORT, 'notification review target mismatch') END;
+END;
+CREATE TRIGGER notification_review_events_no_update
+BEFORE UPDATE ON notification_review_events
+BEGIN SELECT RAISE(ABORT, 'append-only notification review ledger'); END;
+CREATE TRIGGER notification_review_events_no_delete
+BEFORE DELETE ON notification_review_events
+BEGIN SELECT RAISE(ABORT, 'append-only notification review ledger'); END;
+"#,
+    ),
 ];
 
 #[derive(Debug, Error)]
@@ -6492,6 +6534,134 @@ impl SqliteStore {
             {
                 return Err(StoreError::InvalidInput(
                     "notification requeue audit integrity check failed",
+                ));
+            }
+            events.push(event);
+        }
+        Ok(events)
+    }
+
+    /// Append an advisory operator decision for one immutable delivery start.
+    /// This method never changes notification_outbox or initiates a delivery.
+    pub fn record_notification_review_event(
+        &mut self,
+        intent_id: &ContentDigest,
+        start_id: &str,
+        attempt_number: u32,
+        event_id: &str,
+        decision: crate::notification::NotificationReviewDecision,
+        actor: &str,
+        reason: &str,
+        recorded_at_unix_seconds: u64,
+    ) -> Result<crate::notification::NotificationReviewEvent, StoreError> {
+        validate_prefixed_uuid(event_id, "nrv")?;
+        validate_prefixed_uuid(start_id, "nst")?;
+        if attempt_number == 0 {
+            return Err(StoreError::InvalidInput("notification review attempt number must be positive"));
+        }
+        if actor.trim().is_empty() || actor.len() > 200 {
+            return Err(StoreError::InvalidInput("notification review actor must be 1 to 200 bytes"));
+        }
+        if reason.trim().is_empty() || reason.len() > 2_000 {
+            return Err(StoreError::InvalidInput("notification review reason must be 1 to 2000 bytes"));
+        }
+        if recorded_at_unix_seconds > i64::MAX as u64 {
+            return Err(StoreError::InvalidInput("notification review timestamp is invalid"));
+        }
+        let event = crate::notification::NotificationReviewEvent {
+            event_id: event_id.to_owned(),
+            intent_id: intent_id.clone(),
+            start_id: start_id.to_owned(),
+            attempt_number,
+            decision,
+            actor: actor.to_owned(),
+            reason: reason.to_owned(),
+            recorded_at_unix_seconds,
+        };
+        let event_json = String::from_utf8(canonical_json(&event)?)
+            .map_err(|_| StoreError::InvalidInput("notification review JSON must be UTF-8"))?;
+        let event_digest = canonical_digest(&event)?;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<(String, String)> = tx.query_row(
+            "SELECT payload_json, payload_digest FROM notification_review_events WHERE event_id = ?1",
+            params![event_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        if let Some((payload_json, payload_digest)) = existing {
+            if payload_json != event_json || payload_digest != event_digest.as_str() {
+                return Err(StoreError::InvalidInput(
+                    "notification review event ID conflicts with existing content",
+                ));
+            }
+            tx.commit()?;
+            return Ok(event);
+        }
+        let target_exists: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM notification_delivery_starts
+                WHERE start_id = ?1 AND intent_id = ?2 AND attempt_number = ?3
+            )",
+            params![start_id, intent_id.as_str(), attempt_number],
+            |row| row.get(0),
+        )?;
+        if !target_exists {
+            return Err(StoreError::InvalidInput(
+                "notification review target does not match a persisted delivery start",
+            ));
+        }
+        let decision_text = match decision {
+            crate::notification::NotificationReviewDecision::Investigating => "investigating",
+            crate::notification::NotificationReviewDecision::Deferred => "deferred",
+            crate::notification::NotificationReviewDecision::RetryApproved => "retry_approved",
+            crate::notification::NotificationReviewDecision::Resolved => "resolved",
+        };
+        tx.execute(
+            "INSERT INTO notification_review_events
+             (event_id, intent_id, start_id, attempt_number, decision, actor, reason,
+              recorded_at, payload_json, payload_digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                event.event_id, event.intent_id.as_str(), event.start_id,
+                event.attempt_number, decision_text, event.actor, event.reason,
+                event.recorded_at_unix_seconds as i64, event_json, event_digest.as_str()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// List and verify operator review events in append order for one intent.
+    pub fn list_notification_review_events(
+        &self,
+        intent_id: &ContentDigest,
+    ) -> Result<Vec<crate::notification::NotificationReviewEvent>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT event_id, start_id, payload_json, payload_digest
+             FROM notification_review_events
+             WHERE intent_id = ?1 ORDER BY inserted_sequence ASC",
+        )?;
+        let rows = statement.query_map(params![intent_id.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (event_id, start_id, payload_json, payload_digest) = row?;
+            let event: crate::notification::NotificationReviewEvent =
+                serde_json::from_str(&payload_json)?;
+            if event.event_id != event_id
+                || event.intent_id != *intent_id
+                || event.start_id != start_id
+                || String::from_utf8(canonical_json(&event)?).ok().as_deref()
+                    != Some(payload_json.as_str())
+                || canonical_digest(&event)?.as_str() != payload_digest
+            {
+                return Err(StoreError::InvalidInput(
+                    "notification review audit integrity check failed",
                 ));
             }
             events.push(event);
