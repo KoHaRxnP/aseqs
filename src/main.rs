@@ -889,9 +889,6 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
         review_event_count += reviews.len();
 
         requeue_event_count += requeues.len();
-        if intent_projection_conflict {
-            projection_conflict_count += 1;
-        }
     }
 
     print_json(&serde_json::json!({
