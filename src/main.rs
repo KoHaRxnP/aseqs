@@ -651,7 +651,10 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     let config = load_project_config()?;
     let store = open_store()?;
     let entries = store.list_notification_delivery_recovery(&config.project_id, now, limit)?;
-    let mut review_events_by_intent = std::collections::HashMap::new();
+    let mut review_events_by_intent: std::collections::HashMap<
+        String,
+        Vec<aseqs::notification::NotificationReviewEvent>,
+    > = std::collections::HashMap::new();
     for entry in &entries {
         let intent_key = entry.history.start.intent_id.as_str().to_owned();
         if !review_events_by_intent.contains_key(&intent_key) {
