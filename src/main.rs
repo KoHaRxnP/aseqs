@@ -705,16 +705,27 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
         let left_age = now.saturating_sub(left.history.start.started_at_unix_seconds);
         let right_age = now.saturating_sub(right.history.start.started_at_unix_seconds);
         let left_triage = aseqs::notification::notification_recovery_triage(
-            left.state, left_age, stale_after_seconds, None,
+            left.state,
+            left_age,
+            stale_after_seconds,
+            None,
         );
         let right_triage = aseqs::notification::notification_recovery_triage(
-            right.state, right_age, stale_after_seconds, None,
+            right.state,
+            right_age,
+            stale_after_seconds,
+            None,
         );
         left_triage
             .priority
             .cmp(&right_triage.priority)
             .then_with(|| right_age.cmp(&left_age))
-            .then_with(|| left.history.start.start_id.cmp(&right.history.start.start_id))
+            .then_with(|| {
+                left.history
+                    .start
+                    .start_id
+                    .cmp(&right.history.start.start_id)
+            })
     });
     let attention_with_reviews = attention
         .iter()
