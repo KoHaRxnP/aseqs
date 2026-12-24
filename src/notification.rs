@@ -327,6 +327,44 @@ mod tests {
         );
     }
 
+    fn completed_attempt(outcome: NotificationDeliveryOutcome, retry_at: Option<u64>) -> NotificationDeliveryAttempt {
+        NotificationDeliveryAttempt {
+            attempt_id: "nda_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
+            intent_id: ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
+            attempt_number: 1,
+            started_at_unix_seconds: 100,
+            completed_at_unix_seconds: 105,
+            outcome,
+            retry_at_unix_seconds: retry_at,
+        }
+    }
+
+    #[test]
+    fn terminal_projection_matching_checks_outcome_and_timestamps() {
+        let delivered = completed_attempt(
+            NotificationDeliveryOutcome::Delivered { provider_receipt: None },
+            None,
+        );
+        assert!(notification_terminal_projection_matches("delivered", Some(105), 110, &delivered, false));
+        assert!(!notification_terminal_projection_matches("delivered", Some(106), 110, &delivered, false));
+
+        let retryable = completed_attempt(
+            NotificationDeliveryOutcome::RetryableFailure { message: "busy".into() },
+            Some(120),
+        );
+        assert!(notification_terminal_projection_matches("pending", None, 120, &retryable, false));
+        assert!(!notification_terminal_projection_matches("pending", None, 121, &retryable, false));
+
+        let permanent = completed_attempt(
+            NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
+            None,
+        );
+        assert!(notification_terminal_projection_matches("dead_letter", None, 110, &permanent, false));
+        assert!(notification_terminal_projection_matches("pending", None, 110, &permanent, true));
+        assert!(!notification_terminal_projection_matches("pending", None, 110, &permanent, false));
+        assert!(!notification_terminal_projection_matches("delivered", Some(105), 110, &permanent, false));
+    }
+
     #[test]
     fn attention_requires_age_threshold_and_reviewable_state() {
         let threshold = 300;
@@ -552,6 +590,30 @@ pub struct NotificationDeliveryRecoveryItem {
     pub current_attempt_count: u32,
     pub next_attempt_at_unix_seconds: u64,
     pub lease_until_unix_seconds: Option<u64>,
+}
+
+/// Check whether a terminal delivery completion agrees with the mutable outbox projection.
+pub fn notification_terminal_projection_matches(
+    status: &str,
+    delivered_at_unix_seconds: Option<u64>,
+    next_attempt_at_unix_seconds: u64,
+    completion: &NotificationDeliveryAttempt,
+    matching_requeue_exists: bool,
+) -> bool {
+    match (status, &completion.outcome) {
+        ("delivered", NotificationDeliveryOutcome::Delivered { .. }) => {
+            delivered_at_unix_seconds == Some(completion.completed_at_unix_seconds)
+        }
+        ("dead_letter", NotificationDeliveryOutcome::PermanentFailure { .. }) => true,
+        ("pending", NotificationDeliveryOutcome::RetryableFailure { .. }) => {
+            completion.retry_at_unix_seconds == Some(next_attempt_at_unix_seconds)
+        }
+        ("pending", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
+            matching_requeue_exists
+                && completion.retry_at_unix_seconds.is_none()
+        }
+        _ => false,
+    }
 }
 
 /// Decide whether an unresolved delivery record warrants operator review.
