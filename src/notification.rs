@@ -360,6 +360,17 @@ mod tests {
             None,
         );
         assert!(notification_terminal_projection_matches("dead_letter", None, 110, &permanent, false));
+        let invalid_dead_letter = completed_attempt(
+            NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
+            Some(120),
+        );
+        assert!(!notification_terminal_projection_matches(
+            "dead_letter",
+            None,
+            110,
+            &invalid_dead_letter,
+            false,
+        ));
         assert!(notification_terminal_projection_matches("pending", None, 110, &permanent, true));
         assert!(!notification_terminal_projection_matches("pending", None, 110, &permanent, false));
         assert!(!notification_terminal_projection_matches("delivered", Some(105), 110, &permanent, false));
@@ -604,7 +615,9 @@ pub fn notification_terminal_projection_matches(
         ("delivered", NotificationDeliveryOutcome::Delivered { .. }) => {
             delivered_at_unix_seconds == Some(completion.completed_at_unix_seconds)
         }
-        ("dead_letter", NotificationDeliveryOutcome::PermanentFailure { .. }) => true,
+        ("dead_letter", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
+            completion.retry_at_unix_seconds.is_none()
+        },
         ("pending", NotificationDeliveryOutcome::RetryableFailure { .. }) => {
             completion.retry_at_unix_seconds == Some(next_attempt_at_unix_seconds)
         }
