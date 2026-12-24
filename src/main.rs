@@ -14,8 +14,9 @@ use aseqs::{
     analyze_quality_trend, canonical_digest, capture_source, capture_source_materialized,
     domain::validate_prefixed_uuid, evaluate_quality_alerts, execute_verifier_for_revision,
     execute_verifier_plan, explain_assessment_change, load_verified_materialization,
-    match_alerts_to_incidents, notification::notification_delivery_requires_attention, reconstruct_source_materialization,
-    recover_interrupted_verifier_plan_run, validate_evidence_set,
+    match_alerts_to_incidents, notification::notification_delivery_requires_attention,
+    reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
+    validate_evidence_set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -629,7 +630,8 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             }
             "--stale-after-seconds" if !stale_seen => {
                 stale_seen = true;
-                stale_after_seconds = args.next()
+                stale_after_seconds = args
+                    .next()
                     .ok_or("missing value for --stale-after-seconds")?
                     .parse()?;
             }
@@ -643,13 +645,16 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     let config = load_project_config()?;
     let store = open_store()?;
     let entries = store.list_notification_delivery_recovery(&config.project_id, now, limit)?;
-    let attention = entries.iter().filter(|entry| {
-        notification_delivery_requires_attention(
-            entry.state,
-            now.saturating_sub(entry.history.start.started_at_unix_seconds),
-            stale_after_seconds,
-        )
-    }).collect::<Vec<_>>();
+    let attention = entries
+        .iter()
+        .filter(|entry| {
+            notification_delivery_requires_attention(
+                entry.state,
+                now.saturating_sub(entry.history.start.started_at_unix_seconds),
+                stale_after_seconds,
+            )
+        })
+        .collect::<Vec<_>>();
     print_json(&serde_json::json!({
         "evaluated_at_unix_seconds": now,
         "stale_after_seconds": stale_after_seconds,
