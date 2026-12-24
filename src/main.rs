@@ -19,6 +19,7 @@ use aseqs::{
         NotificationDeliveryProjection, NotificationDeliveryRecoveryState,
         NotificationReviewDecision, NotificationReviewRequest,
         classify_notification_delivery_history, notification_delivery_requires_attention,
+        notification_terminal_projection_matches,
     },
     reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
     validate_evidence_set,
@@ -871,42 +872,22 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             }
         }
         let requeues = store.list_notification_requeue_events(&intent.intent_id)?;
+        if history.is_empty() && matches!(intent.status.as_str(), "delivered" | "dead_letter") {
+            projection_conflict_count += 1;
+        }
         if let Some(latest) = history.last() {
             if let Some(completion) = &latest.completion {
-                let terminal_status_matches = match (&intent.status[..], &completion.outcome) {
-                    (
-                        "delivered",
-                        aseqs::notification::NotificationDeliveryOutcome::Delivered { .. },
-                    ) => {
-                        intent.delivered_at_unix_seconds
-                            == Some(completion.completed_at_unix_seconds)
-                    }
-                    (
-                        "dead_letter",
-                        aseqs::notification::NotificationDeliveryOutcome::PermanentFailure {
-                            ..
-                        },
-                    ) => true,
-                    (
-                        "pending",
-                        aseqs::notification::NotificationDeliveryOutcome::RetryableFailure {
-                            ..
-                        },
-                    ) => {
-                        completion.retry_at_unix_seconds
-                            == Some(intent.next_attempt_at_unix_seconds)
-                    }
-                    (
-                        "pending",
-                        aseqs::notification::NotificationDeliveryOutcome::PermanentFailure {
-                            ..
-                        },
-                    ) => requeues.last().is_some_and(|event| {
-                        event.prior_attempt_count == intent.attempt_count
-                            && event.recorded_at_unix_seconds == intent.next_attempt_at_unix_seconds
-                    }),
-                    _ => false,
-                };
+                let matching_requeue_exists = requeues.last().is_some_and(|event| {
+                    event.prior_attempt_count == intent.attempt_count
+                        && event.recorded_at_unix_seconds == intent.next_attempt_at_unix_seconds
+                });
+                let terminal_status_matches = notification_terminal_projection_matches(
+                    &intent.status,
+                    intent.delivered_at_unix_seconds,
+                    intent.next_attempt_at_unix_seconds,
+                    completion,
+                    matching_requeue_exists,
+                );
                 if !terminal_status_matches {
                     projection_conflict_count += 1;
                 }
