@@ -10667,6 +10667,98 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(next_claim.attempt_number, 2);
+        let review_target = store
+            .list_notification_delivery_history(&intents[0].intent_id)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.start.attempt_number == 2)
+            .unwrap()
+            .start;
+        let review_id = format!("nrv_{}", uuid::Uuid::now_v7());
+        let review = store
+            .record_notification_review_event(
+                &intents[0].intent_id,
+                &review_target.start_id,
+                2,
+                &review_id,
+                crate::notification::NotificationReviewDecision::RetryApproved,
+                "operator",
+                "Provider configuration was corrected and retry is approved",
+                21,
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .record_notification_review_event(
+                    &intents[0].intent_id,
+                    &review_target.start_id,
+                    2,
+                    &review_id,
+                    crate::notification::NotificationReviewDecision::RetryApproved,
+                    "operator",
+                    "Provider configuration was corrected and retry is approved",
+                    21,
+                )
+                .unwrap(),
+            review
+        );
+        assert!(
+            store
+                .record_notification_review_event(
+                    &intents[0].intent_id,
+                    &review_target.start_id,
+                    2,
+                    &review_id,
+                    crate::notification::NotificationReviewDecision::Resolved,
+                    "operator",
+                    "conflicting reuse",
+                    21,
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .record_notification_review_event(
+                    &intents[0].intent_id,
+                    "nst_018f1f2a-7b3c-7abc-8def-0123456789ab",
+                    99,
+                    &format!("nrv_{}", uuid::Uuid::now_v7()),
+                    crate::notification::NotificationReviewDecision::Investigating,
+                    "operator",
+                    "invalid target",
+                    21,
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store
+                .list_notification_review_events(&intents[0].intent_id)
+                .unwrap(),
+            vec![review]
+        );
+        let reviewed_outbox = store
+            .list_notification_outbox(&observation.project_id, 10)
+            .unwrap();
+        assert_eq!(reviewed_outbox[0].status, "leased");
+        assert_eq!(reviewed_outbox[0].attempt_count, 2);
+        assert!(
+            store
+                .connection
+                .execute(
+                    "UPDATE notification_review_events SET reason = 'tampered' WHERE event_id = ?1",
+                    params![review_id],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .connection
+                .execute(
+                    "DELETE FROM notification_review_events WHERE event_id = ?1",
+                    params![review_id],
+                )
+                .is_err()
+        );
         assert!(
             store
                 .connection
