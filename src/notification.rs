@@ -327,7 +327,10 @@ mod tests {
         );
     }
 
-    fn completed_attempt(outcome: NotificationDeliveryOutcome, retry_at: Option<u64>) -> NotificationDeliveryAttempt {
+    fn completed_attempt(
+        outcome: NotificationDeliveryOutcome,
+        retry_at: Option<u64>,
+    ) -> NotificationDeliveryAttempt {
         NotificationDeliveryAttempt {
             attempt_id: "nda_018f1f2a-7b3c-7abc-8def-0123456789ab".into(),
             intent_id: ContentDigest::parse(format!("sha256:{}", "b".repeat(64))).unwrap(),
@@ -342,24 +345,52 @@ mod tests {
     #[test]
     fn terminal_projection_matching_checks_outcome_and_timestamps() {
         let delivered = completed_attempt(
-            NotificationDeliveryOutcome::Delivered { provider_receipt: None },
+            NotificationDeliveryOutcome::Delivered {
+                provider_receipt: None,
+            },
             None,
         );
-        assert!(notification_terminal_projection_matches("delivered", Some(105), 110, &delivered, false));
-        assert!(!notification_terminal_projection_matches("delivered", Some(106), 110, &delivered, false));
+        assert!(notification_terminal_projection_matches(
+            "delivered",
+            Some(105),
+            110,
+            &delivered,
+            false
+        ));
+        assert!(!notification_terminal_projection_matches(
+            "delivered",
+            Some(106),
+            110,
+            &delivered,
+            false
+        ));
 
         let retryable = completed_attempt(
-            NotificationDeliveryOutcome::RetryableFailure { message: "busy".into() },
+            NotificationDeliveryOutcome::RetryableFailure {
+                message: "busy".into(),
+            },
             Some(120),
         );
-        assert!(notification_terminal_projection_matches("pending", None, 120, &retryable, false));
-        assert!(!notification_terminal_projection_matches("pending", None, 121, &retryable, false));
+        assert!(notification_terminal_projection_matches(
+            "pending", None, 120, &retryable, false
+        ));
+        assert!(!notification_terminal_projection_matches(
+            "pending", None, 121, &retryable, false
+        ));
 
         let permanent = completed_attempt(
-            NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
+            NotificationDeliveryOutcome::PermanentFailure {
+                message: "rejected".into(),
+            },
             None,
         );
-        assert!(notification_terminal_projection_matches("dead_letter", None, 110, &permanent, false));
+        assert!(notification_terminal_projection_matches(
+            "dead_letter",
+            None,
+            110,
+            &permanent,
+            false
+        ));
         let invalid_dead_letter = completed_attempt(
             NotificationDeliveryOutcome::PermanentFailure { message: "rejected".into() },
             Some(120),
@@ -371,9 +402,19 @@ mod tests {
             &invalid_dead_letter,
             false,
         ));
-        assert!(notification_terminal_projection_matches("pending", None, 110, &permanent, true));
-        assert!(!notification_terminal_projection_matches("pending", None, 110, &permanent, false));
-        assert!(!notification_terminal_projection_matches("delivered", Some(105), 110, &permanent, false));
+        assert!(notification_terminal_projection_matches(
+            "pending", None, 110, &permanent, true
+        ));
+        assert!(!notification_terminal_projection_matches(
+            "pending", None, 110, &permanent, false
+        ));
+        assert!(!notification_terminal_projection_matches(
+            "delivered",
+            Some(105),
+            110,
+            &permanent,
+            false
+        ));
     }
 
     #[test]
@@ -622,8 +663,7 @@ pub fn notification_terminal_projection_matches(
             completion.retry_at_unix_seconds == Some(next_attempt_at_unix_seconds)
         }
         ("pending", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
-            matching_requeue_exists
-                && completion.retry_at_unix_seconds.is_none()
+            matching_requeue_exists && completion.retry_at_unix_seconds.is_none()
         }
         _ => false,
     }
