@@ -403,3 +403,20 @@ incomplete delivery start is explicitly flagged as
 annotation with the still-incomplete delivery history. Even a projection
 conflict remains critical regardless of its review annotation. None of these
 labels establishes whether an external provider performed the side effect.
+
+The recovery command also emits a summary over the returned, limit-bounded
+incomplete entries. It counts total entries, attention items, each triage
+priority, entries without an exact-target review, latest review decisions by
+category, and resolved annotations that still point to an incomplete
+delivery. These are counts of recovery entries, not counts of distinct intents
+or all historical attempts.
+
+The `review_history_integrity` field reports
+`verified_for_loaded_intents` only after the command has successfully loaded
+and validated review history for every unique intent referenced by the
+returned recovery entries. Its scope is limited to those loaded intents; it
+is not a project-wide audit of review events for intents outside the current
+recovery result or beyond its configured limit. Storage validation checks
+canonical payload encoding, event identity, and the stored SHA-256 digest. A
+validation error fails the command rather than producing a misleading partial
+integrity status.
