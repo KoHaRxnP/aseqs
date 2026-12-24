@@ -14,7 +14,11 @@ use aseqs::{
     analyze_quality_trend, canonical_digest, capture_source, capture_source_materialized,
     domain::validate_prefixed_uuid, evaluate_quality_alerts, execute_verifier_for_revision,
     execute_verifier_plan, explain_assessment_change, load_verified_materialization,
-    match_alerts_to_incidents, notification::notification_delivery_requires_attention,
+    match_alerts_to_incidents,
+    notification::{
+        NotificationReviewDecision, NotificationReviewRequest,
+        notification_delivery_requires_attention,
+    },
     reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
     validate_evidence_set,
 };
@@ -142,6 +146,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 "history" => notification_history(&mut args),
                 "requeue" => notification_requeue(&mut args),
                 "requeue-history" => notification_requeue_history(&mut args),
+                "review" => notification_review(&mut args),
+                "review-history" => notification_review_history(&mut args),
                 _ => Err(
                     "usage: aseqs notification <outbox|recovery|history|requeue|requeue-history|validate-config> ...".into(),
                 ),
@@ -712,6 +718,62 @@ fn notification_requeue_history(
     }
     let events = open_store()?.list_notification_requeue_events(&intent_id)?;
     print_json(&serde_json::json!({ "intent_id": intent_id, "events": events }))?;
+    Ok(())
+}
+
+fn notification_review(args: &mut impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let intent_id = ContentDigest::parse(required_option(args, "--intent")?)?;
+    let start_id = required_option(args, "--start")?;
+    let attempt_number = required_option(args, "--attempt")?.parse::<u32>()?;
+    if attempt_number == 0 {
+        return Err("--attempt must be a positive integer".into());
+    }
+    let event_id = required_option(args, "--event")?;
+    let decision_value = required_option(args, "--decision")?;
+    let decision = match decision_value.as_str() {
+        "investigating" => NotificationReviewDecision::Investigating,
+        "deferred" => NotificationReviewDecision::Deferred,
+        "retry_approved" => NotificationReviewDecision::RetryApproved,
+        "resolved" => NotificationReviewDecision::Resolved,
+        _ => return Err(
+            "--decision must be investigating, deferred, retry_approved, or resolved".into(),
+        ),
+    };
+    let actor = required_option(args, "--actor")?;
+    let reason = required_option(args, "--reason")?;
+    let recorded_at_unix_seconds = required_option(args, "--at")?.parse::<u64>()?;
+    if args.next().is_some() {
+        return Err("usage: aseqs notification review --intent <digest> --start <nst_uuid> --attempt <positive-integer> --event <nrv_uuid> --decision <investigating|deferred|retry_approved|resolved> --actor <label> --reason <text> --at <unix-seconds>".into());
+    }
+
+    let request = NotificationReviewRequest {
+        intent_id,
+        start_id,
+        attempt_number,
+        event_id,
+        decision,
+        actor,
+        reason,
+        recorded_at_unix_seconds,
+    };
+    let event = open_store()?.record_notification_review_event(request)?;
+    print_json(&event)?;
+    Ok(())
+}
+
+fn notification_review_history(
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), Box<dyn Error>> {
+    let intent_id = ContentDigest::parse(required_option(args, "--intent")?)?;
+    if args.next().is_some() {
+        return Err("usage: aseqs notification review-history --intent <intent-id>".into());
+    }
+    let events = open_store()?.list_notification_review_events(&intent_id)?;
+    print_json(&serde_json::json!({
+        "intent_id": intent_id,
+        "event_count": events.len(),
+        "events": events
+    }))?;
     Ok(())
 }
 
