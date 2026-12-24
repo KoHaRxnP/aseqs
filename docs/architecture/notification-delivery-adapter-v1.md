@@ -361,6 +361,28 @@ operator must use the separate, explicit delivery/requeue operation when an
 actual state transition is intended. Review history must not be interpreted
 as evidence that a provider accepted or rejected a notification.
 
+## Project-wide notification audit
+
+The CLI command `aseqs notification audit` scans every outbox intent belonging
+to the configured project, without applying the interactive outbox/recovery
+view limit. For each intent it validates the immutable delivery starts and
+completions, review-event payloads and exact review targets, and requeue-event
+payloads. It also verifies the canonical outbox intent payloads and digests.
+
+The output reports counts for outbox statuses, delivery starts and
+completions, incomplete delivery starts, review events and decisions, and
+requeue events. The `integrity.status` value is `verified` only if the
+entire scan succeeds. Any malformed payload, digest mismatch, broken delivery
+history, or review event targeting a nonexistent start fails the command;
+there is no partial-success integrity result.
+
+This is a local database audit, not a claim about external provider state. It
+does not infer whether a provider performed a side effect, does not change
+delivery or review records, and does not authorize or initiate retries. The
+scan is intentionally unbounded to avoid presenting a limit-truncated result
+as project-wide; very large projects may therefore require more time and
+memory.
+
 ## Recovery view correlation
 
 The CLI notification recovery view correlates each unresolved delivery start
