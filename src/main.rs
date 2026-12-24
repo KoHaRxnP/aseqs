@@ -847,7 +847,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             .map(|entry| (entry.start.start_id.as_str(), entry.start.attempt_number))
             .collect::<std::collections::HashSet<_>>();
         delivery_start_count += history.len();
-        if intent.attempt_count as usize != history.len() {
+        if usize::try_from(intent.attempt_count).ok() != Some(history.len()) {
             projection_conflict_count += 1;
         }
         for entry in &history {
@@ -872,11 +872,15 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
         }
         let requeues = store.list_notification_requeue_events(&intent.intent_id)?;
         if let Some(latest) = history.last() {
-            if latest.completion.is_some() {
-                let terminal_status_matches = match (&intent.status[..], &latest.completion.as_ref().expect("checked").outcome) {
-                    ("delivered", aseqs::notification::NotificationDeliveryOutcome::Delivered { .. }) => true,
+            if let Some(completion) = &latest.completion {
+                let terminal_status_matches = match (&intent.status[..], &completion.outcome) {
+                    ("delivered", aseqs::notification::NotificationDeliveryOutcome::Delivered { .. }) => {
+                        intent.delivered_at_unix_seconds == Some(completion.completed_at_unix_seconds)
+                    }
                     ("dead_letter", aseqs::notification::NotificationDeliveryOutcome::PermanentFailure { .. }) => true,
-                    ("pending", aseqs::notification::NotificationDeliveryOutcome::RetryableFailure { .. }) => true,
+                    ("pending", aseqs::notification::NotificationDeliveryOutcome::RetryableFailure { .. }) => {
+                        completion.retry_at_unix_seconds == Some(intent.next_attempt_at_unix_seconds)
+                    }
                     ("pending", aseqs::notification::NotificationDeliveryOutcome::PermanentFailure { .. }) => {
                         requeues.last().is_some_and(|event| {
                             event.prior_attempt_count == intent.attempt_count
@@ -888,12 +892,19 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
                 if !terminal_status_matches {
                     projection_conflict_count += 1;
                 }
+            } else if matches!(intent.status.as_str(), "delivered" | "dead_letter") {
+                projection_conflict_count += 1;
             }
         }
         match intent.status.as_str() {
             "delivered" if intent.delivered_at_unix_seconds.is_none() || intent.lease_until_unix_seconds.is_some() => projection_conflict_count += 1,
             "dead_letter" | "pending" if intent.delivered_at_unix_seconds.is_some() || intent.lease_until_unix_seconds.is_some() => projection_conflict_count += 1,
-            "leased" if intent.delivered_at_unix_seconds.is_some() => projection_conflict_count += 1,
+            "leased" if intent.delivered_at_unix_seconds.is_some()
+                || history.last().is_none_or(|entry| entry.completion.is_some()) =>
+            {
+                projection_conflict_count += 1;
+            }
+            "pending" if history.last().is_some_and(|entry| entry.completion.is_none()) => {}
             _ => {}
         }
 
