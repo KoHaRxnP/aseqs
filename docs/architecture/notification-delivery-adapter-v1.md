@@ -360,3 +360,20 @@ schedule a retry, authorize credential access, or initiate an adapter. An
 operator must use the separate, explicit delivery/requeue operation when an
 actual state transition is intended. Review history must not be interpreted
 as evidence that a provider accepted or rejected a notification.
+
+## Recovery view correlation
+
+The CLI notification recovery view correlates each unresolved delivery start
+with review events matching the exact `intent_id`, `start_id`, and
+`attempt_number`. Each recovery entry exposes:
+
+- `recovery`: the existing recovery classification and outbox projection;
+- `reviews`: all matching operator review events in append order;
+- `latest_review`: the last matching review event, or `null` when none exist.
+
+The top-level `attention` list uses the same enriched entry shape as
+`entries`. Review annotations do not change the recovery classification or
+attention calculation. In particular, a `resolved` annotation does not erase
+an incomplete delivery start, and a `retry_approved` annotation does not make
+a retry due. Operators must continue to rely on the immutable delivery history
+and current outbox projection for operational state.
