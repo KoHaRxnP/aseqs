@@ -842,12 +842,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
         let history = store.list_notification_delivery_history(&intent.intent_id)?;
         let starts = history
             .iter()
-            .map(|entry| {
-                (
-                    entry.start.start_id.as_str(),
-                    entry.start.attempt_number,
-                )
-            })
+            .map(|entry| (entry.start.start_id.as_str(), entry.start.attempt_number))
             .collect::<std::collections::HashSet<_>>();
         delivery_start_count += history.len();
         for entry in &history {
