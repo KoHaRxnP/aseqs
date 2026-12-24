@@ -380,7 +380,10 @@ mod tests {
             300,
             Some(NotificationReviewDecision::RetryApproved),
         );
-        assert_eq!(approved.priority, NotificationRecoveryPriority::ActionRequired);
+        assert_eq!(
+            approved.priority,
+            NotificationRecoveryPriority::ActionRequired
+        );
         assert!(approved.requires_attention);
         assert_eq!(
             approved.review_decision,
