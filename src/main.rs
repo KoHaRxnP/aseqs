@@ -651,6 +651,32 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
     let config = load_project_config()?;
     let store = open_store()?;
     let entries = store.list_notification_delivery_recovery(&config.project_id, now, limit)?;
+    let mut review_events_by_intent = std::collections::HashMap::new();
+    for entry in &entries {
+        let intent_key = entry.history.start.intent_id.as_str().to_owned();
+        if !review_events_by_intent.contains_key(&intent_key) {
+            let events = store.list_notification_review_events(&entry.history.start.intent_id)?;
+            review_events_by_intent.insert(intent_key, events);
+        }
+    }
+    let with_reviews = |entry: &_| {
+        let intent_key = entry.history.start.intent_id.as_str();
+        let reviews = review_events_by_intent
+            .get(intent_key)
+            .into_iter()
+            .flatten()
+            .filter(|event| {
+                event.start_id == entry.history.start.start_id
+                    && event.attempt_number == entry.history.start.attempt_number
+            })
+            .collect::<Vec<_>>();
+        let latest_review = reviews.last();
+        serde_json::json!({
+            "recovery": entry,
+            "reviews": reviews,
+            "latest_review": latest_review
+        })
+    };
     let attention = entries
         .iter()
         .filter(|entry| {
@@ -661,13 +687,15 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             )
         })
         .collect::<Vec<_>>();
+    let attention_with_reviews = attention.iter().map(|entry| with_reviews(*entry)).collect::<Vec<_>>();
+    let entries_with_reviews = entries.iter().map(with_reviews).collect::<Vec<_>>();
     print_json(&serde_json::json!({
         "evaluated_at_unix_seconds": now,
         "stale_after_seconds": stale_after_seconds,
         "count": entries.len(),
         "attention_count": attention.len(),
-        "attention": attention,
-        "entries": entries
+        "attention": attention_with_reviews,
+        "entries": entries_with_reviews
     }))?;
     Ok(())
 }
