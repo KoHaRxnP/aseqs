@@ -12,9 +12,9 @@ use aseqs::{
     NotificationRuntimeConfig, Policy, ProjectId, QualityAlertObservation, QualityAlertPolicy,
     RevisionId, SqliteStore, StoredRevisionSource, VerifierPlan, VerifierSpec, alert_fingerprint,
     analyze_quality_trend, canonical_digest, capture_source, capture_source_materialized,
-    domain::validate_prefixed_uuid, evaluate_quality_alerts, execute_verifier_for_revision,
-    execute_verifier_plan, explain_assessment_change, load_verified_materialization,
-    match_alerts_to_incidents,
+    domain::validate_prefixed_uuid,
+    evaluate_quality_alerts, execute_verifier_for_revision, execute_verifier_plan,
+    explain_assessment_change, load_verified_materialization, match_alerts_to_incidents,
     notification::{
         NotificationReviewDecision, NotificationReviewRequest,
         notification_delivery_requires_attention,
@@ -735,9 +735,11 @@ fn notification_review(args: &mut impl Iterator<Item = String>) -> Result<(), Bo
         "deferred" => NotificationReviewDecision::Deferred,
         "retry_approved" => NotificationReviewDecision::RetryApproved,
         "resolved" => NotificationReviewDecision::Resolved,
-        _ => return Err(
-            "--decision must be investigating, deferred, retry_approved, or resolved".into(),
-        ),
+        _ => {
+            return Err(
+                "--decision must be investigating, deferred, retry_approved, or resolved".into(),
+            );
+        }
     };
     let actor = required_option(args, "--actor")?;
     let reason = required_option(args, "--reason")?;
