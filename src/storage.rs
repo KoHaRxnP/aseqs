@@ -10620,6 +10620,8 @@ mod tests {
 
         let summaries = store.list_notification_outbox(&project, 10).unwrap();
         assert_eq!(summaries.len(), 1);
+        let audit_intents = store.list_notification_outbox_all(&project).unwrap();
+        assert_eq!(audit_intents, summaries);
         let summary = &summaries[0];
         assert_eq!(summary.intent_id, intents[0].intent_id);
         assert_eq!(summary.channel, "webhook");
