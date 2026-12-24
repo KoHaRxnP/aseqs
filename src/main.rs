@@ -16,10 +16,8 @@ use aseqs::{
     evaluate_quality_alerts, execute_verifier_for_revision, execute_verifier_plan,
     explain_assessment_change, load_verified_materialization, match_alerts_to_incidents,
     notification::{
-        NotificationDeliveryProjection, NotificationDeliveryRecoveryState,
         NotificationReviewDecision, NotificationReviewRequest,
-        classify_notification_delivery_history, notification_delivery_requires_attention,
-        notification_terminal_projection_matches,
+        notification_delivery_requires_attention, notification_outbox_projection_has_conflicts,
     },
     reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
     validate_evidence_set,
@@ -838,7 +836,6 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
     let mut review_decision_counts = std::collections::BTreeMap::<String, usize>::new();
 
     for intent in &intents {
-        let mut intent_projection_conflict = false;
         *outbox_status_counts
             .entry(intent.status.clone())
             .or_default() += 1;
@@ -849,79 +846,25 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             .map(|entry| (entry.start.start_id.as_str(), entry.start.attempt_number))
             .collect::<std::collections::HashSet<_>>();
         delivery_start_count += history.len();
-        if usize::try_from(intent.attempt_count).ok() != Some(history.len()) {
-            intent_projection_conflict = true;
-        }
         for entry in &history {
             if entry.completion.is_some() {
                 delivery_completion_count += 1;
             } else {
                 incomplete_delivery_count += 1;
-                let state = classify_notification_delivery_history(
-                    entry,
-                    NotificationDeliveryProjection {
-                        status: &intent.status,
-                        attempt_count: intent.attempt_count,
-                        next_attempt_at_unix_seconds: intent.next_attempt_at_unix_seconds,
-                        lease_until_unix_seconds: intent.lease_until_unix_seconds,
-                    },
-                    intent.next_attempt_at_unix_seconds,
-                );
-                if state == NotificationDeliveryRecoveryState::ProjectionConflict {
-                    intent_projection_conflict = true;
-                }
             }
         }
+
         let requeues = store.list_notification_requeue_events(&intent.intent_id)?;
-        if history.is_empty() && matches!(intent.status.as_str(), "delivered" | "dead_letter") {
-            intent_projection_conflict = true;
-        }
-        if let Some(latest) = history.last() {
-            if let Some(completion) = &latest.completion {
-                let matching_requeue_exists = requeues.last().is_some_and(|event| {
-                    event.prior_attempt_count == intent.attempt_count
-                        && event.recorded_at_unix_seconds == intent.next_attempt_at_unix_seconds
-                });
-                let terminal_status_matches = notification_terminal_projection_matches(
-                    &intent.status,
-                    intent.delivered_at_unix_seconds,
-                    intent.next_attempt_at_unix_seconds,
-                    completion,
-                    matching_requeue_exists,
-                );
-                if !terminal_status_matches {
-                    intent_projection_conflict = true;
-                }
-            } else if matches!(intent.status.as_str(), "delivered" | "dead_letter") {
-                intent_projection_conflict = true;
-            }
-        }
-        match intent.status.as_str() {
-            "delivered"
-                if intent.delivered_at_unix_seconds.is_none()
-                    || intent.lease_until_unix_seconds.is_some() =>
-            {
-                intent_projection_conflict = true;
-            }
-            "dead_letter" | "pending"
-                if intent.delivered_at_unix_seconds.is_some()
-                    || intent.lease_until_unix_seconds.is_some() =>
-            {
-                intent_projection_conflict = true;
-            }
-            "leased"
-                if intent.delivered_at_unix_seconds.is_some()
-                    || intent.lease_until_unix_seconds.is_none()
-                    || history.last().is_none_or(|entry| {
-                        entry.completion.is_some()
-                            || Some(entry.start.lease_until_unix_seconds)
-                                != intent.lease_until_unix_seconds
-                    }) =>
-            {
-                intent_projection_conflict = true;
-            }
-            "pending" | "leased" | "delivered" | "dead_letter" => {}
-            _ => intent_projection_conflict = true,
+        if notification_outbox_projection_has_conflicts(
+            &intent.status,
+            intent.attempt_count,
+            intent.next_attempt_at_unix_seconds,
+            intent.delivered_at_unix_seconds,
+            intent.lease_until_unix_seconds,
+            &history,
+            &requeues,
+        ) {
+            projection_conflict_count += 1;
         }
 
         let reviews = store.list_notification_review_events(&intent.intent_id)?;
