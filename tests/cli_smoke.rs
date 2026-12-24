@@ -525,11 +525,12 @@ fn notification_audit_verifies_an_empty_project_wide_ledger() {
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
 
-
 #[test]
 fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
-    let directory =
-        std::env::temp_dir().join(format!("aseqs-notification-audit-multi-{}", uuid::Uuid::now_v7()));
+    let directory = std::env::temp_dir().join(format!(
+        "aseqs-notification-audit-multi-{}",
+        uuid::Uuid::now_v7()
+    ));
     fs::create_dir_all(&directory).expect("temporary project directory should be created");
 
     let initialized = run_cli(&directory, &["init"]);
