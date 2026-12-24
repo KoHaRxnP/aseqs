@@ -333,3 +333,30 @@ The version-1 JSON document uses `schema_version: 1` and contains:
 Unknown JSON fields are rejected at both the runtime-config and nested adapter-spec levels. Adapter executable and working-directory paths must be absolute, process limits are bounded, channel identifiers are validated, and the lease must exceed each configured adapter timeout by the dispatcher completion margin. The validation output contains only worker settings and channel names; it never echoes adapter arguments or environment values.
 
 This command does not launch workers, resolve credentials, claim outbox records, or contact providers. Environment entries in adapter specifications are explicitly non-secret configuration. Credentials remain the responsibility of a `NotificationCredentialResolver`. The runtime config can now construct an owned process-isolated resolver, but it still does not provide a concrete production secret-store backend or workload identity. It is therefore not a complete deployable notification service configuration.
+
+
+## Operator review ledger
+
+ASEQS records operator review decisions separately from delivery attempts and
+dead-letter requeue events. Each review event is bound to one immutable
+notification delivery start by `intent_id`, `start_id`, and
+`attempt_number`. The store verifies that all three values identify the same
+persisted start before accepting the event.
+
+The supported decisions are:
+
+- `investigating`
+- `deferred`
+- `retry_approved`
+- `resolved`
+
+Review events are append-only, use canonical JSON and a SHA-256 payload digest,
+and are listed in insertion order. Reusing an event ID with identical content
+is idempotent; conflicting content is rejected.
+
+A review decision is an audit annotation, not a delivery state transition.
+In particular, `retry_approved` does not change the outbox, clear a lease,
+schedule a retry, authorize credential access, or initiate an adapter. An
+operator must use the separate, explicit delivery/requeue operation when an
+actual state transition is intended. Review history must not be interpreted
+as evidence that a provider accepted or rejected a notification.
