@@ -10724,16 +10724,16 @@ mod tests {
         );
         assert!(
             store
-                .record_notification_review_event(
-                    &intents[0].intent_id,
-                    &review_target.start_id,
-                    2,
-                    &review_id,
-                    crate::notification::NotificationReviewDecision::Resolved,
-                    "operator",
-                    "conflicting reuse",
-                    21,
-                )
+                .record_notification_review_event(crate::notification::NotificationReviewRequest {
+                    intent_id: intents[0].intent_id.clone(),
+                    start_id: review_target.start_id.clone(),
+                    attempt_number: 2,
+                    event_id: review_id.clone(),
+                    decision: crate::notification::NotificationReviewDecision::Resolved,
+                    actor: "operator".to_owned(),
+                    reason: "conflicting reuse".to_owned(),
+                    recorded_at_unix_seconds: 21,
+                })
                 .is_err()
         );
         assert!(
