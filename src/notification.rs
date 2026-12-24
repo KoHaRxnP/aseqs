@@ -435,6 +435,19 @@ pub enum NotificationReviewDecision {
     Resolved,
 }
 
+/// Input for recording one operator review decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationReviewRequest {
+    pub intent_id: ContentDigest,
+    pub start_id: String,
+    pub attempt_number: u32,
+    pub event_id: String,
+    pub decision: NotificationReviewDecision,
+    pub actor: String,
+    pub reason: String,
+    pub recorded_at_unix_seconds: u64,
+}
+
 /// Append-only operator review event tied to an immutable delivery start.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationReviewEvent {
