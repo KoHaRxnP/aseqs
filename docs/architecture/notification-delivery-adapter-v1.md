@@ -442,3 +442,26 @@ recovery result or beyond its configured limit. Storage validation checks
 canonical payload encoding, event identity, and the stored SHA-256 digest. A
 validation error fails the command rather than producing a misleading partial
 integrity status.
+
+### Outbox projection consistency audit
+
+The project-wide audit also compares each mutable outbox projection with its
+immutable delivery history. It checks that the projected attempt count matches
+the number of persisted starts; incomplete starts are classifiable against the
+current status and lease/retry fields; terminal statuses agree with the latest
+completion outcome; delivery timestamps agree with successful completion
+timestamps; retry timestamps agree with retryable completions; and a
+dead-letter requeue is reflected by its matching requeue event.
+
+The audit reports `integrity.outbox_projection = consistent` when no
+projection conflicts are found, or `conflicts_found` with
+`integrity.status = issues_found` and a `projection_conflict_count` when
+the records are individually readable but their current projection disagrees
+with the history. Corrupt or unverifiable ledger records still fail the
+command rather than being downgraded to semantic issues.
+
+This comparison is a local consistency check, not proof of provider-side
+acceptance or rejection. In particular, an incomplete delivery start remains
+an unknown external outcome even when its outbox projection is internally
+consistent. The audit is read-only and never repairs a projection, clears a
+lease, or triggers a retry.
