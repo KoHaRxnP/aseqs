@@ -747,11 +747,10 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             .get(intent_key)
             .into_iter()
             .flatten()
-            .filter(|event| {
+            .rfind(|event| {
                 event.start_id == entry.history.start.start_id
                     && event.attempt_number == entry.history.start.attempt_number
             })
-            .next_back()
             .map(|event| event.decision);
         let age_seconds = now.saturating_sub(entry.history.start.started_at_unix_seconds);
         let triage = aseqs::notification::notification_recovery_triage(
