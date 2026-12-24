@@ -751,7 +751,7 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
                 event.start_id == entry.history.start.start_id
                     && event.attempt_number == entry.history.start.attempt_number
             })
-            .last()
+            .next_back()
             .map(|event| event.decision);
         let age_seconds = now.saturating_sub(entry.history.start.started_at_unix_seconds);
         let triage = aseqs::notification::notification_recovery_triage(
@@ -767,10 +767,8 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             }
             aseqs::notification::NotificationRecoveryPriority::Waiting => waiting_count += 1,
         }
-        if triage.review_decision.is_none() {
-            unreviewed_count += 1;
-        } else {
-            let decision = match triage.review_decision.expect("checked as present") {
+        if let Some(review_decision) = triage.review_decision {
+            let decision = match review_decision {
                 NotificationReviewDecision::Investigating => "investigating",
                 NotificationReviewDecision::Deferred => "deferred",
                 NotificationReviewDecision::RetryApproved => "retry_approved",
@@ -779,6 +777,8 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
             *latest_review_decision_counts
                 .entry(decision.to_owned())
                 .or_default() += 1;
+        } else {
+            unreviewed_count += 1;
         }
         if triage.resolved_review_on_incomplete_delivery {
             resolved_review_on_incomplete_delivery_count += 1;
