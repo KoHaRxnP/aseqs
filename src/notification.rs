@@ -331,22 +331,34 @@ mod tests {
     fn attention_requires_age_threshold_and_reviewable_state() {
         let threshold = 300;
         assert!(!notification_delivery_requires_attention(
-            NotificationDeliveryRecoveryState::ExpiredLease, 299, threshold
+            NotificationDeliveryRecoveryState::ExpiredLease,
+            299,
+            threshold
         ));
         assert!(notification_delivery_requires_attention(
-            NotificationDeliveryRecoveryState::ExpiredLease, 300, threshold
+            NotificationDeliveryRecoveryState::ExpiredLease,
+            300,
+            threshold
         ));
         assert!(notification_delivery_requires_attention(
-            NotificationDeliveryRecoveryState::SupersededUnknown, 900, threshold
+            NotificationDeliveryRecoveryState::SupersededUnknown,
+            900,
+            threshold
         ));
         assert!(notification_delivery_requires_attention(
-            NotificationDeliveryRecoveryState::ProjectionConflict, 900, threshold
+            NotificationDeliveryRecoveryState::ProjectionConflict,
+            900,
+            threshold
         ));
         assert!(!notification_delivery_requires_attention(
-            NotificationDeliveryRecoveryState::ActiveLease, 900, threshold
+            NotificationDeliveryRecoveryState::ActiveLease,
+            900,
+            threshold
         ));
         assert!(!notification_delivery_requires_attention(
-            NotificationDeliveryRecoveryState::RetryScheduled, 900, threshold
+            NotificationDeliveryRecoveryState::RetryScheduled,
+            900,
+            threshold
         ));
     }
 
