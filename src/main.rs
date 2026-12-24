@@ -16,8 +16,9 @@ use aseqs::{
     evaluate_quality_alerts, execute_verifier_for_revision, execute_verifier_plan,
     explain_assessment_change, load_verified_materialization, match_alerts_to_incidents,
     notification::{
+        NotificationDeliveryProjection, NotificationDeliveryRecoveryState,
         NotificationReviewDecision, NotificationReviewRequest,
-        notification_delivery_requires_attention,
+        classify_notification_delivery_history, notification_delivery_requires_attention,
     },
     reconstruct_source_materialization, recover_interrupted_verifier_plan_run,
     validate_evidence_set,
@@ -831,6 +832,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
     let mut incomplete_delivery_count = 0usize;
     let mut review_event_count = 0usize;
     let mut requeue_event_count = 0usize;
+    let mut projection_conflict_count = 0usize;
     let mut outbox_status_counts = std::collections::BTreeMap::<String, usize>::new();
     let mut review_decision_counts = std::collections::BTreeMap::<String, usize>::new();
 
@@ -845,12 +847,54 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             .map(|entry| (entry.start.start_id.as_str(), entry.start.attempt_number))
             .collect::<std::collections::HashSet<_>>();
         delivery_start_count += history.len();
+        if intent.attempt_count as usize != history.len() {
+            projection_conflict_count += 1;
+        }
         for entry in &history {
             if entry.completion.is_some() {
                 delivery_completion_count += 1;
             } else {
                 incomplete_delivery_count += 1;
+                let state = classify_notification_delivery_history(
+                    entry,
+                    NotificationDeliveryProjection {
+                        status: &intent.status,
+                        attempt_count: intent.attempt_count,
+                        next_attempt_at_unix_seconds: intent.next_attempt_at_unix_seconds,
+                        lease_until_unix_seconds: intent.lease_until_unix_seconds,
+                    },
+                    intent.next_attempt_at_unix_seconds,
+                );
+                if state == NotificationDeliveryRecoveryState::ProjectionConflict {
+                    projection_conflict_count += 1;
+                }
             }
+        }
+        let requeues = store.list_notification_requeue_events(&intent.intent_id)?;
+        if let Some(latest) = history.last() {
+            if latest.completion.is_some() {
+                let terminal_status_matches = match (&intent.status[..], &latest.completion.as_ref().expect("checked").outcome) {
+                    ("delivered", aseqs::notification::NotificationDeliveryOutcome::Delivered { .. }) => true,
+                    ("dead_letter", aseqs::notification::NotificationDeliveryOutcome::PermanentFailure { .. }) => true,
+                    ("pending", aseqs::notification::NotificationDeliveryOutcome::RetryableFailure { .. }) => true,
+                    ("pending", aseqs::notification::NotificationDeliveryOutcome::PermanentFailure { .. }) => {
+                        requeues.last().is_some_and(|event| {
+                            event.prior_attempt_count == intent.attempt_count
+                                && event.recorded_at_unix_seconds == intent.next_attempt_at_unix_seconds
+                        })
+                    }
+                    _ => false,
+                };
+                if !terminal_status_matches {
+                    projection_conflict_count += 1;
+                }
+            }
+        }
+        match intent.status.as_str() {
+            "delivered" if intent.delivered_at_unix_seconds.is_none() || intent.lease_until_unix_seconds.is_some() => projection_conflict_count += 1,
+            "dead_letter" | "pending" if intent.delivered_at_unix_seconds.is_some() || intent.lease_until_unix_seconds.is_some() => projection_conflict_count += 1,
+            "leased" if intent.delivered_at_unix_seconds.is_some() => projection_conflict_count += 1,
+            _ => {}
         }
 
         let reviews = store.list_notification_review_events(&intent.intent_id)?;
@@ -874,21 +918,20 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
         }
         review_event_count += reviews.len();
 
-        requeue_event_count += store
-            .list_notification_requeue_events(&intent.intent_id)?
-            .len();
+        requeue_event_count += requeues.len();
     }
 
     print_json(&serde_json::json!({
         "project_id": config.project_id,
         "integrity": {
-            "status": "verified",
+            "status": if projection_conflict_count == 0 { "verified" } else { "issues_found" },
             "scope": "all_outbox_intents_for_project",
             "intent_count": intents.len(),
             "delivery_history": "verified",
             "review_history": "verified",
             "review_targets": "verified",
-            "requeue_history": "verified"
+            "requeue_history": "verified",
+            "outbox_projection": if projection_conflict_count == 0 { "consistent" } else { "conflicts_found" }
         },
         "summary": {
             "intent_count": intents.len(),
@@ -896,6 +939,7 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             "delivery_start_count": delivery_start_count,
             "delivery_completion_count": delivery_completion_count,
             "incomplete_delivery_count": incomplete_delivery_count,
+            "projection_conflict_count": projection_conflict_count,
             "review_event_count": review_event_count,
             "review_decision_counts": review_decision_counts,
             "requeue_event_count": requeue_event_count
