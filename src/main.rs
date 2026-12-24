@@ -897,15 +897,31 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             }
         }
         match intent.status.as_str() {
-            "delivered" if intent.delivered_at_unix_seconds.is_none() || intent.lease_until_unix_seconds.is_some() => projection_conflict_count += 1,
-            "dead_letter" | "pending" if intent.delivered_at_unix_seconds.is_some() || intent.lease_until_unix_seconds.is_some() => projection_conflict_count += 1,
-            "leased" if intent.delivered_at_unix_seconds.is_some()
-                || history.last().is_none_or(|entry| entry.completion.is_some()) =>
+            "delivered"
+                if intent.delivered_at_unix_seconds.is_none()
+                    || intent.lease_until_unix_seconds.is_some() =>
             {
                 projection_conflict_count += 1;
             }
-            "pending" if history.last().is_some_and(|entry| entry.completion.is_none()) => {}
-            _ => {}
+            "dead_letter" | "pending"
+                if intent.delivered_at_unix_seconds.is_some()
+                    || intent.lease_until_unix_seconds.is_some() =>
+            {
+                projection_conflict_count += 1;
+            }
+            "leased"
+                if intent.delivered_at_unix_seconds.is_some()
+                    || intent.lease_until_unix_seconds.is_none()
+                    || history.last().is_none_or(|entry| {
+                        entry.completion.is_some()
+                            || Some(entry.start.lease_until_unix_seconds)
+                                != intent.lease_until_unix_seconds
+                    }) =>
+            {
+                projection_conflict_count += 1;
+            }
+            "pending" | "leased" | "delivered" | "dead_letter" => {}
+            _ => projection_conflict_count += 1,
         }
 
         let reviews = store.list_notification_review_events(&intent.intent_id)?;
