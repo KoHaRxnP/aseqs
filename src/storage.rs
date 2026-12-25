@@ -751,6 +751,155 @@ BEGIN SELECT RAISE(ABORT, 'append-only notification review ledger'); END;
     ),
 ];
 
+/// Versioned, domain-separated hash-chain primitives for notification ledgers.
+/// Sequence values are bound into the chain but are intentionally not required
+/// to be contiguous: SQLite AUTOINCREMENT does not promise gapless identifiers.
+const NOTIFICATION_LEDGER_CHAIN_VERSION: &str = "aseqs-notification-ledger-chain/v1";
+
+fn notification_ledger_genesis_digest(ledger: &str) -> Result<String, StoreError> {
+    Ok(canonical_digest(&serde_json::json!({
+        "contract": NOTIFICATION_LEDGER_CHAIN_VERSION,
+        "kind": "genesis",
+        "ledger": ledger,
+    }))?.to_string())
+}
+
+fn notification_ledger_next_digest(
+    ledger: &str,
+    previous_digest: &str,
+    inserted_sequence: i64,
+    event_id: &str,
+    payload_digest: &str,
+) -> Result<String, StoreError> {
+    if inserted_sequence <= 0
+        || ledger.trim().is_empty()
+        || event_id.trim().is_empty()
+        || previous_digest.trim().is_empty()
+        || payload_digest.trim().is_empty()
+    {
+        return Err(StoreError::InvalidInput(
+            "notification ledger chain input is invalid",
+        ));
+    }
+
+    Ok(canonical_digest(&serde_json::json!({
+        "contract": NOTIFICATION_LEDGER_CHAIN_VERSION,
+        "kind": "event",
+        "ledger": ledger,
+        "previous_digest": previous_digest,
+        "inserted_sequence": inserted_sequence,
+        "event_id": event_id,
+        "payload_digest": payload_digest,
+    }))?.to_string())
+}
+
+#[cfg(test)]
+mod notification_ledger_chain_tests {
+    use super::*;
+
+    #[test]
+    fn notification_ledger_chain_binds_identity_content_and_sequence() {
+        let genesis = notification_ledger_genesis_digest("notification_review_events").unwrap();
+        let first = notification_ledger_next_digest(
+            "notification_review_events",
+            &genesis,
+            2,
+            "nrv_first",
+            "sha256:payload",
+        )
+        .unwrap();
+
+        assert_ne!(
+            first,
+            notification_ledger_next_digest(
+                "notification_review_events",
+                &genesis,
+                3,
+                "nrv_first",
+                "sha256:payload",
+            )
+            .unwrap()
+        );
+        assert_ne!(
+            first,
+            notification_ledger_next_digest(
+                "notification_requeue_events",
+                &genesis,
+                2,
+                "nrv_first",
+                "sha256:payload",
+            )
+            .unwrap()
+        );
+        assert_ne!(
+            first,
+            notification_ledger_next_digest(
+                "notification_review_events",
+                &genesis,
+                2,
+                "nrv_other",
+                "sha256:payload",
+            )
+            .unwrap()
+        );
+        assert_ne!(
+            first,
+            notification_ledger_next_digest(
+                "notification_review_events",
+                &genesis,
+                2,
+                "nrv_first",
+                "sha256:other",
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn notification_ledger_chain_accepts_non_contiguous_sequences() {
+        let genesis = notification_ledger_genesis_digest("notification_delivery_starts").unwrap();
+        let first = notification_ledger_next_digest(
+            "notification_delivery_starts",
+            &genesis,
+            4,
+            "nst_first",
+            "sha256:first",
+        )
+        .unwrap();
+        let second = notification_ledger_next_digest(
+            "notification_delivery_starts",
+            &first,
+            9,
+            "nst_second",
+            "sha256:second",
+        )
+        .unwrap();
+
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn notification_ledger_chain_rejects_invalid_inputs() {
+        let genesis = notification_ledger_genesis_digest("notification_review_events").unwrap();
+        assert!(notification_ledger_next_digest(
+            "notification_review_events",
+            &genesis,
+            0,
+            "nrv_first",
+            "sha256:payload",
+        )
+        .is_err());
+        assert!(notification_ledger_next_digest(
+            "",
+            &genesis,
+            1,
+            "nrv_first",
+            "sha256:payload",
+        )
+        .is_err());
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error(transparent)]
