@@ -6491,9 +6491,22 @@ impl SqliteStore {
                             != Some(payload_json.as_str())
                         || canonical_digest(&payload)?.as_str() != payload_digest
                     {
-                        return Err(StoreError::InvalidInput(
-                            "notification ledger chain event integrity check failed",
-                        ));
+                        let message = match *ledger {
+                            "notification_delivery_starts" => {
+                                "notification delivery start audit integrity check failed"
+                            }
+                            "notification_delivery_attempts" => {
+                                "notification delivery attempt audit integrity check failed"
+                            }
+                            "notification_requeue_events" => {
+                                "notification requeue audit integrity check failed"
+                            }
+                            "notification_review_events" => {
+                                "notification review audit integrity check failed"
+                            }
+                            _ => "notification ledger chain event integrity check failed",
+                        };
+                        return Err(StoreError::InvalidInput(message));
                     }
                     head = notification_ledger_next_digest(
                         ledger,
