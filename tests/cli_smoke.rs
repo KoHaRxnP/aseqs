@@ -907,6 +907,13 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     // mismatch: loading the ledger must fail closed before emitting an audit.
     let connection = rusqlite::Connection::open(&database)
         .expect("audit database should reopen for immutable-history corruption");
+    let original_start_digest: String = connection
+        .query_row(
+            "SELECT payload_digest FROM notification_delivery_starts WHERE start_id = ?1",
+            [&first_start_id],
+            |row| row.get(0),
+        )
+        .expect("delivery start digest should exist");
     connection
         .execute_batch("DROP TRIGGER notification_delivery_starts_no_update")
         .expect("test should disable the append-only trigger for corruption setup");
@@ -930,6 +937,16 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         stderr.contains("notification delivery start integrity check failed"),
         "audit should identify the corrupted delivery start, got: {stderr}"
     );
+
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen to restore delivery-start fixture");
+    connection
+        .execute(
+            "UPDATE notification_delivery_starts SET payload_digest = ?1 WHERE start_id = ?2",
+            rusqlite::params![original_start_digest, first_start_id],
+        )
+        .expect("test should restore the original delivery-start digest");
+    drop(connection);
 
     // The immutable intent payload is stored alongside the mutable outbox
     // projection. A digest mismatch must fail closed before any audit report.
