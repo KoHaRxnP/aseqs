@@ -10752,6 +10752,27 @@ mod tests {
     }
 
     #[test]
+    fn notification_ledger_chains_initialize_empty_and_detect_checkpoint_tampering() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        assert_eq!(store.schema_version().unwrap(), 24);
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 0);
+
+        store
+            .connection
+            .execute(
+                "UPDATE notification_ledger_checkpoints
+                 SET event_count = 1
+                 WHERE ledger_name = 'notification_review_events'",
+                [],
+            )
+            .unwrap();
+        assert!(
+            store.verify_notification_ledger_chains().is_err(),
+            "checkpoint tampering must be detected even for an empty ledger"
+        );
+    }
+
+    #[test]
     fn notification_outbox_is_idempotent_leased_and_retriable() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, _) = setup(&mut store);
