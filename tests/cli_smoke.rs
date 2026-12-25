@@ -638,6 +638,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         .next()
         .unwrap()
         .start;
+    let first_start_id = first_start.start_id.clone();
     for (intent_id, start, decision, actor) in [
         (
             first.intent.intent_id.clone(),
@@ -728,6 +729,34 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         "verified"
     );
     assert_eq!(corrupted_report["summary"]["projection_conflict_count"], 1);
+
+    // Immutable delivery evidence corruption is not a reportable projection
+    // mismatch: loading the ledger must fail closed before emitting an audit.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen for immutable-history corruption");
+    connection
+        .execute_batch("DROP TRIGGER notification_delivery_starts_no_update")
+        .expect("test should disable the append-only trigger for corruption setup");
+    connection
+        .execute(
+            "UPDATE notification_delivery_starts
+             SET payload_digest = 'sha256:tampered'
+             WHERE start_id = ?1",
+            [&first_start_id],
+        )
+        .expect("test should be able to corrupt immutable delivery evidence");
+    drop(connection);
+
+    let invalid_history_audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        !invalid_history_audit.status.success(),
+        "audit must fail closed when immutable delivery history is corrupt"
+    );
+    let stderr = String::from_utf8_lossy(&invalid_history_audit.stderr);
+    assert!(
+        stderr.contains("notification delivery start integrity check failed"),
+        "audit should identify the corrupted delivery start, got: {stderr}"
+    );
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
