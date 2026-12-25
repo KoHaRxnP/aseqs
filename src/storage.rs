@@ -10935,9 +10935,11 @@ mod tests {
     #[test]
     fn notification_ledger_chain_verification_covers_rows_from_other_projects() {
         let mut store = SqliteStore::open_in_memory().unwrap();
-        let (_, current_project_intent) = enqueue_ledger_test_notification(&mut store);
+        let (current_project, current_project_intent) =
+            enqueue_ledger_test_notification(&mut store);
         let (other_project, other_project_intent) =
             enqueue_ledger_test_notification(&mut store);
+        assert_ne!(current_project, other_project);
         assert_ne!(
             current_project_intent.intent_id,
             other_project_intent.intent_id
@@ -10974,10 +10976,6 @@ mod tests {
         assert!(
             store.verify_notification_ledger_chains().is_err(),
             "a row belonging to another project must still be covered by the global ledger chain"
-        );
-        assert_ne!(
-            other_project,
-            current_project_intent.project_id
         );
     }
 
