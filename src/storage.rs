@@ -10856,6 +10856,133 @@ mod tests {
         assert!(store.list_alert_observations(&project, 10).is_err());
     }
 
+    fn enqueue_ledger_test_notification(
+        store: &mut SqliteStore,
+    ) -> (ProjectId, crate::notification::NotificationIntent) {
+        let (project, _) = setup(store);
+        let alert = incident_alert();
+        let alert_policy = crate::alerts::QualityAlertPolicy::default();
+        let trend_digest = canonical_digest(&serde_json::json!({
+            "assessment_ids": [],
+            "alert_policy": alert_policy
+        }))
+        .unwrap();
+        let observation = crate::alert_observation::QualityAlertObservation {
+            observation_id: format!("aob_{}", uuid::Uuid::now_v7()),
+            project_id: project.clone(),
+            alert_fingerprint: crate::incident::alert_fingerprint(&alert).unwrap(),
+            trend_digest,
+            assessment_ids: Vec::new(),
+            alert_policy,
+            observed_at_unix_seconds: 10,
+            alert,
+            incident_id: None,
+        };
+        store.record_alert_observation(&observation).unwrap();
+        let policy = crate::notification::NotificationPolicy {
+            enabled: true,
+            minimum_severity: crate::alerts::QualityAlertSeverity::Warning,
+            destinations: vec![crate::notification::NotificationDestination {
+                id: "dst_ledger_test".to_owned(),
+                channel: "webhook".to_owned(),
+                endpoint_ref: "secret://delivery/ledger-test".to_owned(),
+                enabled: true,
+            }],
+        };
+        let intents =
+            crate::notification::plan_notification_intents(&observation, &policy).unwrap();
+        assert_eq!(intents.len(), 1);
+        store.enqueue_notification_intents(&intents, 10).unwrap();
+        (project, intents.into_iter().next().unwrap())
+    }
+
+    #[test]
+    fn notification_ledger_v23_to_v24_migration_builds_baseline_from_existing_rows() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (_, intent) = enqueue_ledger_test_notification(&mut store);
+        let claim = store
+            .claim_notification_delivery("migration-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        store
+            .complete_notification_delivery(
+                &claim,
+                crate::notification::NotificationDeliveryOutcome::Delivered {
+                    provider_receipt: Some("migration-receipt".to_owned()),
+                },
+                11,
+                None,
+            )
+            .unwrap();
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 2);
+
+        // Recreate the exact migration boundary: v1-v23 remain applied and
+        // notification ledgers contain data, while v24 has not been applied.
+        store
+            .connection
+            .execute_batch(
+                "DROP TABLE notification_ledger_checkpoints;
+                 DELETE FROM schema_migrations WHERE version = 24;",
+            )
+            .unwrap();
+        let connection = store.connection;
+        let migrated = SqliteStore::from_connection(connection).unwrap();
+        assert_eq!(migrated.schema_version().unwrap(), 24);
+        assert_eq!(migrated.verify_notification_ledger_chains().unwrap(), 2);
+        assert_eq!(
+            migrated
+                .list_notification_delivery_history(&intent.intent_id)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn notification_delivery_checkpoint_failure_rolls_back_event_and_outbox_claim() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, intent) = enqueue_ledger_test_notification(&mut store);
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_delivery_checkpoint_update
+                 BEFORE UPDATE ON notification_ledger_checkpoints
+                 WHEN OLD.ledger_name = 'notification_delivery_starts'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected checkpoint failure');
+                 END;",
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .claim_notification_delivery("rollback-worker", 10, 30)
+                .is_err()
+        );
+        assert!(
+            store
+                .list_notification_delivery_starts(&intent.intent_id)
+                .unwrap()
+                .is_empty()
+        );
+        let outbox = store.list_notification_outbox(&project, 10).unwrap();
+        assert_eq!(outbox[0].attempt_count, 0);
+        assert_eq!(outbox[0].status, "pending");
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 0);
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_delivery_checkpoint_update;")
+            .unwrap();
+        assert!(
+            store
+                .claim_notification_delivery("rollback-worker", 10, 30)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 1);
+    }
+
     #[test]
     fn notification_ledger_chains_initialize_empty_and_detect_checkpoint_tampering() {
         let store = SqliteStore::open_in_memory().unwrap();
