@@ -804,9 +804,7 @@ fn notification_ledger_select_sql(ledger: &str) -> Option<&'static str> {
                     json_object(
                         'intent_id', intent_id,
                         'attempt_number', attempt_number,
-                        'started_at_unix_seconds', started_at,
-                        'lease_owner', lease_owner,
-                        'lease_until_unix_seconds', lease_until
+                        'started_at_unix_seconds', started_at
                     )
              FROM notification_delivery_starts ORDER BY inserted_sequence ASC",
         ),
