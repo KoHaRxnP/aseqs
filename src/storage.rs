@@ -893,13 +893,13 @@ fn append_notification_ledger_checkpoint(
 /// to be contiguous: SQLite AUTOINCREMENT does not promise gapless identifiers.
 const NOTIFICATION_LEDGER_CHAIN_VERSION: &str = "aseqs-notification-ledger-chain/v1";
 
-#[allow(dead_code)] // Wired into migration v24 and append paths in the following change.
 fn notification_ledger_genesis_digest(ledger: &str) -> Result<String, StoreError> {
     Ok(canonical_digest(&serde_json::json!({
         "contract": NOTIFICATION_LEDGER_CHAIN_VERSION,
         "kind": "genesis",
         "ledger": ledger,
-    }))?.to_string())
+    }))?
+    .to_string())
 }
 
 #[allow(dead_code)] // Wired into migration v24 and append paths in the following change.
@@ -1020,22 +1020,20 @@ mod notification_ledger_chain_tests {
     #[test]
     fn notification_ledger_chain_rejects_invalid_inputs() {
         let genesis = notification_ledger_genesis_digest("notification_review_events").unwrap();
-        assert!(notification_ledger_next_digest(
-            "notification_review_events",
-            &genesis,
-            0,
-            "nrv_first",
-            "sha256:payload",
-        )
-        .is_err());
-        assert!(notification_ledger_next_digest(
-            "",
-            &genesis,
-            1,
-            "nrv_first",
-            "sha256:payload",
-        )
-        .is_err());
+        assert!(
+            notification_ledger_next_digest(
+                "notification_review_events",
+                &genesis,
+                0,
+                "nrv_first",
+                "sha256:payload",
+            )
+            .is_err()
+        );
+        assert!(
+            notification_ledger_next_digest("", &genesis, 1, "nrv_first", "sha256:payload",)
+                .is_err()
+        );
     }
 }
 
