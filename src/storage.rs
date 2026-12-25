@@ -756,6 +756,7 @@ BEGIN SELECT RAISE(ABORT, 'append-only notification review ledger'); END;
 /// to be contiguous: SQLite AUTOINCREMENT does not promise gapless identifiers.
 const NOTIFICATION_LEDGER_CHAIN_VERSION: &str = "aseqs-notification-ledger-chain/v1";
 
+#[allow(dead_code)] // Wired into migration v24 and append paths in the following change.
 fn notification_ledger_genesis_digest(ledger: &str) -> Result<String, StoreError> {
     Ok(canonical_digest(&serde_json::json!({
         "contract": NOTIFICATION_LEDGER_CHAIN_VERSION,
@@ -764,6 +765,7 @@ fn notification_ledger_genesis_digest(ledger: &str) -> Result<String, StoreError
     }))?.to_string())
 }
 
+#[allow(dead_code)] // Wired into migration v24 and append paths in the following change.
 fn notification_ledger_next_digest(
     ledger: &str,
     previous_digest: &str,
