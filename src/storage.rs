@@ -6583,23 +6583,41 @@ impl SqliteStore {
         intent_id: &ContentDigest,
     ) -> Result<Vec<crate::notification::NotificationRequeueEvent>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT event_id, payload_json, payload_digest FROM notification_requeue_events
+            "SELECT event_id, prior_attempt_count, actor, reason, recorded_at,
+                    payload_json, payload_digest
+             FROM notification_requeue_events
              WHERE intent_id = ?1 ORDER BY inserted_sequence ASC",
         )?;
         let rows = statement.query_map(params![intent_id.as_str()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
+                row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
             ))
         })?;
         let mut events = Vec::new();
         for row in rows {
-            let (event_id, payload_json, payload_digest) = row?;
+            let (
+                event_id,
+                prior_attempt_count,
+                actor,
+                reason,
+                recorded_at,
+                payload_json,
+                payload_digest,
+            ) = row?;
             let event: crate::notification::NotificationRequeueEvent =
                 serde_json::from_str(&payload_json)?;
             if event.event_id != event_id
                 || event.intent_id != *intent_id
+                || u32::try_from(prior_attempt_count).ok() != Some(event.prior_attempt_count)
+                || event.actor != actor
+                || event.reason != reason
+                || u64::try_from(recorded_at).ok() != Some(event.recorded_at_unix_seconds)
                 || String::from_utf8(canonical_json(&event)?).ok().as_deref()
                     != Some(payload_json.as_str())
                 || canonical_digest(&event)?.as_str() != payload_digest
@@ -6728,7 +6746,8 @@ impl SqliteStore {
         intent_id: &ContentDigest,
     ) -> Result<Vec<crate::notification::NotificationReviewEvent>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT event_id, start_id, payload_json, payload_digest
+            "SELECT event_id, start_id, attempt_number, decision, actor, reason,
+                    recorded_at, payload_json, payload_digest
              FROM notification_review_events
              WHERE intent_id = ?1 ORDER BY inserted_sequence ASC",
         )?;
@@ -6736,18 +6755,38 @@ impl SqliteStore {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                row.get::<_, i64>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, String>(8)?,
             ))
         })?;
         let mut events = Vec::new();
         for row in rows {
-            let (event_id, start_id, payload_json, payload_digest) = row?;
+            let (
+                event_id,
+                start_id,
+                attempt_number,
+                decision,
+                actor,
+                reason,
+                recorded_at,
+                payload_json,
+                payload_digest,
+            ) = row?;
             let event: crate::notification::NotificationReviewEvent =
                 serde_json::from_str(&payload_json)?;
             if event.event_id != event_id
                 || event.intent_id != *intent_id
                 || event.start_id != start_id
+                || u32::try_from(attempt_number).ok() != Some(event.attempt_number)
+                || serde_json::to_value(event.decision)?.as_str() != Some(decision.as_str())
+                || event.actor != actor
+                || event.reason != reason
+                || u64::try_from(recorded_at).ok() != Some(event.recorded_at_unix_seconds)
                 || String::from_utf8(canonical_json(&event)?).ok().as_deref()
                     != Some(payload_json.as_str())
                 || canonical_digest(&event)?.as_str() != payload_digest
