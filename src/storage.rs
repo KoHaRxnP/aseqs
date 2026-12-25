@@ -10945,6 +10945,14 @@ mod tests {
             other_project_intent.intent_id
         );
 
+        let current_claim = store
+            .claim_notification_delivery("current-project-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            current_claim.intent.intent_id,
+            current_project_intent.intent_id
+        );
         let other_claim = store
             .claim_notification_delivery("other-project-worker", 10, 30)
             .unwrap()
