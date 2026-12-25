@@ -763,7 +763,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     );
     let requeue_stderr = String::from_utf8_lossy(&invalid_requeue_audit.stderr);
     assert!(
-        requeue_stderr.contains("notification requeue audit integrity check failed"),
+        requeue_stderr.contains("notification requeue integrity check failed"),
         "audit should identify the corrupted requeue event, got: {requeue_stderr}"
     );
 
