@@ -90,6 +90,38 @@ requests or resolve destination secrets; provider adapters remain an explicit
 integration boundary. Delivery is at-least-once, so adapters should use the
 intent digest as a provider idempotency key when supported.
 
+Inspect the current project's delivery state and unresolved attempts with:
+
+```sh
+./target/release/aseqs notification outbox --limit 100
+./target/release/aseqs notification recovery --at <unix-seconds>
+./target/release/aseqs notification audit
+```
+
+The recovery command requires an explicit evaluation timestamp. It correlates
+incomplete delivery starts with exact-target operator review events and
+classifies them against the current outbox projection; review annotations do
+not authorize or trigger retries. The project-wide audit validates every
+outbox intent for the configured project, its delivery/requeue/review history,
+and the consistency of the mutable outbox projection.
+
+The audit also verifies four table-global notification ledger integrity
+chains (delivery starts, delivery completions, requeues, and reviews). These
+chains cover all rows in those ledgers, including rows outside the current
+project, because their sequence numbers and checkpoints are table-global.
+Migration v24 establishes the initial checkpoint baseline from the rows
+present at migration time. It detects subsequent row-level loss or mutation
+when the checkpoint is preserved, but does not prove completeness before v24
+or protect against an actor rewriting both ledger rows and checkpoints in the
+same SQLite database. External checkpoint anchoring is not implemented.
+
+Notification audit is read-only and does not contact providers, infer
+provider-side outcomes, repair records, or initiate retries. Delivery remains
+at-least-once; an incomplete attempt can represent an unknown external
+outcome even when the local ledger and outbox projection are internally
+consistent. Provider adapters should forward the stable idempotency key when
+the provider supports it.
+
 ### Run a verifier against a captured revision
 
 Create a verifier specification JSON file. The executable must be an absolute path;
