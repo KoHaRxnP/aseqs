@@ -854,14 +854,14 @@ fn notification_ledger_select_sql(ledger: &str) -> Option<&'static str> {
 fn initialize_notification_ledger_checkpoints(
     connection: &rusqlite::Connection,
 ) -> Result<(), StoreError> {
-    const LEDGERS: &[(&str, &str)] = &[
-        ("notification_delivery_starts", "start_id"),
-        ("notification_delivery_attempts", "attempt_id"),
-        ("notification_requeue_events", "event_id"),
-        ("notification_review_events", "event_id"),
-    ];
+    const LEDGERS: &[&str] = &[
+            "notification_delivery_starts",
+            "notification_delivery_attempts",
+            "notification_requeue_events",
+            "notification_review_events",
+        ];
 
-    for (ledger, id_column) in LEDGERS {
+    for ledger in LEDGERS {
         let mut head = notification_ledger_genesis_digest(ledger)?;
         let mut count = 0_i64;
         let mut last_sequence = 0_i64;
@@ -6532,15 +6532,15 @@ impl SqliteStore {
     /// with its durable checkpoint. This intentionally scans rows across all
     /// projects because each checkpoint covers an entire SQLite ledger table.
     pub fn verify_notification_ledger_chains(&self) -> Result<usize, StoreError> {
-        const LEDGERS: &[(&str, &str)] = &[
-            ("notification_delivery_starts", "start_id"),
-            ("notification_delivery_attempts", "attempt_id"),
-            ("notification_requeue_events", "event_id"),
-            ("notification_review_events", "event_id"),
+        const LEDGERS: &[&str] = &[
+            "notification_delivery_starts",
+            "notification_delivery_attempts",
+            "notification_requeue_events",
+            "notification_review_events",
         ];
         let mut verified_count = 0usize;
 
-        for (ledger, id_column) in LEDGERS {
+        for ledger in LEDGERS {
             let mut head = notification_ledger_genesis_digest(ledger)?;
             let mut count = 0_i64;
             let mut last_sequence = 0_i64;
