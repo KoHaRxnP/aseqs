@@ -767,6 +767,88 @@ CREATE TABLE notification_ledger_checkpoints (
     ),
 ];
 
+fn notification_ledger_payload_matches_columns(
+    ledger: &str,
+    payload: &serde_json::Value,
+    columns: &serde_json::Value,
+) -> bool {
+    let Some(columns) = columns.as_object() else {
+        return false;
+    };
+    for (key, value) in columns {
+        if key == "outcome" && ledger == "notification_delivery_attempts" {
+            let variant = payload
+                .get("outcome")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|outcome| outcome.keys().next())
+                .map(|variant| match variant.as_str() {
+                    "Delivered" => "delivered",
+                    "RetryableFailure" => "retryable_failure",
+                    "PermanentFailure" => "permanent_failure",
+                    _ => "",
+                });
+            if variant != value.as_str() {
+                return false;
+            }
+        } else if payload.get(key) != Some(value) {
+            return false;
+        }
+    }
+    true
+}
+
+fn notification_ledger_select_sql(ledger: &str) -> Option<&'static str> {
+    match ledger {
+        "notification_delivery_starts" => Some(
+            "SELECT inserted_sequence, start_id, payload_json, payload_digest,
+                    json_object(
+                        'intent_id', intent_id,
+                        'attempt_number', attempt_number,
+                        'started_at_unix_seconds', started_at,
+                        'lease_owner', lease_owner,
+                        'lease_until_unix_seconds', lease_until
+                    )
+             FROM notification_delivery_starts ORDER BY inserted_sequence ASC",
+        ),
+        "notification_delivery_attempts" => Some(
+            "SELECT inserted_sequence, attempt_id, payload_json, payload_digest,
+                    json_object(
+                        'intent_id', intent_id,
+                        'attempt_number', attempt_number,
+                        'started_at_unix_seconds', started_at,
+                        'completed_at_unix_seconds', completed_at,
+                        'outcome', outcome
+                    )
+             FROM notification_delivery_attempts ORDER BY inserted_sequence ASC",
+        ),
+        "notification_requeue_events" => Some(
+            "SELECT inserted_sequence, event_id, payload_json, payload_digest,
+                    json_object(
+                        'intent_id', intent_id,
+                        'prior_attempt_count', prior_attempt_count,
+                        'actor', actor,
+                        'reason', reason,
+                        'recorded_at_unix_seconds', recorded_at
+                    )
+             FROM notification_requeue_events ORDER BY inserted_sequence ASC",
+        ),
+        "notification_review_events" => Some(
+            "SELECT inserted_sequence, event_id, payload_json, payload_digest,
+                    json_object(
+                        'intent_id', intent_id,
+                        'start_id', start_id,
+                        'attempt_number', attempt_number,
+                        'decision', decision,
+                        'actor', actor,
+                        'reason', reason,
+                        'recorded_at_unix_seconds', recorded_at
+                    )
+             FROM notification_review_events ORDER BY inserted_sequence ASC",
+        ),
+        _ => None,
+    }
+}
+
 /// Create the v24 baseline inside the migration transaction. This is run
 /// exactly once; opening an already-migrated database never rebuilds a chain.
 fn initialize_notification_ledger_checkpoints(
@@ -783,10 +865,9 @@ fn initialize_notification_ledger_checkpoints(
         let mut head = notification_ledger_genesis_digest(ledger)?;
         let mut count = 0_i64;
         let mut last_sequence = 0_i64;
-        let sql = format!(
-            "SELECT inserted_sequence, {id_column}, payload_json, payload_digest
-             FROM {ledger} ORDER BY inserted_sequence ASC"
-        );
+        let sql = notification_ledger_select_sql(ledger).ok_or(
+            StoreError::InvalidInput("unknown notification ledger"),
+        )?;
         let mut statement = connection.prepare(&sql)?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -794,15 +875,18 @@ fn initialize_notification_ledger_checkpoints(
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
             ))
         })?;
         for row in rows {
-            let (sequence, event_id, payload_json, payload_digest) = row?;
+            let (sequence, event_id, payload_json, payload_digest, columns_json) = row?;
             let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+            let columns: serde_json::Value = serde_json::from_str(&columns_json)?;
             if sequence <= last_sequence
                 || String::from_utf8(canonical_json(&payload)?).ok().as_deref()
                     != Some(payload_json.as_str())
                 || canonical_digest(&payload)?.as_str() != payload_digest
+                || !notification_ledger_payload_matches_columns(ledger, &payload, &columns)
             {
                 return Err(StoreError::InvalidInput(
                     "notification ledger baseline payload integrity check failed",
@@ -6460,10 +6544,9 @@ impl SqliteStore {
             let mut head = notification_ledger_genesis_digest(ledger)?;
             let mut count = 0_i64;
             let mut last_sequence = 0_i64;
-            let sql = format!(
-                "SELECT inserted_sequence, {id_column}, payload_json, payload_digest
-                 FROM {ledger} ORDER BY inserted_sequence ASC"
-            );
+            let sql = notification_ledger_select_sql(ledger).ok_or(
+                StoreError::InvalidInput("unknown notification ledger"),
+            )?;
             {
                 let mut statement = self.connection.prepare(&sql)?;
                 let rows = statement.query_map([], |row| {
@@ -6472,11 +6555,13 @@ impl SqliteStore {
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 })?;
                 for row in rows {
-                    let (sequence, event_id, payload_json, payload_digest) = row?;
+                    let (sequence, event_id, payload_json, payload_digest, columns_json) = row?;
                     let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+                    let columns: serde_json::Value = serde_json::from_str(&columns_json)?;
                     let payload_id = if *ledger == "notification_delivery_starts" {
                         payload.get("start_id")
                     } else if *ledger == "notification_delivery_attempts" {
@@ -6490,6 +6575,7 @@ impl SqliteStore {
                         || String::from_utf8(canonical_json(&payload)?).ok().as_deref()
                             != Some(payload_json.as_str())
                         || canonical_digest(&payload)?.as_str() != payload_digest
+                        || !notification_ledger_payload_matches_columns(ledger, &payload, &columns)
                     {
                         let message = match *ledger {
                             "notification_delivery_starts" => {
