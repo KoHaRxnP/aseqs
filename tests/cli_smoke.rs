@@ -731,6 +731,55 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     );
     assert_eq!(corrupted_report["summary"]["projection_conflict_count"], 1);
 
+    // Requeue events are immutable evidence too. Corrupt one digest and
+    // verify that the project-wide audit refuses to produce a report.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen for requeue-history corruption");
+    let original_requeue_digest: String = connection
+        .query_row(
+            "SELECT payload_digest FROM notification_requeue_events
+             WHERE intent_id = ?1",
+            [first.intent.intent_id.as_str()],
+            |row| row.get(0),
+        )
+        .expect("first requeue digest should exist");
+    connection
+        .execute_batch("DROP TRIGGER notification_requeue_events_no_update")
+        .expect("test should disable the requeue append-only trigger");
+    connection
+        .execute(
+            "UPDATE notification_requeue_events
+             SET payload_digest = 'sha256:tampered'
+             WHERE intent_id = ?1",
+            [first.intent.intent_id.as_str()],
+        )
+        .expect("test should be able to corrupt immutable requeue evidence");
+    drop(connection);
+
+    let invalid_requeue_audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        !invalid_requeue_audit.status.success(),
+        "audit must fail closed when requeue history is corrupt"
+    );
+    let requeue_stderr = String::from_utf8_lossy(&invalid_requeue_audit.stderr);
+    assert!(
+        requeue_stderr.contains("notification requeue audit integrity check failed"),
+        "audit should identify the corrupted requeue event, got: {requeue_stderr}"
+    );
+
+    // Restore the fixture so review and delivery-history corruption checks
+    // independently exercise their own fail-closed validation paths.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen to restore requeue fixture");
+    connection
+        .execute(
+            "UPDATE notification_requeue_events SET payload_digest = ?1
+             WHERE intent_id = ?2",
+            rusqlite::params![original_requeue_digest, first.intent.intent_id.as_str()],
+        )
+        .expect("test should restore the original requeue digest");
+    drop(connection);
+
     // Review events are immutable evidence too. Corrupt one digest and
     // verify that the project-wide audit refuses to produce a report.
     let connection = rusqlite::Connection::open(&database)
