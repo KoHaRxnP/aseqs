@@ -6437,6 +6437,88 @@ impl SqliteStore {
         Ok(summaries)
     }
 
+    /// Recompute every table-global notification ledger chain and compare it
+    /// with its durable checkpoint. This intentionally scans rows across all
+    /// projects because each checkpoint covers an entire SQLite ledger table.
+    pub fn verify_notification_ledger_chains(&self) -> Result<usize, StoreError> {
+        const LEDGERS: &[(&str, &str)] = &[
+            ("notification_delivery_starts", "start_id"),
+            ("notification_delivery_attempts", "attempt_id"),
+            ("notification_requeue_events", "event_id"),
+            ("notification_review_events", "event_id"),
+        ];
+        let mut verified_count = 0usize;
+
+        for (ledger, id_column) in LEDGERS {
+            let mut head = notification_ledger_genesis_digest(ledger)?;
+            let mut count = 0_i64;
+            let mut last_sequence = 0_i64;
+            let sql = format!(
+                "SELECT inserted_sequence, {id_column}, payload_json, payload_digest
+                 FROM {ledger} ORDER BY inserted_sequence ASC"
+            );
+            {
+                let mut statement = self.connection.prepare(&sql)?;
+                let rows = statement.query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (sequence, event_id, payload_json, payload_digest) = row?;
+                    let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+                    let payload_id = if *ledger == "notification_delivery_starts" {
+                        payload.get("start_id")
+                    } else if *ledger == "notification_delivery_attempts" {
+                        payload.get("attempt_id")
+                    } else {
+                        payload.get("event_id")
+                    }
+                    .and_then(serde_json::Value::as_str);
+                    if sequence <= last_sequence
+                        || payload_id != Some(event_id.as_str())
+                        || String::from_utf8(canonical_json(&payload)?).ok().as_deref()
+                            != Some(payload_json.as_str())
+                        || canonical_digest(&payload)?.as_str() != payload_digest
+                    {
+                        return Err(StoreError::InvalidInput(
+                            "notification ledger chain event integrity check failed",
+                        ));
+                    }
+                    head = notification_ledger_next_digest(
+                        ledger,
+                        &head,
+                        sequence,
+                        &event_id,
+                        &payload_digest,
+                    )?;
+                    count += 1;
+                    last_sequence = sequence;
+                }
+            }
+
+            let checkpoint: Option<(i64, i64, String)> = self.connection
+                .query_row(
+                    "SELECT event_count, last_sequence, chain_head
+                     FROM notification_ledger_checkpoints WHERE ledger_name = ?1",
+                    params![ledger],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            if checkpoint != Some((count, last_sequence, head)) {
+                return Err(StoreError::InvalidInput(
+                    "notification ledger checkpoint integrity check failed",
+                ));
+            }
+            verified_count += usize::try_from(count)
+                .map_err(|_| StoreError::InvalidInput("notification ledger count is invalid"))?;
+        }
+        Ok(verified_count)
+    }
+
     /// Load every outbox intent for a project in insertion order and verify
     /// each immutable intent payload. Unlike the operator-facing outbox view,
     /// this is intentionally unbounded so integrity audits cannot silently
