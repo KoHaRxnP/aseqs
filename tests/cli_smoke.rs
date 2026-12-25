@@ -847,7 +847,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     );
     let review_stderr = String::from_utf8_lossy(&invalid_review_audit.stderr);
     assert!(
-        review_stderr.contains("notification review audit integrity check failed"),
+        review_stderr.contains("notification review integrity check failed"),
         "audit should identify the corrupted review event, got: {review_stderr}"
     );
 
@@ -888,7 +888,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     );
     let review_column_stderr = String::from_utf8_lossy(&invalid_review_columns.stderr);
     assert!(
-        review_column_stderr.contains("notification review audit integrity check failed"),
+        review_column_stderr.contains("notification review integrity check failed"),
         "audit should identify the review column mismatch, got: {review_column_stderr}"
     );
 
