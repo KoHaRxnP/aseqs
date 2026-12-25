@@ -10895,6 +10895,35 @@ mod tests {
     }
 
     #[test]
+    fn notification_ledger_chains_detect_deletion_of_latest_row() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (_, intent) = enqueue_ledger_test_notification(&mut store);
+        let claim = store
+            .claim_notification_delivery("latest-delete-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 1);
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER notification_delivery_starts_no_delete;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "DELETE FROM notification_delivery_starts WHERE start_id = ?1",
+                params![claim.start_id],
+            )
+            .unwrap();
+
+        assert!(
+            store.verify_notification_ledger_chains().is_err(),
+            "deleting the latest ledger row must disagree with the preserved checkpoint"
+        );
+        assert_eq!(intent.intent_id.as_str(), claim.intent_id.as_str());
+    }
+
+    #[test]
     fn notification_ledger_v23_to_v24_migration_builds_baseline_from_existing_rows() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (_, intent) = enqueue_ledger_test_notification(&mut store);
