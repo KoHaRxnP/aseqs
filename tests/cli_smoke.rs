@@ -800,7 +800,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     );
     let requeue_column_stderr = String::from_utf8_lossy(&invalid_requeue_columns.stderr);
     assert!(
-        requeue_column_stderr.contains("notification requeue audit integrity check failed"),
+        requeue_column_stderr.contains("notification requeue integrity check failed"),
         "audit should identify the requeue column mismatch, got: {requeue_column_stderr}"
     );
 
