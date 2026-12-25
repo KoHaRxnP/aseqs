@@ -695,5 +695,42 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
     );
     assert_eq!(report["summary"]["requeue_event_count"], 1);
 
+    // Simulate corruption of the mutable projection while preserving the
+    // append-only delivery history. The audit must report the mismatch.
+    let database = directory.join(".aseqs").join("state.sqlite");
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should open for corruption fixture");
+    connection
+        .execute(
+            "UPDATE notification_outbox
+             SET attempt_count = attempt_count + 1
+             WHERE intent_id = ?1",
+            [first.intent.intent_id.as_str()],
+        )
+        .expect("test should be able to corrupt the mutable outbox projection");
+    drop(connection);
+
+    let corrupted_audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        corrupted_audit.status.success(),
+        "audit should report integrity findings without aborting: {}",
+        String::from_utf8_lossy(&corrupted_audit.stderr)
+    );
+    let corrupted_report: Value = serde_json::from_slice(&corrupted_audit.stdout)
+        .expect("corrupted audit should emit JSON");
+    assert_eq!(corrupted_report["integrity"]["status"], "issues_found");
+    assert_eq!(
+        corrupted_report["integrity"]["outbox_projection"],
+        "conflicts_found"
+    );
+    assert_eq!(
+        corrupted_report["integrity"]["delivery_history"],
+        "verified"
+    );
+    assert_eq!(
+        corrupted_report["summary"]["projection_conflict_count"],
+        1
+    );
+
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
