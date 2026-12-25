@@ -137,7 +137,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
         "notification" => {
             let Some(action) = args.next() else {
-                return Err("usage: aseqs notification <outbox|recovery|audit|history|requeue|requeue-history|validate-config> ...".into());
+                return Err("usage: aseqs notification <outbox|recovery|audit|history|review|review-history|requeue|requeue-history|validate-config> ...".into());
             };
             match action.as_str() {
                 "validate-config" => notification_validate_config(&mut args),
