@@ -749,7 +749,144 @@ BEFORE DELETE ON notification_review_events
 BEGIN SELECT RAISE(ABORT, 'append-only notification review ledger'); END;
 "#,
     ),
+    (
+        24,
+        r#"
+CREATE TABLE notification_ledger_checkpoints (
+    ledger_name TEXT PRIMARY KEY NOT NULL CHECK(ledger_name IN (
+        'notification_delivery_starts',
+        'notification_delivery_attempts',
+        'notification_requeue_events',
+        'notification_review_events'
+    )),
+    event_count INTEGER NOT NULL CHECK(event_count >= 0),
+    last_sequence INTEGER NOT NULL CHECK(last_sequence >= 0),
+    chain_head TEXT NOT NULL
+);
+"#,
+    ),
 ];
+
+/// Create the v24 baseline inside the migration transaction. This is run
+/// exactly once; opening an already-migrated database never rebuilds a chain.
+fn initialize_notification_ledger_checkpoints(
+    connection: &rusqlite::Connection,
+) -> Result<(), StoreError> {
+    const LEDGERS: &[(&str, &str)] = &[
+        ("notification_delivery_starts", "start_id"),
+        ("notification_delivery_attempts", "attempt_id"),
+        ("notification_requeue_events", "event_id"),
+        ("notification_review_events", "event_id"),
+    ];
+
+    for (ledger, id_column) in LEDGERS {
+        let mut head = notification_ledger_genesis_digest(ledger)?;
+        let mut count = 0_i64;
+        let mut last_sequence = 0_i64;
+        let sql = format!(
+            "SELECT inserted_sequence, {id_column}, payload_json, payload_digest
+             FROM {ledger} ORDER BY inserted_sequence ASC"
+        );
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (sequence, event_id, payload_json, payload_digest) = row?;
+            let payload: serde_json::Value = serde_json::from_str(&payload_json)?;
+            if sequence <= last_sequence
+                || String::from_utf8(canonical_json(&payload)?).ok().as_deref()
+                    != Some(payload_json.as_str())
+                || canonical_digest(&payload)?.as_str() != payload_digest
+            {
+                return Err(StoreError::InvalidInput(
+                    "notification ledger baseline payload integrity check failed",
+                ));
+            }
+            let payload_id = if *ledger == "notification_delivery_starts" {
+                payload.get("start_id")
+            } else if *ledger == "notification_delivery_attempts" {
+                payload.get("attempt_id")
+            } else {
+                payload.get("event_id")
+            }
+            .and_then(serde_json::Value::as_str);
+            if payload_id != Some(event_id.as_str()) {
+                return Err(StoreError::InvalidInput(
+                    "notification ledger baseline identity mismatch",
+                ));
+            }
+            head = notification_ledger_next_digest(
+                ledger,
+                &head,
+                sequence,
+                &event_id,
+                &payload_digest,
+            )?;
+            count += 1;
+            last_sequence = sequence;
+        }
+        connection.execute(
+            "INSERT INTO notification_ledger_checkpoints
+             (ledger_name, event_count, last_sequence, chain_head)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![ledger, count, last_sequence, head],
+        )?;
+    }
+    Ok(())
+}
+
+/// Advance one ledger checkpoint in the same transaction as its event insert.
+fn append_notification_ledger_checkpoint(
+    connection: &rusqlite::Connection,
+    ledger: &str,
+    inserted_sequence: i64,
+    event_id: &str,
+    payload_digest: &str,
+) -> Result<(), StoreError> {
+    let checkpoint: Option<(i64, i64, String)> = connection
+        .query_row(
+            "SELECT event_count, last_sequence, chain_head
+             FROM notification_ledger_checkpoints WHERE ledger_name = ?1",
+            params![ledger],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((event_count, last_sequence, previous_head)) = checkpoint else {
+        return Err(StoreError::InvalidInput(
+            "notification ledger checkpoint is missing",
+        ));
+    };
+    if inserted_sequence <= last_sequence || event_count < 0 {
+        return Err(StoreError::InvalidInput(
+            "notification ledger checkpoint sequence is inconsistent",
+        ));
+    }
+    let next_head = notification_ledger_next_digest(
+        ledger,
+        &previous_head,
+        inserted_sequence,
+        event_id,
+        payload_digest,
+    )?;
+    let changed = connection.execute(
+        "UPDATE notification_ledger_checkpoints
+         SET event_count = ?1, last_sequence = ?2, chain_head = ?3
+         WHERE ledger_name = ?4 AND event_count = ?5 AND last_sequence = ?6",
+        params![event_count + 1, inserted_sequence, next_head, ledger, event_count, last_sequence],
+    )?;
+    if changed != 1 {
+        return Err(StoreError::InvalidInput(
+            "notification ledger checkpoint update failed",
+        ));
+    }
+    Ok(())
+}
 
 /// Versioned, domain-separated hash-chain primitives for notification ledgers.
 /// Sequence values are bound into the chain but are intentionally not required
@@ -6026,6 +6163,13 @@ impl SqliteStore {
                 start_digest.as_str()
             ],
         )?;
+        append_notification_ledger_checkpoint(
+            &tx,
+            "notification_delivery_starts",
+            tx.last_insert_rowid(),
+            &start.start_id,
+            start_digest.as_str(),
+        )?;
         tx.execute(
             "UPDATE notification_outbox
              SET status = 'leased', attempt_count = ?1,
@@ -6188,6 +6332,13 @@ impl SqliteStore {
                 payload_json,
                 payload_digest.as_str()
             ],
+        )?;
+        append_notification_ledger_checkpoint(
+            &tx,
+            "notification_delivery_attempts",
+            tx.last_insert_rowid(),
+            &attempt.attempt_id,
+            payload_digest.as_str(),
         )?;
         tx.execute(
             "UPDATE notification_outbox
@@ -6717,6 +6868,13 @@ impl SqliteStore {
             params![event.event_id, event.intent_id.as_str(), event.prior_attempt_count, event.actor,
                 event.reason, event.recorded_at_unix_seconds as i64, event_json, event_digest.as_str()],
         )?;
+        append_notification_ledger_checkpoint(
+            &tx,
+            "notification_requeue_events",
+            tx.last_insert_rowid(),
+            &event.event_id,
+            event_digest.as_str(),
+        )?;
         tx.execute(
             "UPDATE notification_outbox SET status = 'pending', next_attempt_at = ?1,
              lease_token = NULL, lease_owner = NULL, lease_until = NULL,
@@ -6887,6 +7045,13 @@ impl SqliteStore {
                 event_digest.as_str()
             ],
         )?;
+        append_notification_ledger_checkpoint(
+            &tx,
+            "notification_review_events",
+            tx.last_insert_rowid(),
+            &event.event_id,
+            event_digest.as_str(),
+        )?;
         tx.commit()?;
         Ok(event)
     }
@@ -6996,6 +7161,9 @@ impl SqliteStore {
             let checksum = migration_checksum(sql);
             let tx = self.connection.transaction()?;
             tx.execute_batch(sql)?;
+            if *version == 24 {
+                initialize_notification_ledger_checkpoints(&tx)?;
+            }
             tx.execute(
                 "INSERT INTO schema_migrations(version, checksum) VALUES (?1, ?2)",
                 params![version, checksum],
