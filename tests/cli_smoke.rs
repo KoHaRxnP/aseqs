@@ -780,6 +780,41 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         .expect("test should restore the original requeue digest");
     drop(connection);
 
+    // A valid payload digest is not enough if duplicated SQL columns
+    // diverge from the canonical event payload.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen for requeue-column corruption");
+    connection
+        .execute(
+            "UPDATE notification_requeue_events SET actor = 'tampered-actor'
+             WHERE intent_id = ?1",
+            [first.intent.intent_id.as_str()],
+        )
+        .expect("test should be able to corrupt a requeue projection column");
+    drop(connection);
+
+    let invalid_requeue_columns = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        !invalid_requeue_columns.status.success(),
+        "audit must fail closed when requeue columns disagree with the payload"
+    );
+    let requeue_column_stderr = String::from_utf8_lossy(&invalid_requeue_columns.stderr);
+    assert!(
+        requeue_column_stderr.contains("notification requeue audit integrity check failed"),
+        "audit should identify the requeue column mismatch, got: {requeue_column_stderr}"
+    );
+
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen to restore requeue columns");
+    connection
+        .execute(
+            "UPDATE notification_requeue_events SET actor = 'operator-a'
+             WHERE intent_id = ?1",
+            [first.intent.intent_id.as_str()],
+        )
+        .expect("test should restore the requeue actor column");
+    drop(connection);
+
     // Review events are immutable evidence too. Corrupt one digest and
     // verify that the project-wide audit refuses to produce a report.
     let connection = rusqlite::Connection::open(&database)
@@ -831,6 +866,41 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
             ],
         )
         .expect("test should restore the original review digest");
+    drop(connection);
+
+    // Review SQL columns must remain bound to the canonical payload,
+    // including the attempt number used for exact delivery-start correlation.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen for review-column corruption");
+    connection
+        .execute(
+            "UPDATE notification_review_events SET attempt_number = attempt_number + 1
+             WHERE intent_id = ?1 AND start_id = ?2",
+            rusqlite::params![second.intent.intent_id.as_str(), second_start_id],
+        )
+        .expect("test should be able to corrupt a review projection column");
+    drop(connection);
+
+    let invalid_review_columns = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        !invalid_review_columns.status.success(),
+        "audit must fail closed when review columns disagree with the payload"
+    );
+    let review_column_stderr = String::from_utf8_lossy(&invalid_review_columns.stderr);
+    assert!(
+        review_column_stderr.contains("notification review audit integrity check failed"),
+        "audit should identify the review column mismatch, got: {review_column_stderr}"
+    );
+
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen to restore review columns");
+    connection
+        .execute(
+            "UPDATE notification_review_events SET attempt_number = 1
+             WHERE intent_id = ?1 AND start_id = ?2",
+            rusqlite::params![second.intent.intent_id.as_str(), second_start_id],
+        )
+        .expect("test should restore the review attempt number");
     drop(connection);
 
     // Immutable delivery evidence corruption is not a reportable projection
