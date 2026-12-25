@@ -904,6 +904,8 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             "requeue_history": "verified",
             "ledger_chains": "verified",
             "ledger_chain_scope": "all_rows_in_four_notification_ledgers",
+            "ledger_chain_baseline": "initialized_at_migration_v24",
+            "ledger_chain_historical_completeness": "not_proven_before_migration_v24",
             "outbox_projection": if projection_conflict_count == 0 { "consistent" } else { "conflicts_found" }
         },
         "summary": {
