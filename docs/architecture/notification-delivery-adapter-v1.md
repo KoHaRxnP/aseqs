@@ -467,3 +467,36 @@ acceptance or rejection. In particular, an incomplete delivery start remains
 an unknown external outcome even when its outbox projection is internally
 consistent. The audit is read-only and never repairs a projection, clears a
 lease, or triggers a retry.
+
+### Notification ledger integrity chains
+
+The project-wide audit also verifies four table-global integrity chains:
+delivery starts, delivery completions, dead-letter requeue events, and
+operator review events. Each chain binds the prior digest, ledger identifier,
+table-local `inserted_sequence`, stable event identifier, and the event's
+validated canonical payload digest. A checkpoint stores the event count, last
+observed sequence, and chain head. Sequence values are not required to be
+contiguous.
+
+Every append updates its event row and checkpoint in the same SQLite
+transaction. The audit recomputes each complete ledger chain and compares it
+with its checkpoint; it validates all rows in these ledgers, including rows
+outside the current project, because each chain is table-global. The output
+includes `integrity.ledger_chains`,
+`integrity.ledger_chain_scope`,
+`integrity.ledger_chain_baseline`,
+`integrity.ledger_chain_historical_completeness`, and
+`integrity.ledger_chain_event_count`.
+
+Migration v24 initializes the checkpoints from the rows present at migration
+time after validating their payloads and duplicated SQL columns. Therefore,
+the baseline detects subsequent row-level deletion or alteration when the
+checkpoint is preserved, but it cannot establish whether records were deleted
+before v24 was installed. The checkpoint resides in the same SQLite database:
+an actor able to rewrite both ledger rows and checkpoints can rewrite the
+chain. External checkpoint anchoring is not implemented.
+
+A successful chain verification is evidence of consistency relative to the
+v24 baseline and the stored checkpoints. It is not proof of historical
+completeness before that baseline, resistance to whole-database rewriting, or
+the outcome of an external provider operation.
