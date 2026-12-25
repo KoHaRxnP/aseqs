@@ -11119,10 +11119,12 @@ mod tests {
                 )
                 .is_err()
         );
-        assert!(store
-            .list_notification_requeue_events(&intent.intent_id)
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_notification_requeue_events(&intent.intent_id)
+                .unwrap()
+                .is_empty()
+        );
         let outbox = store.list_notification_outbox(&project, 10).unwrap();
         assert_eq!(outbox[0].status, "dead_letter");
         assert_eq!(outbox[0].attempt_count, 1);
@@ -11182,10 +11184,12 @@ mod tests {
             recorded_at_unix_seconds: 11,
         };
         assert!(store.record_notification_review_event(request).is_err());
-        assert!(store
-            .list_notification_review_events(&intent.intent_id)
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .list_notification_review_events(&intent.intent_id)
+                .unwrap()
+                .is_empty()
+        );
         let outbox = store.list_notification_outbox(&project, 10).unwrap();
         assert_eq!(outbox[0].status, "leased");
         assert_eq!(outbox[0].attempt_count, 1);
