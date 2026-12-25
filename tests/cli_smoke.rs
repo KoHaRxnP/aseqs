@@ -639,6 +639,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         .unwrap()
         .start;
     let first_start_id = first_start.start_id.clone();
+    let second_start_id = second_start.start_id.clone();
     for (intent_id, start, decision, actor) in [
         (
             first.intent.intent_id.clone(),
@@ -729,6 +730,59 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         "verified"
     );
     assert_eq!(corrupted_report["summary"]["projection_conflict_count"], 1);
+
+    // Review events are immutable evidence too. Corrupt one digest and
+    // verify that the project-wide audit refuses to produce a report.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen for review-history corruption");
+    let original_review_digest: String = connection
+        .query_row(
+            "SELECT payload_digest FROM notification_review_events
+             WHERE intent_id = ?1 AND start_id = ?2",
+            rusqlite::params![second.intent.intent_id.as_str(), second_start_id],
+            |row| row.get(0),
+        )
+        .expect("second review digest should exist");
+    connection
+        .execute_batch("DROP TRIGGER notification_review_events_no_update")
+        .expect("test should disable the review append-only trigger");
+    connection
+        .execute(
+            "UPDATE notification_review_events
+             SET payload_digest = 'sha256:tampered'
+             WHERE intent_id = ?1 AND start_id = ?2",
+            rusqlite::params![second.intent.intent_id.as_str(), second_start_id],
+        )
+        .expect("test should be able to corrupt immutable review evidence");
+    drop(connection);
+
+    let invalid_review_audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        !invalid_review_audit.status.success(),
+        "audit must fail closed when review history is corrupt"
+    );
+    let review_stderr = String::from_utf8_lossy(&invalid_review_audit.stderr);
+    assert!(
+        review_stderr.contains("notification review audit integrity check failed"),
+        "audit should identify the corrupted review event, got: {review_stderr}"
+    );
+
+    // Restore the test fixture so the subsequent delivery-history corruption
+    // independently exercises its own fail-closed validation path.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen to restore review fixture");
+    connection
+        .execute(
+            "UPDATE notification_review_events SET payload_digest = ?1
+             WHERE intent_id = ?2 AND start_id = ?3",
+            rusqlite::params![
+                original_review_digest,
+                second.intent.intent_id.as_str(),
+                second_start_id
+            ],
+        )
+        .expect("test should restore the original review digest");
+    drop(connection);
 
     // Immutable delivery evidence corruption is not a reportable projection
     // mismatch: loading the ledger must fail closed before emitting an audit.
