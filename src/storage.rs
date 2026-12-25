@@ -10903,6 +10903,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(store.verify_notification_ledger_chains().unwrap(), 1);
+        let start_id: String = store
+            .connection
+            .query_row(
+                "SELECT start_id FROM notification_delivery_starts
+                 WHERE intent_id = ?1 AND attempt_number = ?2",
+                params![claim.intent.intent_id.as_str(), claim.attempt_number],
+                |row| row.get(0),
+            )
+            .unwrap();
 
         store
             .connection
@@ -10912,7 +10921,7 @@ mod tests {
             .connection
             .execute(
                 "DELETE FROM notification_delivery_starts WHERE start_id = ?1",
-                params![claim.start_id],
+                params![start_id],
             )
             .unwrap();
 
@@ -10920,7 +10929,7 @@ mod tests {
             store.verify_notification_ledger_chains().is_err(),
             "deleting the latest ledger row must disagree with the preserved checkpoint"
         );
-        assert_eq!(intent.intent_id.as_str(), claim.intent_id.as_str());
+        assert_eq!(intent.intent_id.as_str(), claim.intent.intent_id.as_str());
     }
 
     #[test]
