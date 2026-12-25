@@ -155,6 +155,349 @@ pub fn notification_title(alert: &QualityAlert) -> &'static str {
     }
 }
 
+/// Result of one delivery attempt. The provider adapter must use the stable
+/// intent ID as its idempotency key whenever the provider supports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotificationDeliveryOutcome {
+    Delivered { provider_receipt: Option<String> },
+    RetryableFailure { message: String },
+    PermanentFailure { message: String },
+}
+
+/// A leased outbox item. The lease token is an optimistic concurrency guard,
+/// not a credential and not proof of worker identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryClaim {
+    pub claimed_at_unix_seconds: u64,
+    pub intent: NotificationIntent,
+    pub lease_token: String,
+    pub lease_owner: String,
+    pub lease_until_unix_seconds: u64,
+    pub attempt_number: u32,
+}
+
+/// An audited operator action that requeues a dead-lettered notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationRequeueEvent {
+    pub event_id: String,
+    pub intent_id: ContentDigest,
+    pub prior_attempt_count: u32,
+    pub actor: String,
+    pub reason: String,
+    pub recorded_at_unix_seconds: u64,
+}
+
+/// A recorded operator assessment of one exact notification delivery attempt.
+/// Decisions are advisory audit records and never mutate the outbox or trigger delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationReviewDecision {
+    Investigating,
+    Deferred,
+    RetryApproved,
+    Resolved,
+}
+
+/// Input for recording one operator review decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationReviewRequest {
+    pub intent_id: ContentDigest,
+    pub start_id: String,
+    pub attempt_number: u32,
+    pub event_id: String,
+    pub decision: NotificationReviewDecision,
+    pub actor: String,
+    pub reason: String,
+    pub recorded_at_unix_seconds: u64,
+}
+
+/// Append-only operator review event tied to an immutable delivery start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationReviewEvent {
+    pub event_id: String,
+    pub intent_id: ContentDigest,
+    pub start_id: String,
+    pub attempt_number: u32,
+    pub decision: NotificationReviewDecision,
+    pub actor: String,
+    pub reason: String,
+    pub recorded_at_unix_seconds: u64,
+}
+
+/// Immutable record that a worker claimed a delivery attempt. It is persisted
+/// before the claim is returned, so process crashes remain visible in history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryStart {
+    pub start_id: String,
+    pub intent_id: ContentDigest,
+    pub attempt_number: u32,
+    pub started_at_unix_seconds: u64,
+    pub lease_owner: String,
+    pub lease_until_unix_seconds: u64,
+}
+
+/// A delivery history row joins the immutable claim record with its optional
+/// completion. A missing completion is an explicit unknown outcome, not a
+/// successful or failed delivery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryHistoryEntry {
+    pub start: NotificationDeliveryStart,
+    pub completion: Option<NotificationDeliveryAttempt>,
+}
+
+/// Current projection used to interpret an incomplete immutable delivery start.
+/// This is deliberately a snapshot, not an additional source of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotificationDeliveryProjection<'a> {
+    pub status: &'a str,
+    pub attempt_count: u32,
+    pub next_attempt_at_unix_seconds: u64,
+    pub lease_until_unix_seconds: Option<u64>,
+}
+
+/// Operational interpretation of one immutable delivery-history entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationDeliveryRecoveryState {
+    Completed,
+    ActiveLease,
+    ExpiredLease,
+    RetryScheduled,
+    RetryDue,
+    SupersededUnknown,
+    ProjectionConflict,
+}
+
+/// One unresolved immutable delivery start interpreted against the current outbox projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryRecoveryItem {
+    pub history: NotificationDeliveryHistoryEntry,
+    pub state: NotificationDeliveryRecoveryState,
+    pub outbox_status: String,
+    pub current_attempt_count: u32,
+    pub next_attempt_at_unix_seconds: u64,
+    pub lease_until_unix_seconds: Option<u64>,
+}
+
+/// Check whether a terminal delivery completion agrees with the mutable outbox projection.
+pub fn notification_terminal_projection_matches(
+    status: &str,
+    delivered_at_unix_seconds: Option<u64>,
+    next_attempt_at_unix_seconds: u64,
+    completion: &NotificationDeliveryAttempt,
+    matching_requeue_exists: bool,
+) -> bool {
+    match (status, &completion.outcome) {
+        ("delivered", NotificationDeliveryOutcome::Delivered { .. }) => {
+            delivered_at_unix_seconds == Some(completion.completed_at_unix_seconds)
+        }
+        ("dead_letter", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
+            completion.retry_at_unix_seconds.is_none()
+        }
+        ("pending", NotificationDeliveryOutcome::RetryableFailure { .. }) => {
+            completion.retry_at_unix_seconds == Some(next_attempt_at_unix_seconds)
+        }
+        ("pending", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
+            matching_requeue_exists && completion.retry_at_unix_seconds.is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Validate one mutable outbox projection against its immutable delivery history.
+pub fn notification_outbox_projection_has_conflicts(
+    status: &str,
+    attempt_count: u32,
+    next_attempt_at_unix_seconds: u64,
+    delivered_at_unix_seconds: Option<u64>,
+    lease_until_unix_seconds: Option<u64>,
+    history: &[NotificationDeliveryHistoryEntry],
+    requeues: &[NotificationRequeueEvent],
+) -> bool {
+    if usize::try_from(attempt_count).ok() != Some(history.len()) {
+        return true;
+    }
+
+    for entry in history.iter().filter(|entry| entry.completion.is_none()) {
+        let state = classify_notification_delivery_history(
+            entry,
+            NotificationDeliveryProjection {
+                status,
+                attempt_count,
+                next_attempt_at_unix_seconds,
+                lease_until_unix_seconds,
+            },
+            next_attempt_at_unix_seconds,
+        );
+        if state == NotificationDeliveryRecoveryState::ProjectionConflict {
+            return true;
+        }
+    }
+
+    if history.is_empty() && matches!(status, "delivered" | "dead_letter") {
+        return true;
+    }
+
+    if let Some(latest) = history.last() {
+        if let Some(completion) = &latest.completion {
+            let matching_requeue_exists = requeues.last().is_some_and(|event| {
+                event.prior_attempt_count == attempt_count
+                    && event.recorded_at_unix_seconds == next_attempt_at_unix_seconds
+            });
+            if !notification_terminal_projection_matches(
+                status,
+                delivered_at_unix_seconds,
+                next_attempt_at_unix_seconds,
+                completion,
+                matching_requeue_exists,
+            ) {
+                return true;
+            }
+        } else if matches!(status, "delivered" | "dead_letter") {
+            return true;
+        }
+    }
+
+    match status {
+        "delivered" => delivered_at_unix_seconds.is_none() || lease_until_unix_seconds.is_some(),
+        "dead_letter" | "pending" => {
+            delivered_at_unix_seconds.is_some() || lease_until_unix_seconds.is_some()
+        }
+        "leased" => {
+            delivered_at_unix_seconds.is_some()
+                || lease_until_unix_seconds.is_none()
+                || history.last().is_none_or(|entry| {
+                    entry.completion.is_some()
+                        || Some(entry.start.lease_until_unix_seconds) != lease_until_unix_seconds
+                })
+        }
+        _ => true,
+    }
+}
+
+/// Decide whether an unresolved delivery record warrants operator review.
+/// Age is measured from the immutable start timestamp; elapsed time alone does
+/// not prove that a provider accepted or rejected a send.
+pub fn notification_delivery_requires_attention(
+    state: NotificationDeliveryRecoveryState,
+    age_seconds: u64,
+    stale_after_seconds: u64,
+) -> bool {
+    age_seconds >= stale_after_seconds
+        && matches!(
+            state,
+            NotificationDeliveryRecoveryState::ExpiredLease
+                | NotificationDeliveryRecoveryState::RetryDue
+                | NotificationDeliveryRecoveryState::SupersededUnknown
+                | NotificationDeliveryRecoveryState::ProjectionConflict
+        )
+}
+
+/// Deterministic operator triage priority. This is a presentation aid, not an authorization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationRecoveryPriority {
+    Critical,
+    ActionRequired,
+    Waiting,
+}
+
+/// Review-aware summary for one incomplete delivery start. Review decisions never
+/// change the underlying delivery classification or suppress operational attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationRecoveryTriage {
+    pub priority: NotificationRecoveryPriority,
+    pub review_decision: Option<NotificationReviewDecision>,
+    pub requires_attention: bool,
+    pub resolved_review_on_incomplete_delivery: bool,
+}
+
+/// Produce a stable triage projection using only explicit recovery state, age,
+/// threshold, and the latest exact-target review annotation.
+pub fn notification_recovery_triage(
+    state: NotificationDeliveryRecoveryState,
+    age_seconds: u64,
+    stale_after_seconds: u64,
+    latest_review: Option<NotificationReviewDecision>,
+) -> NotificationRecoveryTriage {
+    let requires_attention =
+        notification_delivery_requires_attention(state, age_seconds, stale_after_seconds);
+    let priority = match state {
+        NotificationDeliveryRecoveryState::ProjectionConflict => {
+            NotificationRecoveryPriority::Critical
+        }
+        NotificationDeliveryRecoveryState::ExpiredLease
+        | NotificationDeliveryRecoveryState::RetryDue
+        | NotificationDeliveryRecoveryState::SupersededUnknown
+            if requires_attention =>
+        {
+            NotificationRecoveryPriority::ActionRequired
+        }
+        _ => NotificationRecoveryPriority::Waiting,
+    };
+    NotificationRecoveryTriage {
+        priority,
+        review_decision: latest_review,
+        requires_attention,
+        resolved_review_on_incomplete_delivery: latest_review
+            == Some(NotificationReviewDecision::Resolved),
+    }
+}
+
+/// Classify history without rewriting it or guessing whether an external side
+/// effect occurred. A missing completion remains unknown even after a later
+/// attempt supersedes it.
+pub fn classify_notification_delivery_history(
+    entry: &NotificationDeliveryHistoryEntry,
+    projection: NotificationDeliveryProjection<'_>,
+    now_unix_seconds: u64,
+) -> NotificationDeliveryRecoveryState {
+    if entry.completion.is_some() {
+        return NotificationDeliveryRecoveryState::Completed;
+    }
+
+    if entry.start.attempt_number < projection.attempt_count {
+        return NotificationDeliveryRecoveryState::SupersededUnknown;
+    }
+    if entry.start.attempt_number != projection.attempt_count {
+        return NotificationDeliveryRecoveryState::ProjectionConflict;
+    }
+
+    match projection.status {
+        "leased" => match projection.lease_until_unix_seconds {
+            Some(until) if until > now_unix_seconds => {
+                NotificationDeliveryRecoveryState::ActiveLease
+            }
+            Some(_) => NotificationDeliveryRecoveryState::ExpiredLease,
+            None => NotificationDeliveryRecoveryState::ProjectionConflict,
+        },
+        "pending" => {
+            if projection.lease_until_unix_seconds.is_some() {
+                return NotificationDeliveryRecoveryState::ProjectionConflict;
+            }
+            if projection.next_attempt_at_unix_seconds > now_unix_seconds {
+                NotificationDeliveryRecoveryState::RetryScheduled
+            } else {
+                NotificationDeliveryRecoveryState::RetryDue
+            }
+        }
+        "delivered" | "dead_letter" => NotificationDeliveryRecoveryState::ProjectionConflict,
+        _ => NotificationDeliveryRecoveryState::ProjectionConflict,
+    }
+}
+
+/// Immutable record of a completed delivery attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeliveryAttempt {
+    pub attempt_id: String,
+    pub intent_id: ContentDigest,
+    pub attempt_number: u32,
+    pub started_at_unix_seconds: u64,
+    pub completed_at_unix_seconds: u64,
+    pub outcome: NotificationDeliveryOutcome,
+    pub retry_at_unix_seconds: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,347 +1017,4 @@ mod tests {
             NotificationDeliveryRecoveryState::Completed
         );
     }
-}
-
-/// Result of one delivery attempt. The provider adapter must use the stable
-/// intent ID as its idempotency key whenever the provider supports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum NotificationDeliveryOutcome {
-    Delivered { provider_receipt: Option<String> },
-    RetryableFailure { message: String },
-    PermanentFailure { message: String },
-}
-
-/// A leased outbox item. The lease token is an optimistic concurrency guard,
-/// not a credential and not proof of worker identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationDeliveryClaim {
-    pub claimed_at_unix_seconds: u64,
-    pub intent: NotificationIntent,
-    pub lease_token: String,
-    pub lease_owner: String,
-    pub lease_until_unix_seconds: u64,
-    pub attempt_number: u32,
-}
-
-/// An audited operator action that requeues a dead-lettered notification.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationRequeueEvent {
-    pub event_id: String,
-    pub intent_id: ContentDigest,
-    pub prior_attempt_count: u32,
-    pub actor: String,
-    pub reason: String,
-    pub recorded_at_unix_seconds: u64,
-}
-
-/// A recorded operator assessment of one exact notification delivery attempt.
-/// Decisions are advisory audit records and never mutate the outbox or trigger delivery.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NotificationReviewDecision {
-    Investigating,
-    Deferred,
-    RetryApproved,
-    Resolved,
-}
-
-/// Input for recording one operator review decision.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotificationReviewRequest {
-    pub intent_id: ContentDigest,
-    pub start_id: String,
-    pub attempt_number: u32,
-    pub event_id: String,
-    pub decision: NotificationReviewDecision,
-    pub actor: String,
-    pub reason: String,
-    pub recorded_at_unix_seconds: u64,
-}
-
-/// Append-only operator review event tied to an immutable delivery start.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationReviewEvent {
-    pub event_id: String,
-    pub intent_id: ContentDigest,
-    pub start_id: String,
-    pub attempt_number: u32,
-    pub decision: NotificationReviewDecision,
-    pub actor: String,
-    pub reason: String,
-    pub recorded_at_unix_seconds: u64,
-}
-
-/// Immutable record that a worker claimed a delivery attempt. It is persisted
-/// before the claim is returned, so process crashes remain visible in history.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationDeliveryStart {
-    pub start_id: String,
-    pub intent_id: ContentDigest,
-    pub attempt_number: u32,
-    pub started_at_unix_seconds: u64,
-    pub lease_owner: String,
-    pub lease_until_unix_seconds: u64,
-}
-
-/// A delivery history row joins the immutable claim record with its optional
-/// completion. A missing completion is an explicit unknown outcome, not a
-/// successful or failed delivery.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationDeliveryHistoryEntry {
-    pub start: NotificationDeliveryStart,
-    pub completion: Option<NotificationDeliveryAttempt>,
-}
-
-/// Current projection used to interpret an incomplete immutable delivery start.
-/// This is deliberately a snapshot, not an additional source of truth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotificationDeliveryProjection<'a> {
-    pub status: &'a str,
-    pub attempt_count: u32,
-    pub next_attempt_at_unix_seconds: u64,
-    pub lease_until_unix_seconds: Option<u64>,
-}
-
-/// Operational interpretation of one immutable delivery-history entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NotificationDeliveryRecoveryState {
-    Completed,
-    ActiveLease,
-    ExpiredLease,
-    RetryScheduled,
-    RetryDue,
-    SupersededUnknown,
-    ProjectionConflict,
-}
-
-/// One unresolved immutable delivery start interpreted against the current outbox projection.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationDeliveryRecoveryItem {
-    pub history: NotificationDeliveryHistoryEntry,
-    pub state: NotificationDeliveryRecoveryState,
-    pub outbox_status: String,
-    pub current_attempt_count: u32,
-    pub next_attempt_at_unix_seconds: u64,
-    pub lease_until_unix_seconds: Option<u64>,
-}
-
-/// Check whether a terminal delivery completion agrees with the mutable outbox projection.
-pub fn notification_terminal_projection_matches(
-    status: &str,
-    delivered_at_unix_seconds: Option<u64>,
-    next_attempt_at_unix_seconds: u64,
-    completion: &NotificationDeliveryAttempt,
-    matching_requeue_exists: bool,
-) -> bool {
-    match (status, &completion.outcome) {
-        ("delivered", NotificationDeliveryOutcome::Delivered { .. }) => {
-            delivered_at_unix_seconds == Some(completion.completed_at_unix_seconds)
-        }
-        ("dead_letter", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
-            completion.retry_at_unix_seconds.is_none()
-        }
-        ("pending", NotificationDeliveryOutcome::RetryableFailure { .. }) => {
-            completion.retry_at_unix_seconds == Some(next_attempt_at_unix_seconds)
-        }
-        ("pending", NotificationDeliveryOutcome::PermanentFailure { .. }) => {
-            matching_requeue_exists && completion.retry_at_unix_seconds.is_none()
-        }
-        _ => false,
-    }
-}
-
-/// Validate one mutable outbox projection against its immutable delivery history.
-pub fn notification_outbox_projection_has_conflicts(
-    status: &str,
-    attempt_count: u32,
-    next_attempt_at_unix_seconds: u64,
-    delivered_at_unix_seconds: Option<u64>,
-    lease_until_unix_seconds: Option<u64>,
-    history: &[NotificationDeliveryHistoryEntry],
-    requeues: &[NotificationRequeueEvent],
-) -> bool {
-    if usize::try_from(attempt_count).ok() != Some(history.len()) {
-        return true;
-    }
-
-    for entry in history.iter().filter(|entry| entry.completion.is_none()) {
-        let state = classify_notification_delivery_history(
-            entry,
-            NotificationDeliveryProjection {
-                status,
-                attempt_count,
-                next_attempt_at_unix_seconds,
-                lease_until_unix_seconds,
-            },
-            next_attempt_at_unix_seconds,
-        );
-        if state == NotificationDeliveryRecoveryState::ProjectionConflict {
-            return true;
-        }
-    }
-
-    if history.is_empty() && matches!(status, "delivered" | "dead_letter") {
-        return true;
-    }
-
-    if let Some(latest) = history.last() {
-        if let Some(completion) = &latest.completion {
-            let matching_requeue_exists = requeues.last().is_some_and(|event| {
-                event.prior_attempt_count == attempt_count
-                    && event.recorded_at_unix_seconds == next_attempt_at_unix_seconds
-            });
-            if !notification_terminal_projection_matches(
-                status,
-                delivered_at_unix_seconds,
-                next_attempt_at_unix_seconds,
-                completion,
-                matching_requeue_exists,
-            ) {
-                return true;
-            }
-        } else if matches!(status, "delivered" | "dead_letter") {
-            return true;
-        }
-    }
-
-    match status {
-        "delivered" => delivered_at_unix_seconds.is_none() || lease_until_unix_seconds.is_some(),
-        "dead_letter" | "pending" => {
-            delivered_at_unix_seconds.is_some() || lease_until_unix_seconds.is_some()
-        }
-        "leased" => {
-            delivered_at_unix_seconds.is_some()
-                || lease_until_unix_seconds.is_none()
-                || history.last().is_none_or(|entry| {
-                    entry.completion.is_some()
-                        || Some(entry.start.lease_until_unix_seconds) != lease_until_unix_seconds
-                })
-        }
-        _ => true,
-    }
-}
-
-/// Decide whether an unresolved delivery record warrants operator review.
-/// Age is measured from the immutable start timestamp; elapsed time alone does
-/// not prove that a provider accepted or rejected a send.
-pub fn notification_delivery_requires_attention(
-    state: NotificationDeliveryRecoveryState,
-    age_seconds: u64,
-    stale_after_seconds: u64,
-) -> bool {
-    age_seconds >= stale_after_seconds
-        && matches!(
-            state,
-            NotificationDeliveryRecoveryState::ExpiredLease
-                | NotificationDeliveryRecoveryState::RetryDue
-                | NotificationDeliveryRecoveryState::SupersededUnknown
-                | NotificationDeliveryRecoveryState::ProjectionConflict
-        )
-}
-
-/// Deterministic operator triage priority. This is a presentation aid, not an authorization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NotificationRecoveryPriority {
-    Critical,
-    ActionRequired,
-    Waiting,
-}
-
-/// Review-aware summary for one incomplete delivery start. Review decisions never
-/// change the underlying delivery classification or suppress operational attention.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationRecoveryTriage {
-    pub priority: NotificationRecoveryPriority,
-    pub review_decision: Option<NotificationReviewDecision>,
-    pub requires_attention: bool,
-    pub resolved_review_on_incomplete_delivery: bool,
-}
-
-/// Produce a stable triage projection using only explicit recovery state, age,
-/// threshold, and the latest exact-target review annotation.
-pub fn notification_recovery_triage(
-    state: NotificationDeliveryRecoveryState,
-    age_seconds: u64,
-    stale_after_seconds: u64,
-    latest_review: Option<NotificationReviewDecision>,
-) -> NotificationRecoveryTriage {
-    let requires_attention =
-        notification_delivery_requires_attention(state, age_seconds, stale_after_seconds);
-    let priority = match state {
-        NotificationDeliveryRecoveryState::ProjectionConflict => {
-            NotificationRecoveryPriority::Critical
-        }
-        NotificationDeliveryRecoveryState::ExpiredLease
-        | NotificationDeliveryRecoveryState::RetryDue
-        | NotificationDeliveryRecoveryState::SupersededUnknown
-            if requires_attention =>
-        {
-            NotificationRecoveryPriority::ActionRequired
-        }
-        _ => NotificationRecoveryPriority::Waiting,
-    };
-    NotificationRecoveryTriage {
-        priority,
-        review_decision: latest_review,
-        requires_attention,
-        resolved_review_on_incomplete_delivery: latest_review
-            == Some(NotificationReviewDecision::Resolved),
-    }
-}
-
-/// Classify history without rewriting it or guessing whether an external side
-/// effect occurred. A missing completion remains unknown even after a later
-/// attempt supersedes it.
-pub fn classify_notification_delivery_history(
-    entry: &NotificationDeliveryHistoryEntry,
-    projection: NotificationDeliveryProjection<'_>,
-    now_unix_seconds: u64,
-) -> NotificationDeliveryRecoveryState {
-    if entry.completion.is_some() {
-        return NotificationDeliveryRecoveryState::Completed;
-    }
-
-    if entry.start.attempt_number < projection.attempt_count {
-        return NotificationDeliveryRecoveryState::SupersededUnknown;
-    }
-    if entry.start.attempt_number != projection.attempt_count {
-        return NotificationDeliveryRecoveryState::ProjectionConflict;
-    }
-
-    match projection.status {
-        "leased" => match projection.lease_until_unix_seconds {
-            Some(until) if until > now_unix_seconds => {
-                NotificationDeliveryRecoveryState::ActiveLease
-            }
-            Some(_) => NotificationDeliveryRecoveryState::ExpiredLease,
-            None => NotificationDeliveryRecoveryState::ProjectionConflict,
-        },
-        "pending" => {
-            if projection.lease_until_unix_seconds.is_some() {
-                return NotificationDeliveryRecoveryState::ProjectionConflict;
-            }
-            if projection.next_attempt_at_unix_seconds > now_unix_seconds {
-                NotificationDeliveryRecoveryState::RetryScheduled
-            } else {
-                NotificationDeliveryRecoveryState::RetryDue
-            }
-        }
-        "delivered" | "dead_letter" => NotificationDeliveryRecoveryState::ProjectionConflict,
-        _ => NotificationDeliveryRecoveryState::ProjectionConflict,
-    }
-}
-
-/// Immutable record of a completed delivery attempt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NotificationDeliveryAttempt {
-    pub attempt_id: String,
-    pub intent_id: ContentDigest,
-    pub attempt_number: u32,
-    pub started_at_unix_seconds: u64,
-    pub completed_at_unix_seconds: u64,
-    pub outcome: NotificationDeliveryOutcome,
-    pub retry_at_unix_seconds: Option<u64>,
 }
