@@ -6575,16 +6575,16 @@ impl SqliteStore {
                     {
                         let message = match *ledger {
                             "notification_delivery_starts" => {
-                                "notification delivery start audit integrity check failed"
+                                "notification delivery start integrity check failed"
                             }
                             "notification_delivery_attempts" => {
-                                "notification delivery attempt audit integrity check failed"
+                                "notification delivery attempt integrity check failed"
                             }
                             "notification_requeue_events" => {
-                                "notification requeue audit integrity check failed"
+                                "notification requeue integrity check failed"
                             }
                             "notification_review_events" => {
-                                "notification review audit integrity check failed"
+                                "notification review integrity check failed"
                             }
                             _ => "notification ledger chain event integrity check failed",
                         };
