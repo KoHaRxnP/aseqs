@@ -11020,6 +11020,197 @@ mod tests {
     }
 
     #[test]
+    fn notification_attempt_checkpoint_failure_rolls_back_attempt_and_outbox_completion() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, intent) = enqueue_ledger_test_notification(&mut store);
+        let claim = store
+            .claim_notification_delivery("attempt-rollback-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_attempt_checkpoint_update
+                 BEFORE UPDATE ON notification_ledger_checkpoints
+                 WHEN OLD.ledger_name = 'notification_delivery_attempts'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected checkpoint failure');
+                 END;",
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .complete_notification_delivery(
+                    &claim,
+                    crate::notification::NotificationDeliveryOutcome::Delivered {
+                        provider_receipt: Some("rollback-receipt".to_owned()),
+                    },
+                    11,
+                    None,
+                )
+                .is_err()
+        );
+        let history = store
+            .list_notification_delivery_history(&intent.intent_id)
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert!(history[0].completion.is_none());
+        let outbox = store.list_notification_outbox(&project, 10).unwrap();
+        assert_eq!(outbox[0].status, "leased");
+        assert_eq!(outbox[0].attempt_count, 1);
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 1);
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_attempt_checkpoint_update;")
+            .unwrap();
+        store
+            .complete_notification_delivery(
+                &claim,
+                crate::notification::NotificationDeliveryOutcome::Delivered {
+                    provider_receipt: Some("rollback-receipt".to_owned()),
+                },
+                11,
+                None,
+            )
+            .unwrap();
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 2);
+    }
+
+    #[test]
+    fn notification_requeue_checkpoint_failure_rolls_back_event_and_outbox_projection() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, intent) = enqueue_ledger_test_notification(&mut store);
+        let claim = store
+            .claim_notification_delivery("requeue-rollback-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        store
+            .complete_notification_delivery(
+                &claim,
+                crate::notification::NotificationDeliveryOutcome::PermanentFailure {
+                    message: "adapter_permanent:rejected".to_owned(),
+                },
+                11,
+                None,
+            )
+            .unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_requeue_checkpoint_update
+                 BEFORE UPDATE ON notification_ledger_checkpoints
+                 WHEN OLD.ledger_name = 'notification_requeue_events'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected checkpoint failure');
+                 END;",
+            )
+            .unwrap();
+
+        assert!(
+            store
+                .requeue_dead_letter_notification(
+                    &intent.intent_id,
+                    &format!("nre_{}", uuid::Uuid::now_v7()),
+                    "operator",
+                    "Test checkpoint rollback",
+                    20,
+                )
+                .is_err()
+        );
+        assert!(store
+            .list_notification_requeue_events(&intent.intent_id)
+            .unwrap()
+            .is_empty());
+        let outbox = store.list_notification_outbox(&project, 10).unwrap();
+        assert_eq!(outbox[0].status, "dead_letter");
+        assert_eq!(outbox[0].attempt_count, 1);
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 2);
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_requeue_checkpoint_update;")
+            .unwrap();
+        store
+            .requeue_dead_letter_notification(
+                &intent.intent_id,
+                &format!("nre_{}", uuid::Uuid::now_v7()),
+                "operator",
+                "Test checkpoint rollback",
+                20,
+            )
+            .unwrap();
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 3);
+    }
+
+    #[test]
+    fn notification_review_checkpoint_failure_rolls_back_event_without_outbox_mutation() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (project, intent) = enqueue_ledger_test_notification(&mut store);
+        let claim = store
+            .claim_notification_delivery("review-rollback-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        let start = store
+            .list_notification_delivery_history(&intent.intent_id)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+            .start;
+        store
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_review_checkpoint_update
+                 BEFORE UPDATE ON notification_ledger_checkpoints
+                 WHEN OLD.ledger_name = 'notification_review_events'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected checkpoint failure');
+                 END;",
+            )
+            .unwrap();
+
+        let request = crate::notification::NotificationReviewRequest {
+            intent_id: intent.intent_id.clone(),
+            start_id: start.start_id.clone(),
+            attempt_number: claim.attempt_number,
+            event_id: format!("nrv_{}", uuid::Uuid::now_v7()),
+            decision: crate::notification::NotificationReviewDecision::Investigating,
+            actor: "operator".to_owned(),
+            reason: "Test checkpoint rollback".to_owned(),
+            recorded_at_unix_seconds: 11,
+        };
+        assert!(store.record_notification_review_event(request).is_err());
+        assert!(store
+            .list_notification_review_events(&intent.intent_id)
+            .unwrap()
+            .is_empty());
+        let outbox = store.list_notification_outbox(&project, 10).unwrap();
+        assert_eq!(outbox[0].status, "leased");
+        assert_eq!(outbox[0].attempt_count, 1);
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 1);
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER reject_review_checkpoint_update;")
+            .unwrap();
+        store
+            .record_notification_review_event(crate::notification::NotificationReviewRequest {
+                intent_id: intent.intent_id.clone(),
+                start_id: start.start_id,
+                attempt_number: claim.attempt_number,
+                event_id: format!("nrv_{}", uuid::Uuid::now_v7()),
+                decision: crate::notification::NotificationReviewDecision::Investigating,
+                actor: "operator".to_owned(),
+                reason: "Test checkpoint rollback".to_owned(),
+                recorded_at_unix_seconds: 11,
+            })
+            .unwrap();
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 2);
+    }
+
+    #[test]
     fn notification_ledger_chains_initialize_empty_and_detect_checkpoint_tampering() {
         let store = SqliteStore::open_in_memory().unwrap();
         assert_eq!(store.schema_version().unwrap(), 24);
