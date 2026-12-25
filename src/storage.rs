@@ -10933,6 +10933,55 @@ mod tests {
     }
 
     #[test]
+    fn notification_ledger_chain_verification_covers_rows_from_other_projects() {
+        let mut store = SqliteStore::open_in_memory().unwrap();
+        let (_, current_project_intent) = enqueue_ledger_test_notification(&mut store);
+        let (other_project, other_project_intent) =
+            enqueue_ledger_test_notification(&mut store);
+        assert_ne!(
+            current_project_intent.intent_id,
+            other_project_intent.intent_id
+        );
+
+        let other_claim = store
+            .claim_notification_delivery("other-project-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            other_claim.intent.intent_id,
+            other_project_intent.intent_id
+        );
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 2);
+
+        // The current project has no relationship to this second project's
+        // delivery start. The table-global chain must nevertheless cover it.
+        store
+            .connection
+            .execute_batch("DROP TRIGGER notification_delivery_starts_no_delete;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "DELETE FROM notification_delivery_starts
+                 WHERE intent_id = ?1 AND attempt_number = ?2",
+                params![
+                    other_project_intent.intent_id.as_str(),
+                    other_claim.attempt_number
+                ],
+            )
+            .unwrap();
+
+        assert!(
+            store.verify_notification_ledger_chains().is_err(),
+            "a row belonging to another project must still be covered by the global ledger chain"
+        );
+        assert_ne!(
+            other_project,
+            current_project_intent.project_id
+        );
+    }
+
+    #[test]
     fn notification_ledger_v23_to_v24_migration_builds_baseline_from_existing_rows() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (_, intent) = enqueue_ledger_test_notification(&mut store);
