@@ -716,8 +716,8 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         "audit should report integrity findings without aborting: {}",
         String::from_utf8_lossy(&corrupted_audit.stderr)
     );
-    let corrupted_report: Value = serde_json::from_slice(&corrupted_audit.stdout)
-        .expect("corrupted audit should emit JSON");
+    let corrupted_report: Value =
+        serde_json::from_slice(&corrupted_audit.stdout).expect("corrupted audit should emit JSON");
     assert_eq!(corrupted_report["integrity"]["status"], "issues_found");
     assert_eq!(
         corrupted_report["integrity"]["outbox_projection"],
@@ -727,10 +727,7 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         corrupted_report["integrity"]["delivery_history"],
         "verified"
     );
-    assert_eq!(
-        corrupted_report["summary"]["projection_conflict_count"],
-        1
-    );
+    assert_eq!(corrupted_report["summary"]["projection_conflict_count"], 1);
 
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
