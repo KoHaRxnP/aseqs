@@ -10937,8 +10937,7 @@ mod tests {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (current_project, current_project_intent) =
             enqueue_ledger_test_notification(&mut store);
-        let (other_project, other_project_intent) =
-            enqueue_ledger_test_notification(&mut store);
+        let (other_project, other_project_intent) = enqueue_ledger_test_notification(&mut store);
         assert_ne!(current_project, other_project);
         assert_ne!(
             current_project_intent.intent_id,
@@ -10957,10 +10956,7 @@ mod tests {
             .claim_notification_delivery("other-project-worker", 10, 30)
             .unwrap()
             .unwrap();
-        assert_eq!(
-            other_claim.intent.intent_id,
-            other_project_intent.intent_id
-        );
+        assert_eq!(other_claim.intent.intent_id, other_project_intent.intent_id);
         assert_eq!(store.verify_notification_ledger_chains().unwrap(), 2);
 
         // The current project has no relationship to this second project's
