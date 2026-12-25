@@ -867,7 +867,7 @@ fn initialize_notification_ledger_checkpoints(
         let mut last_sequence = 0_i64;
         let sql = notification_ledger_select_sql(ledger)
             .ok_or(StoreError::InvalidInput("unknown notification ledger"))?;
-        let mut statement = connection.prepare(&sql)?;
+        let mut statement = connection.prepare(sql)?;
         let rows = statement.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -6546,7 +6546,7 @@ impl SqliteStore {
             let sql = notification_ledger_select_sql(ledger)
                 .ok_or(StoreError::InvalidInput("unknown notification ledger"))?;
             {
-                let mut statement = self.connection.prepare(&sql)?;
+                let mut statement = self.connection.prepare(sql)?;
                 let rows = statement.query_map([], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
