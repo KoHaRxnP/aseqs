@@ -1,6 +1,6 @@
 # ADR-0020: Chained Integrity Checkpoints for Notification Ledgers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-25
 
 ## Context
