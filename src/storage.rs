@@ -10956,6 +10956,24 @@ mod tests {
                 )
                 .is_err()
         );
+        assert_eq!(store.verify_notification_ledger_chains().unwrap(), 5);
+
+        store
+            .connection
+            .execute_batch("DROP TRIGGER notification_delivery_starts_no_delete;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "DELETE FROM notification_delivery_starts
+                 WHERE intent_id = ?1 AND attempt_number = 1",
+                params![intents[0].intent_id.as_str()],
+            )
+            .unwrap();
+        assert!(
+            store.verify_notification_ledger_chains().is_err(),
+            "a deleted interior ledger row must disagree with its checkpoint"
+        );
     }
 
     #[test]
