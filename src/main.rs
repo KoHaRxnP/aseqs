@@ -824,6 +824,7 @@ fn notification_recovery(args: &mut impl Iterator<Item = String>) -> Result<(), 
 fn notification_audit() -> Result<(), Box<dyn Error>> {
     let config = load_project_config()?;
     let store = open_store()?;
+    let ledger_chain_event_count = store.verify_notification_ledger_chains()?;
     let intents = store.list_notification_outbox_all(&config.project_id)?;
 
     let mut delivery_start_count = 0usize;
@@ -901,6 +902,8 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             "review_history": "verified",
             "review_targets": "verified",
             "requeue_history": "verified",
+            "ledger_chains": "verified",
+            "ledger_chain_scope": "all_rows_in_four_notification_ledgers",
             "outbox_projection": if projection_conflict_count == 0 { "consistent" } else { "conflicts_found" }
         },
         "summary": {
@@ -912,7 +915,8 @@ fn notification_audit() -> Result<(), Box<dyn Error>> {
             "projection_conflict_count": projection_conflict_count,
             "review_event_count": review_event_count,
             "review_decision_counts": review_decision_counts,
-            "requeue_event_count": requeue_event_count
+            "requeue_event_count": requeue_event_count,
+            "ledger_chain_event_count": ledger_chain_event_count
         }
     }))?;
     Ok(())
