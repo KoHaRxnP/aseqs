@@ -855,19 +855,18 @@ fn initialize_notification_ledger_checkpoints(
     connection: &rusqlite::Connection,
 ) -> Result<(), StoreError> {
     const LEDGERS: &[&str] = &[
-            "notification_delivery_starts",
-            "notification_delivery_attempts",
-            "notification_requeue_events",
-            "notification_review_events",
-        ];
+        "notification_delivery_starts",
+        "notification_delivery_attempts",
+        "notification_requeue_events",
+        "notification_review_events",
+    ];
 
     for ledger in LEDGERS {
         let mut head = notification_ledger_genesis_digest(ledger)?;
         let mut count = 0_i64;
         let mut last_sequence = 0_i64;
-        let sql = notification_ledger_select_sql(ledger).ok_or(
-            StoreError::InvalidInput("unknown notification ledger"),
-        )?;
+        let sql = notification_ledger_select_sql(ledger)
+            .ok_or(StoreError::InvalidInput("unknown notification ledger"))?;
         let mut statement = connection.prepare(&sql)?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -6544,9 +6543,8 @@ impl SqliteStore {
             let mut head = notification_ledger_genesis_digest(ledger)?;
             let mut count = 0_i64;
             let mut last_sequence = 0_i64;
-            let sql = notification_ledger_select_sql(ledger).ok_or(
-                StoreError::InvalidInput("unknown notification ledger"),
-            )?;
+            let sql = notification_ledger_select_sql(ledger)
+                .ok_or(StoreError::InvalidInput("unknown notification ledger"))?;
             {
                 let mut statement = self.connection.prepare(&sql)?;
                 let rows = statement.query_map([], |row| {
