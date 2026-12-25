@@ -878,7 +878,14 @@ fn append_notification_ledger_checkpoint(
         "UPDATE notification_ledger_checkpoints
          SET event_count = ?1, last_sequence = ?2, chain_head = ?3
          WHERE ledger_name = ?4 AND event_count = ?5 AND last_sequence = ?6",
-        params![event_count + 1, inserted_sequence, next_head, ledger, event_count, last_sequence],
+        params![
+            event_count + 1,
+            inserted_sequence,
+            next_head,
+            ledger,
+            event_count,
+            last_sequence
+        ],
     )?;
     if changed != 1 {
         return Err(StoreError::InvalidInput(
@@ -902,7 +909,6 @@ fn notification_ledger_genesis_digest(ledger: &str) -> Result<String, StoreError
     .to_string())
 }
 
-#[allow(dead_code)] // Wired into migration v24 and append paths in the following change.
 fn notification_ledger_next_digest(
     ledger: &str,
     previous_digest: &str,
@@ -929,7 +935,8 @@ fn notification_ledger_next_digest(
         "inserted_sequence": inserted_sequence,
         "event_id": event_id,
         "payload_digest": payload_digest,
-    }))?.to_string())
+    }))?
+    .to_string())
 }
 
 #[cfg(test)]
