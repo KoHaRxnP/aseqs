@@ -10975,6 +10975,71 @@ mod tests {
     }
 
     #[test]
+    fn notification_ledger_v24_migration_failure_rolls_back_schema_changes() {
+        let path = std::env::temp_dir().join(format!(
+            "aseqs-notification-ledger-migration-rollback-{}.sqlite",
+            uuid::Uuid::now_v7()
+        ));
+        let mut store = SqliteStore::open(&path).unwrap();
+        let (_, intent) = enqueue_ledger_test_notification(&mut store);
+        store
+            .claim_notification_delivery("migration-rollback-worker", 10, 30)
+            .unwrap()
+            .unwrap();
+
+        // Recreate a v23 database with existing ledger data, then inject an
+        // invalid canonical payload so v24 baseline initialization fails.
+        store
+            .connection
+            .execute_batch(
+                "DROP TABLE notification_ledger_checkpoints;
+                 DELETE FROM schema_migrations WHERE version = 24;
+                 DROP TRIGGER notification_delivery_starts_no_update;",
+            )
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE notification_delivery_starts
+                 SET payload_json = '{}'
+                 WHERE intent_id = ?1",
+                params![intent.intent_id.as_str()],
+            )
+            .unwrap();
+        drop(store);
+
+        let connection = Connection::open(&path).unwrap();
+        assert!(
+            SqliteStore::from_connection(connection).is_err(),
+            "v24 baseline initialization must reject a corrupted existing ledger payload"
+        );
+
+        let verification = Connection::open(&path).unwrap();
+        let checkpoint_table_count: i64 = verification
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'table' AND name = 'notification_ledger_checkpoints'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let schema_version: i64 = verification
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(checkpoint_table_count, 0);
+        assert_eq!(schema_version, 23);
+        drop(verification);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
+
+    #[test]
     fn notification_delivery_checkpoint_failure_rolls_back_event_and_outbox_claim() {
         let mut store = SqliteStore::open_in_memory().unwrap();
         let (project, intent) = enqueue_ledger_test_notification(&mut store);
