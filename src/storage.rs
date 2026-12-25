@@ -6507,7 +6507,8 @@ impl SqliteStore {
                 }
             }
 
-            let checkpoint: Option<(i64, i64, String)> = self.connection
+            let checkpoint: Option<(i64, i64, String)> = self
+                .connection
                 .query_row(
                     "SELECT event_count, last_sequence, chain_head
                      FROM notification_ledger_checkpoints WHERE ledger_name = ?1",
