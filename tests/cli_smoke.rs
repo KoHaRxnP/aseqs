@@ -861,5 +861,30 @@ fn notification_audit_keeps_multiple_intent_ledgers_correlated() {
         "audit should identify the corrupted delivery start, got: {stderr}"
     );
 
+    // The immutable intent payload is stored alongside the mutable outbox
+    // projection. A digest mismatch must fail closed before any audit report.
+    let connection = rusqlite::Connection::open(&database)
+        .expect("audit database should reopen for outbox-payload corruption");
+    connection
+        .execute(
+            "UPDATE notification_outbox
+             SET payload_digest = 'sha256:tampered'
+             WHERE intent_id = ?1",
+            [second.intent.intent_id.as_str()],
+        )
+        .expect("test should be able to corrupt the immutable intent digest");
+    drop(connection);
+
+    let invalid_outbox_audit = run_cli(&directory, &["notification", "audit"]);
+    assert!(
+        !invalid_outbox_audit.status.success(),
+        "audit must fail closed when an outbox intent payload is corrupt"
+    );
+    let outbox_stderr = String::from_utf8_lossy(&invalid_outbox_audit.stderr);
+    assert!(
+        outbox_stderr.contains("notification outbox payload integrity check failed"),
+        "audit should identify the corrupted outbox intent, got: {outbox_stderr}"
+    );
+
     fs::remove_dir_all(directory).expect("temporary project directory should be removed");
 }
